@@ -126,24 +126,32 @@ export const AdminAndProfileTab: React.FC<AdminAndProfileTabProps> = ({
   onExportBackup,
   onImportBackupJson,
 }) => {
-  // User Auth & Role-Based Access Control (persisted in localStorage)
+  // Profile preferences are local-only. Admin privileges must never be inferred from localStorage.
   const [userProfile, setUserProfile] = useState<{
     name: string;
     email: string;
-    role: 'Listener' | 'Admin Archivist';
+    role: 'Listener';
     homeValley: string;
   }>(() => {
     try {
       const saved = localStorage.getItem('kafal_fm_user_profile_v1');
-      if (saved) return JSON.parse(saved);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        return {
+          name: typeof parsed?.name === 'string' ? parsed.name.slice(0, 80) : 'Listener',
+          email: typeof parsed?.email === 'string' ? parsed.email.slice(0, 160) : '',
+          role: 'Listener',
+          homeValley: typeof parsed?.homeValley === 'string' ? parsed.homeValley.slice(0, 100) : 'Uttarakhand',
+        };
+      }
     } catch {
-      // ignore
+      // Ignore invalid or unavailable local profile data.
     }
     return {
-      name: 'Himanshu Joshi',
-      email: 'Joshihimanshu199798@gmail.com',
-      role: 'Admin Archivist',
-      homeValley: 'Almora & Dehradun, Uttarakhand',
+      name: 'Listener',
+      email: '',
+      role: 'Listener',
+      homeValley: 'Uttarakhand',
     };
   });
 
@@ -189,19 +197,6 @@ export const AdminAndProfileTab: React.FC<AdminAndProfileTabProps> = ({
     window.setTimeout(() => {
       setStatusMessage((prev) => (prev === msg ? null : prev));
     }, 3200);
-  };
-
-  const toggleRole = () => {
-    const nextRole =
-      userProfile.role === 'Admin Archivist' ? 'Listener' : 'Admin Archivist';
-    const updated = { ...userProfile, role: nextRole as 'Listener' | 'Admin Archivist' };
-    setUserProfile(updated);
-    try {
-      localStorage.setItem('kafal_fm_user_profile_v1', JSON.stringify(updated));
-    } catch {
-      // ignore
-    }
-    showToast(`Switched role to ${nextRole}`);
   };
 
   const handleSaveArtist = (e: React.FormEvent) => {
@@ -457,23 +452,14 @@ export const AdminAndProfileTab: React.FC<AdminAndProfileTabProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={toggleRole}
-              className="px-3.5 py-2 rounded-xl bg-[var(--bg-card)] text-xs font-bold kafal-text-primary kafal-tactile flex items-center gap-1.5 cursor-pointer"
+            <span
+              className="px-3.5 py-2 rounded-xl bg-[var(--bg-card)] text-xs font-semibold kafal-text-muted"
+              role="status"
+              title="Admin tools will be available after server-verified authentication is configured"
             >
-              {userProfile.role === 'Admin Archivist' ? (
-                <>
-                  <Unlock className="w-3.5 h-3.5 kafal-accent-text" />
-                  <span>Admin CMS: Unlocked</span>
-                </>
-              ) : (
-                <>
-                  <Lock className="w-3.5 h-3.5" />
-                  <span>Switch to Admin CMS</span>
-                </>
-              )}
-            </button>
+              <Lock className="w-3.5 h-3.5 inline mr-1.5" />
+              Admin access requires sign-in
+            </span>
 
             <button
               type="button"
