@@ -1,0 +1,706 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *, [data-theme="nanda-devi-dark"], [data-theme="nanda-devi-dark"] *));
+
+/* ==========================================================================
+   KAFAL FM (काफल) — MULTI-THEME DESIGN TOKEN SYSTEM
+   Palettes (data-style):
+     0) rnd_82517_dark_light — Vesper Slate (Light) [Default Active Theme]
+     1) alpine-teal          — Alpine Snow & Himalayan Teal
+     2) slate-saffron        — Himalayan Slate & Saffron
+     3) glacier-copper       — Nanda Devi Glacier & Copper
+     4) botanical-sage       — Botanical Sage & Clay
+   Modes (data-theme):
+     - nanda-devi-light (Light)
+     - nanda-devi-dark  (Dark + .dark)
+   ========================================================================== */
+
+/* 0. Vesper Slate (Light) — Default Active Theme (rnd_82517_dark_light) */
+:root,
+[data-theme="nanda-devi-light"],
+[data-theme="nanda-devi-light"][data-style="rnd_82517_dark_light"] {
+  color-scheme: light;
+  --bg-canvas: #E5E5F9;
+  --bg-card: #FFFFFF;
+  --bg-elevated: #DAD5ED;
+  --bg-active-card: #EDEAF9;
+  --text-primary: #1D1D24;
+  --text-secondary: #525266;
+  --text-muted: #525266;
+  --accent-primary: #5640B8;
+  --accent-secondary: #AB7F1F;
+  --accent-warm: #9D29B8;
+  --accent-highlight: #9D29B8;
+  --accent-sync-fg: #189E75;
+  --border-hairline: #211E2E;
+  --border-ink: #211E2E;
+  --card-shadow: 4px 4px 10px rgba(33, 30, 46, 0.10), -3px -3px 8px rgba(255, 255, 255, 0.80);
+  --pill-shadow: 3px 3px 8px rgba(33, 30, 46, 0.16), -2px -2px 6px rgba(255, 255, 255, 0.65);
+  --glass-bg: rgba(229, 229, 249, 0.90);
+  --nav-pill-bg: rgba(255, 255, 255, 0.96);
+  --radius-card: 12px;
+  --pad-card: 12px;
+  --font-body: "DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-display: "Sora", "DM Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --heading-tracking: 0px;
+  --motion-snap: 80ms;
+  --dialect-garhwali-bg: #AB7F1F;
+  --dialect-kumaoni-bg: #5640B8;
+  --dialect-jaunsari-bg: #9D29B8;
+  --dialect-all-bg: #5640B8;
+}
+
+/* 0b. Vesper Slate (Dark companion when dark toggle is activated on Vesper Slate) */
+[data-theme="nanda-devi-dark"][data-style="rnd_82517_dark_light"] {
+  color-scheme: dark;
+  --bg-canvas: #14121F;
+  --bg-card: #1D1B2C;
+  --bg-elevated: #28253C;
+  --bg-active-card: #2E284A;
+  --text-primary: #F2F1FA;
+  --text-secondary: #B4B2CC;
+  --text-muted: #9390AE;
+  --accent-primary: #9B87F5;
+  --accent-secondary: #D9A73E;
+  --accent-warm: #CE6FE6;
+  --accent-highlight: #CE6FE6;
+  --accent-sync-fg: #2CC796;
+  --border-hairline: rgba(229, 229, 249, 0.18);
+  --border-ink: rgba(229, 229, 249, 0.28);
+  --card-shadow: 4px 4px 12px rgba(0, 0, 0, 0.45), -2px -2px 6px rgba(155, 135, 245, 0.06);
+  --pill-shadow: 3px 3px 10px rgba(0, 0, 0, 0.45);
+  --glass-bg: rgba(20, 18, 31, 0.90);
+  --nav-pill-bg: rgba(29, 27, 44, 0.95);
+  --radius-card: 12px;
+  --pad-card: 12px;
+  --font-body: "DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-display: "Sora", "DM Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --heading-tracking: 0px;
+  --motion-snap: 80ms;
+  --dialect-garhwali-bg: #D9A73E;
+  --dialect-kumaoni-bg: #9B87F5;
+  --dialect-jaunsari-bg: #CE6FE6;
+  --dialect-all-bg: #9B87F5;
+}
+
+/* 1. Alpine Snow & Himalayan Teal (Light) */
+[data-theme="nanda-devi-light"][data-style="alpine-teal"],
+[data-theme="nanda-devi-light"][data-style="slate-saffron"] {
+  color-scheme: light;
+  --bg-canvas: #f8fafc;
+  --bg-card: #ffffff;
+  --bg-elevated: #f1f5f9;
+  --bg-active-card: #e6f3f5;
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+  --accent-primary: #0f4c5c;
+  --accent-secondary: #e36414;
+  --accent-warm: #e36414;
+  --accent-highlight: #e36414;
+  --accent-sync-fg: #0d9488;
+  --border-hairline: rgba(15, 23, 42, 0.08);
+  --border-ink: rgba(15, 23, 42, 0.14);
+  --card-shadow: 0 8px 24px -10px rgba(15, 23, 42, 0.08), 0 1px 2px rgba(15, 23, 42, 0.04);
+  --pill-shadow: 0 4px 12px -4px rgba(15, 23, 42, 0.14);
+  --glass-bg: rgba(248, 250, 252, 0.86);
+  --nav-pill-bg: rgba(255, 255, 255, 0.92);
+  --font-body: "DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-display: "Plus Jakarta Sans", "Sora", sans-serif;
+  --heading-tracking: -0.02em;
+  --motion-snap: 160ms;
+  --dialect-garhwali-bg: #c2592b;
+  --dialect-kumaoni-bg: #0f4c5c;
+  --dialect-jaunsari-bg: #6b4e9b;
+  --dialect-all-bg: #0f4c5c;
+}
+
+/* 2. Himalayan Slate & Saffron (Dark) */
+[data-theme="nanda-devi-dark"],
+[data-theme="nanda-devi-dark"][data-style="slate-saffron"],
+[data-theme="nanda-devi-dark"][data-style="alpine-teal"],
+.dark {
+  color-scheme: dark;
+  --bg-canvas: #0b1117;
+  --bg-card: #131c24;
+  --bg-elevated: #1b2733;
+  --bg-active-card: #163038;
+  --text-primary: #f8fafc;
+  --text-secondary: #94a3b8;
+  --text-muted: #64748b;
+  --accent-primary: #2ec4b6;
+  --accent-secondary: #ff7b29;
+  --accent-warm: #ff7b29;
+  --accent-highlight: #ff7b29;
+  --accent-sync-fg: #2ec4b6;
+  --border-hairline: rgba(248, 250, 252, 0.08);
+  --border-ink: rgba(248, 250, 252, 0.15);
+  --card-shadow: 0 12px 32px -12px rgba(0, 0, 0, 0.56);
+  --pill-shadow: 0 6px 18px -6px rgba(0, 0, 0, 0.5);
+  --glass-bg: rgba(11, 17, 23, 0.86);
+  --nav-pill-bg: rgba(19, 28, 36, 0.94);
+  --font-body: "DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-display: "Plus Jakarta Sans", "Sora", sans-serif;
+  --heading-tracking: -0.02em;
+  --motion-snap: 160ms;
+  --dialect-garhwali-bg: #ff7b29;
+  --dialect-kumaoni-bg: #2ec4b6;
+  --dialect-jaunsari-bg: #a78bfa;
+  --dialect-all-bg: #38bdf8;
+}
+
+/* 3. Nanda Devi Glacier & Copper (Light) */
+[data-theme="nanda-devi-light"][data-style="glacier-copper"] {
+  --bg-canvas: #f0f7fa;
+  --bg-card: #ffffff;
+  --bg-elevated: #e2eff5;
+  --bg-active-card: #dbeff8;
+  --text-primary: #0c1b24;
+  --text-secondary: #435c6b;
+  --text-muted: #668090;
+  --accent-primary: #0284c7;
+  --accent-secondary: #c2592b;
+  --accent-warm: #c2592b;
+  --accent-highlight: #c2592b;
+  --accent-sync-fg: #0284c7;
+  --border-hairline: rgba(12, 27, 36, 0.08);
+  --border-ink: rgba(12, 27, 36, 0.14);
+  --card-shadow: 0 8px 26px -10px rgba(2, 132, 199, 0.12), 0 1px 2px rgba(12, 27, 36, 0.04);
+  --pill-shadow: 0 4px 12px -4px rgba(2, 132, 199, 0.22);
+  --glass-bg: rgba(240, 247, 250, 0.86);
+  --nav-pill-bg: rgba(255, 255, 255, 0.94);
+  --dialect-garhwali-bg: #c2592b;
+  --dialect-kumaoni-bg: #0284c7;
+  --dialect-jaunsari-bg: #6366f1;
+  --dialect-all-bg: #0284c7;
+}
+
+/* 3b. Nanda Devi Glacier & Copper (Dark) */
+[data-theme="nanda-devi-dark"][data-style="glacier-copper"] {
+  --bg-canvas: #0c161d;
+  --bg-card: #13222c;
+  --bg-elevated: #1b2f3d;
+  --bg-active-card: #163345;
+  --text-primary: #f0f9ff;
+  --text-secondary: #98b4c4;
+  --text-muted: #6c8a9c;
+  --accent-primary: #38bdf8;
+  --accent-secondary: #e07a47;
+  --accent-warm: #e07a47;
+  --accent-highlight: #e07a47;
+  --accent-sync-fg: #38bdf8;
+  --border-hairline: rgba(240, 249, 255, 0.09);
+  --border-ink: rgba(240, 249, 255, 0.16);
+  --glass-bg: rgba(12, 22, 29, 0.88);
+  --nav-pill-bg: rgba(19, 34, 44, 0.94);
+  --dialect-garhwali-bg: #e07a47;
+  --dialect-kumaoni-bg: #38bdf8;
+  --dialect-jaunsari-bg: #a78bfa;
+  --dialect-all-bg: #38bdf8;
+}
+
+/* 4. Botanical Sage & Clay (Light) */
+[data-theme="nanda-devi-light"][data-style="botanical-sage"] {
+  --bg-canvas: #f6f8f5;
+  --bg-card: #ffffff;
+  --bg-elevated: #ebeFE9;
+  --bg-active-card: #e3eee7;
+  --text-primary: #141f18;
+  --text-secondary: #4a5a50;
+  --text-muted: #6c7c71;
+  --accent-primary: #2d5a43;
+  --accent-secondary: #c85a32;
+  --accent-warm: #c85a32;
+  --accent-highlight: #c85a32;
+  --accent-sync-fg: #2d5a43;
+  --border-hairline: rgba(20, 31, 24, 0.08);
+  --border-ink: rgba(20, 31, 24, 0.14);
+  --card-shadow: 0 8px 24px -10px rgba(45, 90, 67, 0.1), 0 1px 2px rgba(20, 31, 24, 0.04);
+  --pill-shadow: 0 4px 12px -4px rgba(45, 90, 67, 0.18);
+  --glass-bg: rgba(246, 248, 245, 0.88);
+  --nav-pill-bg: rgba(255, 255, 255, 0.94);
+  --dialect-garhwali-bg: #c85a32;
+  --dialect-kumaoni-bg: #2d5a43;
+  --dialect-jaunsari-bg: #7c5c9c;
+  --dialect-all-bg: #2d5a43;
+}
+
+/* 4b. Botanical Sage & Clay (Dark) */
+[data-theme="nanda-devi-dark"][data-style="botanical-sage"] {
+  --bg-canvas: #111612;
+  --bg-card: #19211b;
+  --bg-elevated: #222e25;
+  --bg-active-card: #1e3226;
+  --text-primary: #f2f7f3;
+  --text-secondary: #a1b3a6;
+  --text-muted: #738779;
+  --accent-primary: #52b788;
+  --accent-secondary: #e27850;
+  --accent-warm: #e27850;
+  --accent-highlight: #e27850;
+  --accent-sync-fg: #52b788;
+  --border-hairline: rgba(242, 247, 243, 0.09);
+  --border-ink: rgba(242, 247, 243, 0.16);
+  --glass-bg: rgba(17, 22, 18, 0.88);
+  --nav-pill-bg: rgba(25, 33, 27, 0.94);
+  --dialect-garhwali-bg: #e27850;
+  --dialect-kumaoni-bg: #52b788;
+  --dialect-jaunsari-bg: #c084fc;
+  --dialect-all-bg: #52b788;
+}
+
+/* ==========================================================================
+   BASE TYPOGRAPHY & SURFACE HELPERS
+   ========================================================================== */
+html {
+  scroll-behavior: smooth;
+  -webkit-tap-highlight-color: transparent;
+}
+
+body {
+  font-family: var(--font-body, "DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+  font-size: 14px;
+  line-height: 1.35;
+  letter-spacing: 0px;
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  transition: background-color var(--motion-snap, 160ms) ease, color var(--motion-snap, 160ms) ease;
+}
+
+.font-display {
+  font-family: var(--font-display, "Sora", "DM Sans", sans-serif);
+  letter-spacing: var(--heading-tracking, 0px);
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.font-devanagari {
+  font-family: "Noto Sans Devanagari", "DM Sans", sans-serif;
+}
+
+.kafal-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.kafal-canvas {
+  background-color: var(--bg-canvas);
+}
+
+.kafal-card {
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-hairline);
+  box-shadow: var(--card-shadow);
+  transition: background-color var(--motion-snap, 160ms) ease, border-color var(--motion-snap, 160ms) ease, box-shadow var(--motion-snap, 160ms) ease;
+}
+
+/* Vesper Slate SOFT_NEUMORPHIC + 12px radius + HARD_SNAP precision overrides */
+[data-style="rnd_82517_dark_light"] .kafal-card,
+[data-style="rnd_82517_dark_light"] .kafal-card-active {
+  border-radius: var(--radius-card, 12px);
+  border: 1px solid var(--border-hairline);
+}
+
+[data-style="rnd_82517_dark_light"] .kafal-tactile,
+[data-style="rnd_82517_dark_light"] .kafal-press {
+  transition: transform 60ms linear, background-color 60ms linear, color 60ms linear, border-color 60ms linear;
+}
+
+.kafal-card-active {
+  background-color: var(--bg-active-card);
+  border: 1px solid var(--accent-primary);
+  box-shadow: var(--card-shadow);
+}
+
+.kafal-elevated {
+  background-color: var(--bg-elevated);
+}
+
+.kafal-glass {
+  background-color: var(--glass-bg);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+
+.kafal-nav-pill {
+  background-color: var(--nav-pill-bg, var(--bg-card));
+  border: 1px solid var(--border-hairline);
+  box-shadow: var(--card-shadow);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+
+.kafal-hairline {
+  border-color: var(--border-hairline);
+}
+
+.kafal-ink-border {
+  border: 1px solid var(--border-ink);
+}
+
+.kafal-shadow-card {
+  box-shadow: var(--card-shadow);
+}
+
+.kafal-shadow-pill {
+  box-shadow: var(--pill-shadow);
+}
+
+.kafal-tactile {
+  border: 1px solid var(--border-hairline);
+  transition: transform 100ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.kafal-tactile:active,
+.kafal-press:active {
+  transform: scale(0.97);
+}
+
+.kafal-press {
+  transition: transform 100ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms ease, color 140ms ease, opacity 140ms ease;
+}
+
+.kafal-text-primary {
+  color: var(--text-primary);
+}
+
+.kafal-text-secondary {
+  color: var(--text-secondary);
+}
+
+.kafal-text-muted {
+  color: var(--text-muted);
+}
+
+.kafal-accent-text {
+  color: var(--accent-primary);
+}
+
+.kafal-secondary-text {
+  color: var(--accent-secondary);
+}
+
+.kafal-warm-text {
+  color: var(--accent-warm, var(--accent-highlight));
+}
+
+.kafal-accent-bg {
+  background-color: var(--accent-primary);
+  color: #ffffff;
+}
+
+[data-theme="nanda-devi-dark"] .kafal-accent-bg {
+  color: #0b1117;
+}
+
+.kafal-btn-primary {
+  background-color: var(--accent-primary);
+  color: #ffffff;
+  box-shadow: var(--pill-shadow);
+}
+
+[data-theme="nanda-devi-dark"] .kafal-btn-primary {
+  color: #0b1117;
+}
+
+.kafal-highlight-bg {
+  background-color: var(--accent-highlight);
+  color: #ffffff;
+}
+
+[data-theme="nanda-devi-dark"] .kafal-highlight-bg {
+  color: #0b1117;
+}
+
+.kafal-highlight-text {
+  color: var(--accent-highlight);
+}
+
+.kafal-feature-pill {
+  background-color: var(--bg-elevated);
+  color: var(--text-primary);
+  border: 1px solid var(--border-hairline);
+}
+
+.kafal-sync-pill {
+  background-color: color-mix(in srgb, var(--accent-sync-fg) 14%, var(--bg-card));
+  color: var(--accent-sync-fg);
+  border: 1px solid color-mix(in srgb, var(--accent-sync-fg) 42%, transparent);
+}
+
+.kafal-sync-dot {
+  background-color: var(--accent-sync-fg);
+}
+
+.kafal-amber-pill {
+  background-color: color-mix(in srgb, var(--accent-secondary) 14%, var(--bg-card));
+  color: var(--accent-secondary);
+  border: 1px solid color-mix(in srgb, var(--accent-secondary) 42%, transparent);
+}
+
+.kafal-tab-active {
+  background-color: var(--bg-elevated);
+  color: var(--accent-primary);
+  border: 1px solid var(--border-hairline);
+}
+
+/* ==========================================================================
+   DIALECT BADGES
+   ========================================================================== */
+.kafal-dialect-garhwali {
+  background-color: var(--dialect-garhwali-bg);
+  color: #ffffff;
+}
+
+.kafal-dialect-kumaoni {
+  background-color: var(--dialect-kumaoni-bg);
+  color: #ffffff;
+}
+
+.kafal-dialect-jaunsari {
+  background-color: var(--dialect-jaunsari-bg);
+  color: #ffffff;
+}
+
+.kafal-dialect-all {
+  background-color: var(--dialect-all-bg);
+  color: #ffffff;
+}
+
+[data-theme="nanda-devi-dark"] .kafal-dialect-garhwali,
+[data-theme="nanda-devi-dark"] .kafal-dialect-kumaoni,
+[data-theme="nanda-devi-dark"] .kafal-dialect-jaunsari,
+[data-theme="nanda-devi-dark"] .kafal-dialect-all {
+  color: #0b1117;
+}
+
+/* ==========================================================================
+   LYRICS, SCRUBBER, SHEET & SCROLLBARS
+   ========================================================================== */
+.kafal-lyric-active {
+  color: var(--text-primary);
+  background-color: color-mix(in srgb, var(--accent-primary) 12%, transparent);
+  border-left: 3px solid var(--accent-primary);
+}
+
+.kafal-lyric-active-sub {
+  color: var(--accent-primary);
+}
+
+.sheet-spring {
+  transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1), opacity 240ms ease;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+input[type="range"].kafal-scrubber,
+input[type="range"].kafal-range {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+input[type="range"].kafal-scrubber::-webkit-slider-runnable-track,
+input[type="range"].kafal-range::-webkit-slider-runnable-track {
+  height: 5px;
+  border-radius: 9999px;
+  background: color-mix(in srgb, var(--text-muted) 24%, transparent);
+}
+
+input[type="range"].kafal-scrubber::-webkit-slider-thumb,
+input[type="range"].kafal-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: var(--accent-primary);
+  border: 2px solid var(--bg-card);
+  margin-top: -4.5px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+}
+
+/* ==========================================================================
+   ANIMATIONS — PLAYLIST ENTRANCE, EQUALIZER, HEART POP, FLOATING ORB
+   ========================================================================== */
+@keyframes kafalFadeInUp {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-in-up,
+.animate-fade-slide-up {
+  animation: kafalFadeInUp 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes kafalPlaylistRowEnter {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.965);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-playlist-row-enter {
+  animation: kafalPlaylistRowEnter 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes kafalHeartPop {
+  0% {
+    transform: scale(1);
+  }
+  35% {
+    transform: scale(1.34);
+  }
+  65% {
+    transform: scale(0.92);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.animate-heart-pop {
+  animation: kafalHeartPop 340ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Track row equalizer bars */
+.kafal-eq-bar {
+  background-color: var(--accent-primary);
+  transform-origin: bottom center;
+}
+
+@keyframes kafalEqSimple {
+  0%, 100% {
+    transform: scaleY(0.28);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.animate-eq-1 {
+  animation: kafalEqSimple 0.62s ease-in-out infinite;
+}
+
+.animate-eq-2 {
+  animation: kafalEqSimple 0.52s ease-in-out 0.14s infinite;
+}
+
+.animate-eq-3 {
+  animation: kafalEqSimple 0.72s ease-in-out 0.26s infinite;
+}
+
+/* Synchronized 4-bar AnimatedEqualizerIcon */
+.kafal-eq-icon-bar {
+  transform-origin: bottom center;
+  transition: transform 200ms ease;
+}
+
+@keyframes kafalEqWaveA {
+  0%, 100% { transform: scaleY(0.28); }
+  40% { transform: scaleY(0.96); }
+  70% { transform: scaleY(0.45); }
+}
+
+@keyframes kafalEqWaveB {
+  0%, 100% { transform: scaleY(0.55); }
+  30% { transform: scaleY(0.25); }
+  65% { transform: scaleY(1); }
+}
+
+@keyframes kafalEqWaveC {
+  0%, 100% { transform: scaleY(0.82); }
+  45% { transform: scaleY(0.3); }
+  80% { transform: scaleY(0.92); }
+}
+
+@keyframes kafalEqWaveD {
+  0%, 100% { transform: scaleY(0.35); }
+  50% { transform: scaleY(0.88); }
+  85% { transform: scaleY(0.42); }
+}
+
+.kafal-eq-playing .kafal-eq-wave-1 {
+  animation: kafalEqWaveA calc(0.78s * var(--eq-tempo, 1)) ease-in-out infinite;
+}
+
+.kafal-eq-playing .kafal-eq-wave-2 {
+  animation: kafalEqWaveB calc(0.66s * var(--eq-tempo, 1)) ease-in-out infinite;
+}
+
+.kafal-eq-playing .kafal-eq-wave-3 {
+  animation: kafalEqWaveC calc(0.84s * var(--eq-tempo, 1)) ease-in-out infinite;
+}
+
+.kafal-eq-playing .kafal-eq-wave-4 {
+  animation: kafalEqWaveD calc(0.72s * var(--eq-tempo, 1)) ease-in-out infinite;
+}
+
+.kafal-eq-paused .kafal-eq-wave-1 { transform: scaleY(0.22); }
+.kafal-eq-paused .kafal-eq-wave-2 { transform: scaleY(0.22); }
+.kafal-eq-paused .kafal-eq-wave-3 { transform: scaleY(0.22); }
+.kafal-eq-paused .kafal-eq-wave-4 { transform: scaleY(0.22); }
+
+@keyframes kafalEqPulseRing {
+  0% {
+    transform: scale(0.95);
+    opacity: 0.65;
+  }
+  70% {
+    transform: scale(1.18);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.18);
+    opacity: 0;
+  }
+}
+
+.kafal-eq-pulse-ring {
+  animation: kafalEqPulseRing 1.8s ease-out infinite;
+}
+
+@keyframes kafalOrbSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.kafal-orb-spin {
+  animation: kafalOrbSpin 14s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-fade-in-up,
+  .animate-fade-slide-up,
+  .animate-playlist-row-enter,
+  .animate-heart-pop,
+  .animate-eq-1,
+  .animate-eq-2,
+  .animate-eq-3,
+  .kafal-eq-playing .kafal-eq-icon-bar,
+  .kafal-orb-spin,
+  .kafal-eq-pulse-ring {
+    animation: none !important;
+  }
+}

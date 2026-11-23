@@ -1,0 +1,213 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Check,
+  Download,
+  Heart,
+  ListPlus,
+  MoreHorizontal,
+} from 'lucide-react';
+import { Track } from '../data/tracks';
+import { getDynamicDisplayYear } from '../utils/freshnessEngine';
+import { canSaveTrackOffline } from '../utils/trackLicensing';
+import { TrackArtwork } from './TrackArtwork';
+
+interface EditorialTrackRowProps {
+  track: Track;
+  isCurrent: boolean;
+  isPlaying: boolean;
+  isFavorite: boolean;
+  isCached: boolean;
+  onPlay: () => void;
+  onToggleFavorite: (e: React.MouseEvent) => void;
+  onToggleCache?: (e: React.MouseEvent) => void;
+  onAddToQueue?: (e: React.MouseEvent) => void;
+}
+
+function formatTrackDuration(secs: number): string {
+  if (!Number.isFinite(secs) || secs <= 0) return '3:30';
+  const m = Math.floor(secs / 60);
+  const s = Math.floor(secs % 60);
+  return `${m}:${s < 10 ? '0' : ''}${s}`;
+}
+
+export const EditorialTrackRow: React.FC<EditorialTrackRowProps> = ({
+  track,
+  isCurrent,
+  isPlaying,
+  isFavorite,
+  isCached,
+  onPlay,
+  onToggleFavorite,
+  onToggleCache,
+  onAddToQueue,
+}) => {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const handleOutside = (event: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [menuOpen]);
+
+  const yearLabel = getDynamicDisplayYear(track);
+  const durationLabel = formatTrackDuration(track.durationSeconds);
+  const rawAlbum = (track.albumTitle || '').trim();
+  const cleanAlbum =
+    rawAlbum &&
+    rawAlbum.toLowerCase() !== track.title.trim().toLowerCase() &&
+    !/^(n\/a|na|none|null|undefined|unknown|-+)$/i.test(rawAlbum) &&
+    !/live youtube session|open archive|fresh pahadi drops/i.test(rawAlbum)
+      ? rawAlbum
+      : '';
+
+  return (
+    <div
+      onClick={onPlay}
+      className={`py-3 px-1.5 flex items-center justify-between gap-3 cursor-pointer group transition-colors rounded-xl ${
+        isCurrent
+          ? 'bg-[var(--accent-primary)]/[0.08]'
+          : 'hover:bg-[var(--bg-elevated)]/65'
+      }`}
+    >
+      <div className="flex items-center gap-3.5 min-w-0 flex-1">
+        <TrackArtwork
+          trackId={track.id}
+          videoId={track.youtubeId}
+          thumbnailUrl={track.thumbnailUrl}
+          region={track.region}
+          alt={track.title}
+          artist={track.artist}
+          isActive={isCurrent}
+          isPlaying={isCurrent && isPlaying}
+          showEqualizer={true}
+          className="w-[52px] h-[52px] rounded-xl shrink-0 shadow-sm"
+          imgClassName="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+        />
+
+        <div className="min-w-0 flex-1 space-y-0.5">
+          <h4
+            className={`font-display font-bold text-sm truncate leading-snug transition-colors ${
+              isCurrent
+                ? 'kafal-accent-text'
+                : 'kafal-text-primary group-hover:kafal-accent-text'
+            }`}
+          >
+            {track.title}
+          </h4>
+          <div className="flex items-center gap-1.5 text-xs kafal-text-secondary leading-snug min-w-0">
+            <span className="truncate min-w-0">
+              {track.artist}
+              {cleanAlbum ? (
+                <>
+                  <span className="mx-1.5 opacity-55">•</span>
+                  <span>{cleanAlbum}</span>
+                </>
+              ) : null}
+              {yearLabel ? (
+                <>
+                  <span className="mx-1.5 opacity-55">•</span>
+                  <span className="font-mono tabular-nums">{yearLabel}</span>
+                </>
+              ) : null}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* Right: Non-truncating Duration + Heart + ••• Overflow Menu */}
+      <div className="flex items-center gap-1 shrink-0" ref={menuRef}>
+        <span className="text-[11px] font-mono tabular-nums kafal-text-muted shrink-0 pr-0.5">
+          {durationLabel}
+        </span>
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggleFavorite(e);
+          }}
+          className={`w-9 h-9 rounded-full flex items-center justify-center transition-all active:scale-90 cursor-pointer ${
+            isFavorite
+              ? 'text-rose-500'
+              : 'kafal-text-muted hover:kafal-text-primary hover:bg-[var(--bg-elevated)]'
+          }`}
+          title={isFavorite ? 'Remove from favorites' : 'Save to favorites'}
+          aria-label={isFavorite ? 'Remove from favorites' : 'Save to favorites'}
+        >
+          <Heart className={`w-4 h-4 ${isFavorite ? 'fill-current' : ''}`} />
+        </button>
+
+        <div className="relative">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setMenuOpen((prev) => !prev);
+            }}
+            className={`w-9 h-9 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
+              menuOpen
+                ? 'bg-[var(--bg-elevated)] kafal-text-primary'
+                : 'kafal-text-muted hover:kafal-text-primary hover:bg-[var(--bg-elevated)]'
+            }`}
+            title="More options"
+            aria-label="Track options"
+            aria-expanded={menuOpen}
+          >
+            <MoreHorizontal className="w-4 h-4" />
+          </button>
+
+          {menuOpen && (
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="absolute right-0 top-10 z-30 w-44 rounded-2xl kafal-card bg-[var(--bg-card)] shadow-xl p-1.5 space-y-0.5 animate-fade-in-up"
+            >
+              {onToggleCache && canSaveTrackOffline(track) && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onToggleCache(e);
+                    setMenuOpen(false);
+                  }}
+                  className="w-full px-3 py-2 rounded-xl text-left text-xs font-semibold kafal-text-primary hover:bg-[var(--bg-elevated)] flex items-center gap-2.5 cursor-pointer transition-colors"
+                >
+                  {isCached ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                      <span>Saved Offline</span>
+                    </>
+                  ) : (
+                    <>
+                      <Download className="w-3.5 h-3.5 kafal-accent-text shrink-0" />
+                      <span>Download Offline</span>
+                    </>
+                  )}
+                </button>
+              )}
+
+              {onAddToQueue && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onAddToQueue(e);
+                    setMenuOpen(false);
+                  }}
+                  className="w-full px-3 py-2 rounded-xl text-left text-xs font-semibold kafal-text-primary hover:bg-[var(--bg-elevated)] flex items-center gap-2.5 cursor-pointer transition-colors"
+                >
+                  <ListPlus className="w-3.5 h-3.5 kafal-accent-text shrink-0" />
+                  <span>Add to Queue</span>
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
