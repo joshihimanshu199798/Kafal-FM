@@ -16,7 +16,8 @@ Date: 2026-11-24
 - The image proxy now uses an allowlist and refuses redirects. If new artwork providers are required, add only reviewed CDN hostnames; do not restore arbitrary URL fetching.
 
 ## Not yet verified
-- No dependency install, TypeScript check, production build, Android Gradle build, APK/AAB generation, emulator test, or physical-device test has been executed in this environment.
+- GitHub Actions ran `npm install` and failed on the repository's existing peer-dependency mismatch: Vite 8.3 requires esbuild `^0.27.0 || ^0.28.0`, while the repository pinned `^0.25.0`. The branch now updates esbuild to `^0.28.0`; a successful rerun has not yet been confirmed.
+- TypeScript check and production build were skipped because dependency installation failed. No Android Gradle build, APK/AAB generation, emulator test, or physical-device test has been executed.
 - Full admin authentication, secure shared CMS APIs, cloud sync, backup conflict resolution, audio lifecycle, and offline media licensing still require implementation and validation.
 - Review the exact license and permission for every audio asset before enabling offline downloads or redistribution.
 
