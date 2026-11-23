@@ -130,7 +130,7 @@ export const AdminAndProfileTab: React.FC<AdminAndProfileTabProps> = ({
   const [userProfile, setUserProfile] = useState<{
     name: string;
     email: string;
-    role: 'Listener';
+    role: 'Listener' | 'Admin Archivist';
     homeValley: string;
   }>(() => {
     try {
