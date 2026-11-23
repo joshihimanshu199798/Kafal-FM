@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import express from 'express';
+import rateLimit from 'express-rate-limit';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
@@ -184,7 +185,27 @@ async function fetchYouTubeSearchResults(
 
 async function startServer() {
   const app = express();
+  app.disable('x-powered-by');
   app.use(express.json({ limit: '2mb' }));
+
+  // Baseline browser security headers for API and app responses.
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    next();
+  });
+
+  // Keep expensive provider proxy routes from being used as an unrestricted relay.
+  const apiRateLimit = rateLimit({
+    windowMs: 60 * 1000,
+    limit: 60,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: 'Too many requests. Please try again shortly.' },
+  });
+  app.use('/api', apiRateLimit);
 
   // Fast Server-Side YouTube Search Proxy (parses ytInitialData videoRenderer objects)
   app.get('/api/yt-search', async (req, res) => {
@@ -318,7 +339,7 @@ async function startServer() {
   // CORS-safe Image Proxy for Offline Blob Caching & Resilient Artwork Fallback
   app.get('/api/proxy-image', async (req, res) => {
     const rawUrl = String(req.query.url || '').trim();
-    if (!rawUrl || !/^https?:\/\//i.test(rawUrl)) {
+    if (!rawUrl || rawUrl.length > 2048) {
       res.status(400).json({ error: 'Invalid image URL.' });
       return;
     }
@@ -331,28 +352,32 @@ async function startServer() {
       return;
     }
 
-    if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
-      res.status(400).json({ error: 'Unsupported URL protocol.' });
+    if (
+      parsedUrl.protocol !== 'https:' ||
+      parsedUrl.username ||
+      parsedUrl.password ||
+      (parsedUrl.port && parsedUrl.port !== '443')
+    ) {
+      res.status(400).json({ error: 'Only public HTTPS image URLs are supported.' });
       return;
     }
 
-    const hostname = parsedUrl.hostname.toLowerCase().replace(/^\[|\]$/g, '');
-    const isPrivateOrLocalHost =
-      hostname === 'localhost' ||
-      hostname === '0.0.0.0' ||
-      hostname === '::1' ||
-      hostname.endsWith('.local') ||
-      hostname.endsWith('.internal') ||
-      /^127\./.test(hostname) ||
-      /^10\./.test(hostname) ||
-      /^169\.254\./.test(hostname) ||
-      /^192\.168\./.test(hostname) ||
-      /^172\.(1[6-9]|2\d|3[0-1])\./.test(hostname) ||
-      /^(fc|fd)[0-9a-f]{2}:/i.test(hostname) ||
-      /^fe80:/i.test(hostname);
+    const hostname = parsedUrl.hostname.toLowerCase().replace(/\.$/, '');
+    // This endpoint is for known public artwork CDNs only, not an arbitrary URL fetcher.
+    const allowedImageHosts = [
+      'i.ytimg.com',
+      'img.youtube.com',
+      'images.unsplash.com',
+      'images.pexels.com',
+      'lh3.googleusercontent.com',
+    ];
+    const isAllowedHost =
+      allowedImageHosts.includes(hostname) ||
+      hostname === 'mzstatic.com' ||
+      hostname.endsWith('.mzstatic.com');
 
-    if (isPrivateOrLocalHost) {
-      res.status(403).json({ error: 'Host not permitted.' });
+    if (!isAllowedHost) {
+      res.status(403).json({ error: 'Image host not permitted.' });
       return;
     }
 
@@ -361,41 +386,68 @@ async function startServer() {
     try {
       const imgRes = await fetch(parsedUrl.toString(), {
         signal: controller.signal,
-        redirect: 'follow',
+        // Never follow redirects: a trusted CDN must not redirect this server to an internal host.
+        redirect: 'error',
         headers: {
           'User-Agent':
             'Mozilla/5.0 (compatible; KafalFM/2.6; +https://kafal.fm)',
-          Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+          Accept: 'image/avif,image/webp,image/apng,image/*',
         },
       });
       if (!imgRes.ok) {
         res.status(imgRes.status).end();
         return;
       }
+
       const contentType = (imgRes.headers.get('content-type') || '').toLowerCase();
-      if (!contentType.startsWith('image/')) {
-        res.status(415).json({ error: 'Upstream response is not an image.' });
+      if (!/^image\/(avif|webp|png|jpeg|gif|svg\+xml)(?:\s*;|$)/.test(contentType)) {
+        res.status(415).json({ error: 'Upstream response is not a supported image.' });
         return;
       }
-      const arrayBuf = await imgRes.arrayBuffer();
+
       const maxBytes = 8 * 1024 * 1024;
-      if (arrayBuf.byteLength === 0 || arrayBuf.byteLength > maxBytes) {
+      const contentLength = Number(imgRes.headers.get('content-length') || 0);
+      if (contentLength > maxBytes) {
         res.status(422).json({ error: 'Image payload out of bounds.' });
         return;
       }
-      // Reject YouTube's tiny ~1KB 120x90 grey unavailable placeholder so clients fall back cleanly
-      if (
-        (hostname.includes('ytimg.com') || hostname.includes('youtube.com')) &&
-        arrayBuf.byteLength < 1600
-      ) {
+
+      const reader = imgRes.body?.getReader();
+      if (!reader) {
+        res.status(502).json({ error: 'Empty image response.' });
+        return;
+      }
+
+      const chunks: Uint8Array[] = [];
+      let totalBytes = 0;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        totalBytes += value.byteLength;
+        if (totalBytes > maxBytes) {
+          await reader.cancel();
+          res.status(422).json({ error: 'Image payload out of bounds.' });
+          return;
+        }
+        chunks.push(value);
+      }
+
+      if (totalBytes === 0) {
         res.status(404).end();
         return;
       }
-      res.setHeader('Content-Type', contentType);
+      // Reject YouTube's tiny unavailable-video placeholder so clients can use their fallback artwork.
+      if ((hostname === 'i.ytimg.com' || hostname === 'img.youtube.com') && totalBytes < 1600) {
+        res.status(404).end();
+        return;
+      }
+
+      res.setHeader('Content-Type', contentType.split(';')[0]);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Access-Control-Allow-Origin', '*');
       res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
       res.setHeader('Cache-Control', 'public, max-age=86400');
-      res.send(Buffer.from(arrayBuf));
+      res.send(Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)), totalBytes));
     } catch {
       res.status(502).json({ error: 'Unable to fetch remote artwork.' });
     } finally {
