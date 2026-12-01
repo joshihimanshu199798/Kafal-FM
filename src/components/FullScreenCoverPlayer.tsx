@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
 import {
   ChevronDown,
   ChevronRight,
-  Heart,
   MoreVertical,
   Mountain,
   Pause,
@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { Track } from '../data/tracks';
 import { TrackArtwork } from './TrackArtwork';
+import { PulsingHeartIcon } from './PulsingHeartIcon';
 import {
   EqualizerPreset,
   PlayerOptionsSheet,
@@ -150,6 +151,7 @@ export const FullScreenCoverPlayer: React.FC<FullScreenCoverPlayerProps> = ({
   const [dragTime, setDragTime] = useState<number | null>(null);
   const [isOptionsOpen, setIsOptionsOpen] = useState(false);
   const touchStartYRef = useRef<number | null>(null);
+  const prefersReducedMotion = useReducedMotion();
 
   const regionalFallback = useMemo(
     () => getRegionalFallbackArtwork(track.region),
@@ -425,10 +427,38 @@ export const FullScreenCoverPlayer: React.FC<FullScreenCoverPlayerProps> = ({
             />
           )}
           {activeCoverSrc ? (
-            <img
+            <motion.img
+              key={track.id}
               src={activeCoverSrc}
               alt={`${track.title} album artwork`}
               referrerPolicy="no-referrer"
+              initial={{ scale: 1, x: '0%', y: '0%' }}
+              animate={
+                isPlaying && coverLoaded && !prefersReducedMotion
+                  ? {
+                      scale: [1, 1.09, 1.045, 1.11, 1],
+                      x: ['0%', '-1.6%', '1.3%', '-0.9%', '0%'],
+                      y: ['0%', '-1.1%', '1.1%', '-1.4%', '0%'],
+                    }
+                  : {
+                      scale: 1,
+                      x: '0%',
+                      y: '0%',
+                    }
+              }
+              transition={
+                isPlaying && coverLoaded && !prefersReducedMotion
+                  ? {
+                      duration: 28,
+                      ease: 'easeInOut',
+                      repeat: Infinity,
+                      repeatType: 'mirror',
+                    }
+                  : {
+                      duration: 0.9,
+                      ease: [0.22, 1, 0.36, 1],
+                    }
+              }
               onError={() => {
                 setCoverLoaded(false);
                 if (activeCandidate) {
@@ -472,7 +502,7 @@ export const FullScreenCoverPlayer: React.FC<FullScreenCoverPlayerProps> = ({
                     : 1.77;
                 setCoverIsWidescreen(isYt || ratio >= 1.22);
               }}
-              className={`w-full h-full object-cover object-center transition-opacity duration-300 ${
+              className={`w-full h-full object-cover object-center transition-opacity duration-300 will-change-transform ${
                 coverLoaded ? 'opacity-100' : 'opacity-0'
               }`}
             />
@@ -528,8 +558,10 @@ export const FullScreenCoverPlayer: React.FC<FullScreenCoverPlayerProps> = ({
               }}
               className="w-10 h-10 -mr-1.5 -mt-1 rounded-full flex items-center justify-center shrink-0 transition-colors active:scale-90 cursor-pointer"
             >
-              <Heart
-                className={`w-5 h-5 ${isFavorite ? 'fill-current' : ''}`}
+              <PulsingHeartIcon
+                key={track.id}
+                isLiked={isFavorite}
+                className="w-5 h-5"
               />
             </button>
           </div>

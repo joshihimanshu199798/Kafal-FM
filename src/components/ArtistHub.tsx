@@ -7,7 +7,6 @@ import {
   RefreshCw,
   Check,
   ArrowLeft,
-  Heart,
   Sparkles,
   Loader2,
   Share2,
@@ -27,6 +26,7 @@ import {
 } from '../utils/smartSearch';
 import { generateAndShareArtistInstagramStory } from '../utils/dossierClient';
 import { TrackArtwork } from './TrackArtwork';
+import { PulsingHeartIcon } from './PulsingHeartIcon';
 
 interface CircularArtistAvatarProps {
   artist: ArtistProfile;
@@ -60,11 +60,13 @@ function buildArtistSocialSharePayload(
   popularTrack: Track | undefined,
   totalSongsCount: number
 ) {
-  const origin =
-    typeof window !== 'undefined' ? window.location.origin : 'https://kafalfm.app';
-  const pathname =
-    typeof window !== 'undefined' ? window.location.pathname : '/';
-  const shareUrl = `${origin}${pathname}?artist=${encodeURIComponent(artist.id)}${
+  const baseUrl =
+    typeof window !== 'undefined' &&
+    /^https?:\/\//i.test(window.location.href) &&
+    window.location.hostname !== 'localhost'
+      ? window.location.href.split('#')[0].split('?')[0]
+      : 'https://kafalfm.app/';
+  const shareUrl = `${baseUrl}#artist=${encodeURIComponent(artist.id)}${
     popularTrack ? `&track=${encodeURIComponent(popularTrack.id)}` : ''
   }`;
 
@@ -77,7 +79,7 @@ function buildArtistSocialSharePayload(
       ? `\n"${popularTrack.lyrics.devanagari[0]}"`
       : '';
 
-  const whatsappText = `🏔️ *${artist.name} (${artist.devanagariName})* — ${artist.roleTitle}\n📍 ${artist.region} Tradition · ${totalSongsCount} Songs on Kafal FM\n\n${topSongLine}${sampleLyric}\n\n${artist.bio}\n\n🎧 Stream & view 360° word-synced lyrics:\n${shareUrl}`;
+  const whatsappText = `🏔️ *${artist.name} (${artist.devanagariName})* — ${artist.roleTitle}\n📍 ${artist.region} Tradition · ${totalSongsCount} Songs on Kafal FM\n\n${topSongLine}${sampleLyric}\n\n${artist.bio}\n\n🎧 Stream & explore on Kafal FM:\n${shareUrl}`;
 
   const instagramStoryText = `🏔️ ${artist.name} (${artist.devanagariName}) · ${artist.roleTitle}\n${topSongLine}${sampleLyric}\n🎧 Listen on Kafal FM (काफल): ${shareUrl}\n#UttarakhandMusic #${artist.region} #PahadiSong #KafalFM`;
 
@@ -482,18 +484,29 @@ export const ArtistHub: React.FC<ArtistHubProps> = ({
     });
   };
 
-  const handleShareArtistWhatsApp = (
+  const handleShareArtistWhatsApp = async (
     artist: ArtistProfile,
     popularTrack: Track | undefined,
     totalCount: number
   ) => {
-    const { whatsappText } = buildArtistSocialSharePayload(
+    const { shareUrl, whatsappText } = buildArtistSocialSharePayload(
       artist,
       popularTrack,
       totalCount
     );
-    const waUrl = `https://wa.me/?text=${encodeURIComponent(whatsappText)}`;
-    window.open(waUrl, '_blank', 'noopener,noreferrer');
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({
+          title: `${artist.name} — Kafal FM`,
+          text: whatsappText,
+          url: shareUrl,
+        });
+        return;
+      } catch {
+        // User cancelled or share unsupported; fall back to clipboard copy
+      }
+    }
+    handleCopyArtistShare(whatsappText);
   };
 
   const handleShareArtistInstagramStory = async (
@@ -892,7 +905,7 @@ export const ArtistHub: React.FC<ArtistHubProps> = ({
             type="text"
             value={inArtistQuery}
             onChange={(e) => setInArtistQuery(e.target.value)}
-            placeholder={`Search all ${selectedArtist.name} songs, Devanagari titles, or lyrics...`}
+            placeholder={`Search all ${selectedArtist.name} songs, Devanagari titles, or albums...`}
             className="w-full pl-11 pr-20 py-3 rounded-full kafal-card text-xs sm:text-sm kafal-text-primary placeholder:kafal-text-muted focus:outline-none focus:ring-2 focus:ring-[#F43F5E]/60"
           />
           <div className="absolute right-3.5 flex items-center gap-1.5">
@@ -1013,7 +1026,7 @@ export const ArtistHub: React.FC<ArtistHubProps> = ({
                             isFav ? 'kafal-accent-text' : 'kafal-text-muted hover:kafal-text-primary'
                           }`}
                         >
-                          <Heart className={`w-4 h-4 ${isFav ? 'fill-current' : ''}`} />
+                          <PulsingHeartIcon isLiked={isFav} className="w-4 h-4" />
                         </button>
                       </div>
                     </div>
@@ -1086,14 +1099,6 @@ export const ArtistHub: React.FC<ArtistHubProps> = ({
 
                         <button
                           type="button"
-                          onClick={() => onPlayLiveMatch(vid, selectedArtist.id)}
-                          className="px-3 py-1.5 rounded-full kafal-elevated text-xs font-semibold kafal-text-primary cursor-pointer transition-transform duration-150 active:scale-95"
-                        >
-                          Lyrics
-                        </button>
-
-                        <button
-                          type="button"
                           onClick={() => onSaveLiveMatchToArtist(vid, selectedArtist)}
                           disabled={isSaved}
                           aria-label={isSaved ? 'Saved' : 'Save to library'}
@@ -1103,7 +1108,7 @@ export const ArtistHub: React.FC<ArtistHubProps> = ({
                               : 'kafal-text-muted hover:kafal-text-primary'
                           }`}
                         >
-                          <Heart className={`w-4 h-4 ${isSaved ? 'fill-current' : ''}`} />
+                          <PulsingHeartIcon isLiked={isSaved} className="w-4 h-4" />
                         </button>
                       </div>
                     </div>
@@ -1154,14 +1159,6 @@ export const ArtistHub: React.FC<ArtistHubProps> = ({
                         <span>Play</span>
                       </button>
 
-                      <button
-                        type="button"
-                        onClick={() => onPlayGlobalFreeMatch?.(openItem)}
-                        className="px-3 py-1.5 rounded-full kafal-elevated text-xs font-semibold kafal-text-primary cursor-pointer transition-transform duration-150 active:scale-95"
-                      >
-                        Lyrics
-                      </button>
-
                       {onSaveGlobalFreeMatch && (
                         <button
                           type="button"
@@ -1171,7 +1168,7 @@ export const ArtistHub: React.FC<ArtistHubProps> = ({
                             isSaved ? 'kafal-accent-text' : 'kafal-text-muted'
                           }`}
                         >
-                          <Heart className={`w-4 h-4 ${isSaved ? 'fill-current' : ''}`} />
+                          <PulsingHeartIcon isLiked={isSaved} className="w-4 h-4" />
                         </button>
                       )}
                     </div>
@@ -1299,7 +1296,7 @@ export const ArtistHub: React.FC<ArtistHubProps> = ({
             Uttarakhandi Artists & Legends
           </h1>
           <p className="text-xs kafal-text-secondary">
-            Select any artist to browse their songs, word-synced lyrics, or share to WhatsApp & Instagram Stories
+            Select any artist to browse their discography, stream tracks, or share to WhatsApp &amp; Instagram Stories
           </p>
         </div>
 
@@ -1394,7 +1391,7 @@ export const ArtistHub: React.FC<ArtistHubProps> = ({
               All Fetched Songs Matching "{directoryQuery.trim()}" ({directoryLiveSongs.length + directoryOpenSongs.length})
             </span>
             <span className="text-[11px] kafal-text-muted">
-              Stream directly with 360° lyrics & audio
+              Stream directly with full audio &amp; video
             </span>
           </div>
 
@@ -1410,7 +1407,7 @@ export const ArtistHub: React.FC<ArtistHubProps> = ({
                     videoId={vid.videoId}
                     thumbnailUrl={vid.thumbnail}
                     alt={vid.title}
-                    className="w-14 h-12 rounded-lg shrink-0"
+                    className="w-12 h-12 rounded-lg shrink-0"
                   />
                   <div className="min-w-0 flex-1">
                     <p className="text-xs font-bold kafal-text-primary truncate">

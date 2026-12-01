@@ -14,6 +14,10 @@ export interface LiveYouTubeMatch {
   durationText: string;
   durationSeconds: number;
   thumbnail: string;
+  publishedAt?: number;
+  releaseDate?: string;
+  releaseYear?: string;
+  languageId?: string;
   sourceTier: 'Invidious/Piped' | 'YouTube Scraper' | 'Encyclopedia Verified';
 }
 
@@ -882,18 +886,24 @@ export async function fetchYouTubeVideoDescription(
 
 /**
  * Autonomous Auto-Sync & Live Discovery Engine
- * Automatically discovers and syncs new Pahadi songs, podcasts, artist interviews, and folk storytelling.
+ * Discovers and syncs fresh 2026 songs and shows strictly scoped to the user's selected languages.
  */
 export async function fetchAutoSyncDiscoveryFeed(options?: {
   query?: string;
   artist?: string;
   region?: string;
+  languages?: string[];
+  year?: number;
   force?: boolean;
 }): Promise<AutoSyncFeedResult> {
   const params = new URLSearchParams();
   if (options?.query) params.set('q', transliterateDevanagariToLatin(options.query));
   if (options?.artist) params.set('artist', options.artist);
   if (options?.region) params.set('region', options.region);
+  if (options?.languages && options.languages.length > 0) {
+    params.set('languages', options.languages.join(','));
+  }
+  if (options?.year) params.set('year', String(options.year));
   if (options?.force) params.set('force', '1');
 
   try {
@@ -914,6 +924,10 @@ export async function fetchAutoSyncDiscoveryFeed(options?: {
             durationText: string;
             durationSeconds: number;
             thumbnail: string;
+            publishedAt?: number;
+            releaseDate?: string;
+            releaseYear?: string;
+            languageId?: string;
           }) => ({
             ...s,
             sourceTier: 'YouTube Scraper' as const,

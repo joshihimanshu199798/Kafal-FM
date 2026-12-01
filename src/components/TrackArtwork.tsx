@@ -56,6 +56,9 @@ export const TrackArtwork: React.FC<TrackArtworkProps> = ({
   const [attemptedRecovery, setAttemptedRecovery] = useState(false);
   const [regionalFailed, setRegionalFailed] = useState(false);
   const [isLoaded, setIsLoaded] = useState(false);
+  const [imageAspectState, setImageAspectState] = useState<
+    'square' | 'letterboxed43' | 'widescreen169'
+  >('square');
 
   const regionalFallback = useMemo(
     () => getRegionalFallbackArtwork(region),
@@ -82,6 +85,7 @@ export const TrackArtwork: React.FC<TrackArtworkProps> = ({
     setAttemptedRecovery(false);
     setRegionalFailed(false);
     setIsLoaded(false);
+    setImageAspectState('square');
   }, [trackId, videoId, thumbnailUrl]);
 
   const candidates = useMemo(
@@ -147,6 +151,25 @@ export const TrackArtwork: React.FC<TrackArtworkProps> = ({
       ? regionalFallback.imageSrc
       : '';
 
+  const isVideoThumbnailCandidate = Boolean(
+    activeCandidate &&
+      (activeCandidate.kind === 'youtube' ||
+        activeCandidate.kind === 'youtube-proxy' ||
+        isYouTubeThumbnailUrl(activeCandidate.src))
+  );
+  const isLetterboxedYouTubeSrc = Boolean(
+    resolvedSrc && /\/(?:hqdefault|sddefault)\.jpg(?:[?#]|$)/i.test(resolvedSrc)
+  );
+  const hasExplicitBaseScale = /(?:^|\s)scale-/.test(imgClassName);
+  const cropScaleClass =
+    !imgClassName.includes('object-cover') || hasExplicitBaseScale
+      ? ''
+      : isLetterboxedYouTubeSrc || imageAspectState === 'letterboxed43'
+        ? 'scale-[1.36]'
+        : isVideoThumbnailCandidate || imageAspectState === 'widescreen169'
+          ? 'scale-110'
+          : '';
+
   const handleBrokenImage = () => {
     setIsLoaded(false);
     if (activeCandidate) {
@@ -194,6 +217,18 @@ export const TrackArtwork: React.FC<TrackArtworkProps> = ({
               handleBrokenImage();
               return;
             }
+            if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+              const ratio = img.naturalWidth / img.naturalHeight;
+              if (ratio >= 1.5) {
+                setImageAspectState('widescreen169');
+              } else if (ratio >= 1.2 && isVideoThumbnailCandidate) {
+                setImageAspectState('letterboxed43');
+              } else if (ratio >= 1.2) {
+                setImageAspectState('widescreen169');
+              } else {
+                setImageAspectState('square');
+              }
+            }
             setIsLoaded(true);
             // Opportunistically cache verified remote thumbnails locally in IndexedDB
             if (
@@ -208,7 +243,7 @@ export const TrackArtwork: React.FC<TrackArtworkProps> = ({
               );
             }
           }}
-          className={`${imgClassName} transition-opacity duration-200 ${
+          className={`${imgClassName} ${cropScaleClass} transition-opacity duration-200 ${
             isLoaded ? 'opacity-100' : 'opacity-0'
           }`}
         />
@@ -232,7 +267,7 @@ export const TrackArtwork: React.FC<TrackArtworkProps> = ({
       )}
 
       {showEqualizer && isActive && (
-        <div className="absolute inset-0 bg-[#0B1117]/48 backdrop-blur-[1px] flex items-center justify-center">
+        <div className="absolute inset-0 bg-[#0D1318]/48 backdrop-blur-[1px] flex items-center justify-center">
           <div className="flex items-end gap-[3px] h-3.5">
             <span
               className={`w-[3px] rounded-full bg-white origin-bottom transition-transform duration-200 ${

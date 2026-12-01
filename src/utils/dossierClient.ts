@@ -548,7 +548,7 @@ export async function generateAndShareArtistInstagramStory(
   ctx.fillRect(120, 1520, 840, 110);
   ctx.fillStyle = '#FFFFFF';
   ctx.font = '800 32px "Plus Jakarta Sans", sans-serif';
-  ctx.fillText('🎧 LISTEN & VIEW 360° SYNCED LYRICS ON KAFAL FM', 165, 1585);
+  ctx.fillText('🎧 LISTEN & EXPLORE ON KAFAL FM', 250, 1585);
 
   ctx.fillStyle = '#A1A1AA';
   ctx.font = '500 24px "Inter", sans-serif';

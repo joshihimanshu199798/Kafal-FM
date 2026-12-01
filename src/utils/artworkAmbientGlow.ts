@@ -1,5 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Track } from '../data/tracks';
+import {
+  buildProxiedImageUrl,
+  extractCleanYouTubeId,
+  sanitizeImageUrl,
+} from './artworkFallback';
 import {
   getCachedThumbnailBlobUrl,
   subscribeThumbnailBlobUpdates,
@@ -11,24 +16,90 @@ export interface AmbientPalette {
   accent: string;    // "r, g, b"
 }
 
+export interface DynamicTrackTheme {
+  /** High-contrast solid fill for Play/Pause, progress bar fill, and primary buttons */
+  accentSolid: string;
+  /** WCAG AA+ foreground icon/text color on top of accentSolid (#FFFFFF or #0B1218) */
+  accentOnSolid: string;
+  /** WCAG AA+ text/icon accent color readable on cards & canvas in the active mode */
+  accentText: string;
+  /** Soft translucent pill background derived from the clamped accent */
+  accentSoftBg: string;
+  /** Crisp border tint for highlighted pills */
+  accentSoftBorder: string;
+  /** Soft drop shadow tint for primary Play/Pause button */
+  accentShadow: string;
+  /** Soft radial glow color behind square artwork */
+  artworkGlow: string;
+  /** Subtle ambient wash layered on top of the Alpine Snow / Midnight Ridge canvas */
+  ambientWash: string;
+  /** Top atmospheric radial halo color */
+  ambientHalo: string;
+  /** Segmented tab bar track background */
+  tabTrackBg: string;
+  /** Segmented tab bar track border */
+  tabTrackBorder: string;
+  /** Active tab pill surface */
+  tabActiveBg: string;
+  /** Active tab pill ring/border */
+  tabActiveBorder: string;
+  /** Progress bar unfilled track background */
+  progressTrackBg: string;
+  /** Guaranteed high-contrast primary text color */
+  primaryText: string;
+  /** Guaranteed high-contrast secondary text color */
+  secondaryText: string;
+  /** Whether the base hue came from live pixel sampling or deterministic fallback */
+  source: 'extracted' | 'fallback';
+}
+
+type RgbTuple = [number, number, number];
+
+interface ExtractedSwatch {
+  dominant: RgbTuple;
+  secondary: RgbTuple;
+  source: 'extracted' | 'fallback';
+}
+
+// Curated Nanda Devi Glacier & Copper + Himalayan Alpine deterministic fallbacks
+const DETERMINISTIC_PALETTES: Array<{ dominant: RgbTuple; secondary: RgbTuple }> = [
+  // Nanda Devi Glacier Blue & Copper
+  { dominant: [2, 132, 199], secondary: [194, 89, 43] },
+  // Copper Clay & Glacial Slate
+  { dominant: [200, 109, 59], secondary: [15, 76, 92] },
+  // Himalayan Pine Teal & Warm Ochre
+  { dominant: [15, 118, 110], secondary: [180, 83, 9] },
+  // Alpine Forest & Terracotta
+  { dominant: [45, 106, 79], secondary: [194, 89, 43] },
+  // Dusk Ridge Indigo & Glacier Sky
+  { dominant: [79, 70, 229], secondary: [2, 132, 199] },
+  // Rhododendron Berry & Warm Amber
+  { dominant: [190, 18, 60], secondary: [217, 119, 6] },
+  // High Altitude Cobalt & Teal
+  { dominant: [37, 99, 235], secondary: [13, 148, 136] },
+  // Saffron Ridge & Deep Slate
+  { dominant: [180, 83, 9], secondary: [14, 116, 144] },
+];
+
 const REGION_PALETTES: Record<string, AmbientPalette[]> = {
   Garhwali: [
-    { primary: '225, 29, 72', secondary: '245, 158, 11', accent: '124, 58, 237' },
-    { primary: '234, 88, 12', secondary: '225, 29, 72', accent: '16, 185, 129' },
-    { primary: '190, 18, 60', secondary: '59, 130, 246', accent: '251, 191, 36' },
+    { primary: '200, 109, 59', secondary: '2, 132, 199', accent: '180, 83, 9' },
+    { primary: '190, 18, 60', secondary: '200, 109, 59', accent: '15, 118, 110' },
+    { primary: '2, 132, 199', secondary: '194, 89, 43', accent: '79, 70, 229' },
   ],
   Kumaoni: [
-    { primary: '217, 119, 6', secondary: '225, 29, 72', accent: '14, 165, 233' },
-    { primary: '16, 185, 129', secondary: '245, 158, 11', accent: '225, 29, 72' },
-    { primary: '244, 63, 94', secondary: '139, 92, 246', accent: '251, 191, 36' },
+    { primary: '15, 118, 110', secondary: '200, 109, 59', accent: '2, 132, 199' },
+    { primary: '45, 106, 79', secondary: '180, 83, 9', accent: '2, 132, 199' },
+    { primary: '2, 132, 199', secondary: '15, 118, 110', accent: '194, 89, 43' },
   ],
   Jaunsari: [
-    { primary: '139, 92, 246', secondary: '225, 29, 72', accent: '245, 158, 11' },
-    { primary: '14, 165, 233', secondary: '225, 29, 72', accent: '16, 185, 129' },
-    { primary: '225, 29, 72', secondary: '20, 184, 166', accent: '251, 191, 36' },
+    { primary: '79, 70, 229', secondary: '2, 132, 199', accent: '200, 109, 59' },
+    { primary: '37, 99, 235', secondary: '15, 118, 110', accent: '180, 83, 9' },
+    { primary: '194, 89, 43', secondary: '45, 106, 79', accent: '2, 132, 199' },
   ],
 };
 
+const swatchCache = new Map<string, ExtractedSwatch>();
 const paletteCache = new Map<string, AmbientPalette>();
 
 function hashString(input: string): number {
@@ -40,128 +111,601 @@ function hashString(input: string): number {
   return h >>> 0;
 }
 
+function clamp(val: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, val));
+}
+
+function clampByte(n: number): number {
+  return Math.max(0, Math.min(255, Math.round(n)));
+}
+
+function rgbToHex([r, g, b]: RgbTuple): string {
+  const toHex = (v: number) => clampByte(v).toString(16).padStart(2, '0');
+  return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
+}
+
+function rgbToHsl([rRaw, gRaw, bRaw]: RgbTuple): [number, number, number] {
+  const r = clamp(rRaw, 0, 255) / 255;
+  const g = clamp(gRaw, 0, 255) / 255;
+  const b = clamp(bRaw, 0, 255) / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const l = (max + min) / 2;
+  let h = 0;
+  let s = 0;
+
+  if (max !== min) {
+    const d = max - min;
+    s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    switch (max) {
+      case r:
+        h = (g - b) / d + (g < b ? 6 : 0);
+        break;
+      case g:
+        h = (b - r) / d + 2;
+        break;
+      default:
+        h = (r - g) / d + 4;
+        break;
+    }
+    h *= 60;
+  }
+
+  return [h, s * 100, l * 100];
+}
+
+function hslToRgb(hRaw: number, sRaw: number, lRaw: number): RgbTuple {
+  const h = ((hRaw % 360) + 360) % 360;
+  const s = clamp(sRaw, 0, 100) / 100;
+  const l = clamp(lRaw, 0, 100) / 100;
+
+  if (s === 0) {
+    const v = clampByte(l * 255);
+    return [v, v, v];
+  }
+
+  const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+  const p = 2 * l - q;
+  const hueToChannel = (tInput: number) => {
+    let t = tInput;
+    if (t < 0) t += 1;
+    if (t > 1) t -= 1;
+    if (t < 1 / 6) return p + (q - p) * 6 * t;
+    if (t < 1 / 2) return q;
+    if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
+    return p;
+  };
+
+  const hk = h / 360;
+  return [
+    clampByte(hueToChannel(hk + 1 / 3) * 255),
+    clampByte(hueToChannel(hk) * 255),
+    clampByte(hueToChannel(hk - 1 / 3) * 255),
+  ];
+}
+
+/** WCAG 2.1 relative luminance */
+function getRelativeLuminance([r, g, b]: RgbTuple): number {
+  const toLinear = (c: number) => {
+    const s = clamp(c, 0, 255) / 255;
+    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+  };
+  return 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
+}
+
+/** WCAG 2.1 contrast ratio between two RGB colors (1.0 - 21.0) */
+function getContrastRatio(a: RgbTuple, b: RgbTuple): number {
+  const la = getRelativeLuminance(a);
+  const lb = getRelativeLuminance(b);
+  const lighter = Math.max(la, lb);
+  const darker = Math.min(la, lb);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+const WHITE_RGB: RgbTuple = [255, 255, 255];
+const DARK_INK_RGB: RgbTuple = [13, 19, 24]; // #0D1318
+const LIGHT_CARD_RGB: RgbTuple = [255, 255, 255];
+const LIGHT_SURFACE_RGB: RgbTuple = [231, 240, 245]; // #E7F0F5
+const DARK_CARD_RGB: RgbTuple = [21, 30, 38]; // #151E26
+const DARK_CANVAS_RGB: RgbTuple = [13, 19, 24]; // #0D1318
+
+/**
+ * Adjusts lightness for a given hue/saturation until the target WCAG contrast
+ * ratio against the reference background(s) is strictly satisfied.
+ */
+function ensureContrastAgainst(
+  hue: number,
+  saturation: number,
+  initialLightness: number,
+  direction: 'darken' | 'lighten',
+  referenceBgs: RgbTuple[],
+  minRatio: number
+): RgbTuple {
+  let l = clamp(initialLightness, 10, 92);
+  let candidate = hslToRgb(hue, saturation, l);
+
+  const passes = (rgb: RgbTuple) =>
+    referenceBgs.every((bg) => getContrastRatio(rgb, bg) >= minRatio);
+
+  let guard = 0;
+  while (!passes(candidate) && guard < 45) {
+    l = direction === 'darken' ? l - 1.5 : l + 1.5;
+    if (l < 8 || l > 94) break;
+    candidate = hslToRgb(hue, saturation, l);
+    guard += 1;
+  }
+
+  return candidate;
+}
+
+export function getDeterministicTrackSwatch(track: Track): ExtractedSwatch {
+  const key = `${track.id}|${track.title}|${track.artist}|${track.language || track.region || ''}`;
+  const idx = hashString(key) % DETERMINISTIC_PALETTES.length;
+  const pick = DETERMINISTIC_PALETTES[idx];
+  return {
+    dominant: pick.dominant,
+    secondary: pick.secondary,
+    source: 'fallback',
+  };
+}
+
 export function getSeededFallbackPalette(track: Track): AmbientPalette {
   const pool = REGION_PALETTES[track.region] || REGION_PALETTES.Garhwali;
   const seed = hashString(`${track.id}|${track.youtubeId}|${track.thumbnailUrl || ''}`);
   return pool[seed % pool.length];
 }
 
-function clampByte(n: number): number {
-  return Math.max(24, Math.min(245, Math.round(n)));
-}
+/**
+ * Derives a high-contrast, WCAG-compliant Now Playing dynamic palette from an
+ * extracted or deterministic RGB swatch while clamping saturation and luminance
+ * so surfaces, pills, and text always remain crisp in both Light and Dark modes.
+ */
+export function buildDynamicTrackTheme(
+  swatch: ExtractedSwatch,
+  isDark: boolean
+): DynamicTrackTheme {
+  const [rawHue, rawSat] = rgbToHsl(swatch.dominant);
+  const [secHue] = rgbToHsl(swatch.secondary);
 
-function boostVibrance(r: number, g: number, b: number): [number, number, number] {
-  const avg = (r + g + b) / 3;
-  const satBoost = 1.45;
-  let nr = avg + (r - avg) * satBoost;
-  let ng = avg + (g - avg) * satBoost;
-  let nb = avg + (b - avg) * satBoost;
+  // If the sampled image is near-greyscale (very low saturation), softly steer
+  // toward Nanda Devi Glacier Blue (200°) so accents still feel intentional.
+  const effectiveHue = rawSat < 10 ? 200 : rawHue;
+  const effectiveSecondaryHue = rawSat < 10 ? 22 : secHue;
 
-  // Lift very dark frames so the glow stays visible
-  const lum = 0.299 * nr + 0.587 * ng + 0.114 * nb;
-  if (lum < 85) {
-    const lift = 85 - lum;
-    nr += lift * 0.7;
-    ng += lift * 0.55;
-    nb += lift * 0.65;
+  if (!isDark) {
+    // ALPINE SNOW LIGHT MODE: rich readable accent + whisper-soft atmospheric tint
+    const solidSat = clamp(rawSat < 10 ? 58 : rawSat * 0.92, 42, 72);
+    const solidRgb = ensureContrastAgainst(
+      effectiveHue,
+      solidSat,
+      38,
+      'darken',
+      [WHITE_RGB],
+      4.8
+    );
+
+    const textSat = clamp(solidSat, 44, 74);
+    const textRgb = ensureContrastAgainst(
+      effectiveHue,
+      textSat,
+      34,
+      'darken',
+      [LIGHT_CARD_RGB, LIGHT_SURFACE_RGB],
+      4.8
+    );
+
+    const tintRgb = hslToRgb(effectiveHue, clamp(solidSat, 36, 62), 54);
+    const secondaryTintRgb = hslToRgb(
+      effectiveSecondaryHue,
+      clamp(solidSat * 0.85, 32, 58),
+      56
+    );
+    const [tr, tg, tb] = tintRgb;
+    const [sr, sg, sb] = secondaryTintRgb;
+    const [ar, ag, ab] = solidRgb;
+
+    return {
+      accentSolid: rgbToHex(solidRgb),
+      accentOnSolid: '#FFFFFF',
+      accentText: rgbToHex(textRgb),
+      accentSoftBg: `rgba(${ar}, ${ag}, ${ab}, 0.11)`,
+      accentSoftBorder: `rgba(${ar}, ${ag}, ${ab}, 0.34)`,
+      accentShadow: `0 12px 28px -8px rgba(${ar}, ${ag}, ${ab}, 0.48)`,
+      artworkGlow: `rgba(${tr}, ${tg}, ${tb}, 0.30)`,
+      ambientWash: `radial-gradient(110% 62% at 50% 0%, rgba(${tr}, ${tg}, ${tb}, 0.17) 0%, rgba(${sr}, ${sg}, ${sb}, 0.08) 44%, rgba(244, 247, 250, 0) 82%)`,
+      ambientHalo: `rgba(${tr}, ${tg}, ${tb}, 0.22)`,
+      tabTrackBg: `rgba(${tr}, ${tg}, ${tb}, 0.10)`,
+      tabTrackBorder: `rgba(${ar}, ${ag}, ${ab}, 0.18)`,
+      tabActiveBg: '#FFFFFF',
+      tabActiveBorder: `rgba(${ar}, ${ag}, ${ab}, 0.26)`,
+      progressTrackBg: 'rgba(12, 22, 29, 0.15)',
+      primaryText: '#0C161D',
+      secondaryText: '#3E5260',
+      source: swatch.source,
+    };
   }
-  return [clampByte(nr), clampByte(ng), clampByte(nb)];
+
+  // MIDNIGHT RIDGE DARK MODE: luminous contrast-checked accent + restrained moody wash
+  const solidSat = clamp(rawSat < 10 ? 64 : rawSat * 0.95, 48, 78);
+  const candidateBright = hslToRgb(effectiveHue, solidSat, 62);
+  const contrastWithDarkInk = getContrastRatio(candidateBright, DARK_INK_RGB);
+  const contrastWithWhite = getContrastRatio(candidateBright, WHITE_RGB);
+
+  let solidRgb: RgbTuple;
+  let accentOnSolid: string;
+
+  if (contrastWithDarkInk >= contrastWithWhite) {
+    // Luminous accent with crisp dark ink icon (guaranteed >= 5.2:1 contrast)
+    solidRgb = ensureContrastAgainst(
+      effectiveHue,
+      solidSat,
+      62,
+      'lighten',
+      [DARK_INK_RGB, DARK_CANVAS_RGB],
+      5.2
+    );
+    accentOnSolid = '#0C161D';
+  } else {
+    // Rich deep-vibrant accent with pure white icon (guaranteed >= 5.0:1 contrast)
+    solidRgb = ensureContrastAgainst(
+      effectiveHue,
+      solidSat,
+      46,
+      'darken',
+      [WHITE_RGB],
+      5.0
+    );
+    accentOnSolid = '#FFFFFF';
+  }
+
+  // Readable accent text on dark Midnight Ridge cards (#13222C) & canvas (#0B1218)
+  const textRgb = ensureContrastAgainst(
+    effectiveHue,
+    clamp(solidSat, 50, 82),
+    68,
+    'lighten',
+    [DARK_CARD_RGB, DARK_CANVAS_RGB],
+    5.4
+  );
+
+  const tintRgb = hslToRgb(effectiveHue, clamp(solidSat, 44, 72), 48);
+  const secondaryTintRgb = hslToRgb(
+    effectiveSecondaryHue,
+    clamp(solidSat * 0.85, 38, 66),
+    44
+  );
+  const [tr, tg, tb] = tintRgb;
+  const [sr, sg, sb] = secondaryTintRgb;
+  const [ar, ag, ab] = textRgb;
+
+  return {
+    accentSolid: rgbToHex(solidRgb),
+    accentOnSolid,
+    accentText: rgbToHex(textRgb),
+    accentSoftBg: `rgba(${ar}, ${ag}, ${ab}, 0.16)`,
+    accentSoftBorder: `rgba(${ar}, ${ag}, ${ab}, 0.40)`,
+    accentShadow: `0 12px 30px -8px rgba(${tr}, ${tg}, ${tb}, 0.52)`,
+    artworkGlow: `rgba(${tr}, ${tg}, ${tb}, 0.36)`,
+    ambientWash: `radial-gradient(115% 65% at 50% 0%, rgba(${tr}, ${tg}, ${tb}, 0.28) 0%, rgba(${sr}, ${sg}, ${sb}, 0.12) 46%, rgba(13, 19, 24, 0) 84%)`,
+    ambientHalo: `rgba(${tr}, ${tg}, ${tb}, 0.28)`,
+    tabTrackBg: 'rgba(21, 30, 38, 0.90)',
+    tabTrackBorder: `rgba(${ar}, ${ag}, ${ab}, 0.22)`,
+    tabActiveBg: '#1D2833',
+    tabActiveBorder: `rgba(${ar}, ${ag}, ${ab}, 0.38)`,
+    progressTrackBg: 'rgba(242, 247, 250, 0.18)',
+    primaryText: '#F2F7FA',
+    secondaryText: '#A6BCCB',
+    source: swatch.source,
+  };
 }
 
-async function sampleImageColors(src: string): Promise<AmbientPalette | null> {
+/**
+ * CORS-safe pixel sampler: sets crossOrigin = "anonymous", samples the central
+ * 70% of the image (skipping black letterbox bars & YouTube placeholders), and
+ * wraps all canvas reads in try/catch so CORS restrictions never throw or log errors.
+ */
+async function sampleImageSwatch(src: string): Promise<ExtractedSwatch | null> {
+  if (typeof window === 'undefined' || typeof document === 'undefined' || !src) {
+    return null;
+  }
+
   return new Promise((resolve) => {
+    let settled = false;
+    const finish = (result: ExtractedSwatch | null) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timeout);
+      resolve(result);
+    };
+
     const img = new Image();
     img.crossOrigin = 'anonymous';
+    img.decoding = 'async';
 
-    const timeout = window.setTimeout(() => resolve(null), 2200);
+    const timeout = window.setTimeout(() => finish(null), 2600);
 
     img.onload = () => {
-      window.clearTimeout(timeout);
       try {
-        const size = 16;
+        const nw = img.naturalWidth;
+        const nh = img.naturalHeight;
+        // Skip empty frames or YouTube's 120x90 grey unavailable placeholder
+        if (!nw || !nh || (nw <= 120 && nh <= 90)) {
+          finish(null);
+          return;
+        }
+
+        const size = 24;
         const canvas = document.createElement('canvas');
         canvas.width = size;
         canvas.height = size;
         const ctx = canvas.getContext('2d', { willReadFrequently: true });
         if (!ctx) {
-          resolve(null);
+          finish(null);
           return;
         }
-        ctx.drawImage(img, 0, 0, size, size);
+
+        // Crop into central 70% to ignore top/bottom/side letterbox bars on 16:9 / 4:3 thumbnails
+        const sx = Math.floor(nw * 0.15);
+        const sy = Math.floor(nh * 0.15);
+        const sw = Math.max(1, Math.floor(nw * 0.7));
+        const sh = Math.max(1, Math.floor(nh * 0.7));
+        ctx.drawImage(img, sx, sy, sw, sh, 0, 0, size, size);
+
+        // May throw SecurityError if remote host omitted CORS headers — caught cleanly below
         const { data } = ctx.getImageData(0, 0, size, size);
 
-        // Compute top half, bottom half, and most saturated pixel clusters
-        let r1 = 0, g1 = 0, b1 = 0, c1 = 0;
-        let r2 = 0, g2 = 0, b2 = 0, c2 = 0;
-        let bestSat = -1;
-        let bestRgb: [number, number, number] = [225, 29, 72];
+        // Bucket colors by 12 hue slices (30° each) to find the true dominant vibrant color
+        const buckets: Array<{
+          weight: number;
+          r: number;
+          g: number;
+          b: number;
+        }> = Array.from({ length: 12 }, () => ({ weight: 0, r: 0, g: 0, b: 0 }));
 
-        for (let y = 0; y < size; y += 1) {
-          for (let x = 0; x < size; x += 1) {
-            const idx = (y * size + x) * 4;
-            const r = data[idx];
-            const g = data[idx + 1];
-            const b = data[idx + 2];
-            const a = data[idx + 3];
-            if (a < 120) continue;
+        let sumR = 0;
+        let sumG = 0;
+        let sumB = 0;
+        let validCount = 0;
 
-            const max = Math.max(r, g, b);
-            const min = Math.min(r, g, b);
-            const sat = max - min;
+        for (let i = 0; i < data.length; i += 4) {
+          const r = data[i];
+          const g = data[i + 1];
+          const b = data[i + 2];
+          const a = data[i + 3];
+          if (a < 140) continue;
 
-            // Ignore near-black letterbox edges
-            if (max < 25) continue;
+          const max = Math.max(r, g, b);
+          const min = Math.min(r, g, b);
+          // Skip near-black letterbox remnants and blown-out white pixels
+          if (max < 28 || min > 238) continue;
 
-            if (sat > bestSat && max > 50) {
-              bestSat = sat;
-              bestRgb = [r, g, b];
-            }
+          sumR += r;
+          sumG += g;
+          sumB += b;
+          validCount += 1;
 
-            if (y < size / 2) {
-              r1 += r; g1 += g; b1 += b; c1 += 1;
-            } else {
-              r2 += r; g2 += g; b2 += b; c2 += 1;
-            }
-          }
+          const [h, s, l] = rgbToHsl([r, g, b]);
+          if (s < 14 || l < 12 || l > 88) continue;
+
+          // Favor moderately vibrant, mid-lightness pixels for clean musical identity
+          const lWeight = 1 - Math.abs(l - 50) / 50;
+          const weight = (s / 100) * (0.45 + 0.55 * lWeight);
+          const bucketIdx = Math.floor(((h % 360) + 360) % 360 / 30) % 12;
+          const bucket = buckets[bucketIdx];
+          bucket.weight += weight;
+          bucket.r += r * weight;
+          bucket.g += g * weight;
+          bucket.b += b * weight;
         }
 
-        if (c1 === 0 && c2 === 0) {
-          resolve(null);
+        if (validCount === 0) {
+          finish(null);
           return;
         }
 
-        const top = c1 > 0
-          ? boostVibrance(r1 / c1, g1 / c1, b1 / c1)
-          : boostVibrance(bestRgb[0], bestRgb[1], bestRgb[2]);
-        const bottom = c2 > 0
-          ? boostVibrance(r2 / c2, g2 / c2, b2 / c2)
-          : top;
-        const vibrant = boostVibrance(bestRgb[0], bestRgb[1], bestRgb[2]);
+        const ranked = buckets
+          .filter((b) => b.weight > 0.05)
+          .sort((a, b) => b.weight - a.weight);
 
-        resolve({
-          primary: `${vibrant[0]}, ${vibrant[1]}, ${vibrant[2]}`,
-          secondary: `${top[0]}, ${top[1]}, ${top[2]}`,
-          accent: `${bottom[0]}, ${bottom[1]}, ${bottom[2]}`,
-        });
+        let dominant: RgbTuple;
+        let secondary: RgbTuple;
+
+        if (ranked.length > 0) {
+          const top = ranked[0];
+          dominant = [
+            clampByte(top.r / top.weight),
+            clampByte(top.g / top.weight),
+            clampByte(top.b / top.weight),
+          ];
+          const second = ranked[1] || top;
+          secondary = [
+            clampByte(second.r / second.weight),
+            clampByte(second.g / second.weight),
+            clampByte(second.b / second.weight),
+          ];
+        } else {
+          // Neutral / monochrome artwork: fall back to average tone
+          dominant = [
+            clampByte(sumR / validCount),
+            clampByte(sumG / validCount),
+            clampByte(sumB / validCount),
+          ];
+          secondary = dominant;
+        }
+
+        finish({ dominant, secondary, source: 'extracted' });
       } catch {
-        // Canvas tainted by CORS or readback unavailable
-        resolve(null);
+        // Canvas tainted by CORS or image decode unavailable — silently fall back
+        finish(null);
       }
     };
 
     img.onerror = () => {
-      window.clearTimeout(timeout);
-      resolve(null);
+      finish(null);
     };
 
-    img.src = src;
+    try {
+      img.src = src;
+    } catch {
+      finish(null);
+    }
   });
 }
 
+function buildSamplingCandidateUrls(track: Track): string[] {
+  const urls: string[] = [];
+  const seen = new Set<string>();
+  const add = (u?: string | null) => {
+    if (!u || seen.has(u)) return;
+    seen.add(u);
+    urls.push(u);
+  };
+
+  // 1. Local IndexedDB blob URL (instant, same-origin, zero CORS issues)
+  add(getCachedThumbnailBlobUrl(track.id));
+
+  // 2. Clean thumbnailUrl (prefer same-origin proxy first for remote hosts, or direct with crossOrigin)
+  const cleanThumb = sanitizeImageUrl(track.thumbnailUrl);
+  const cleanVideoId =
+    extractCleanYouTubeId(track.youtubeId) ||
+    extractCleanYouTubeId(track.thumbnailUrl);
+
+  if (cleanThumb) {
+    if (cleanThumb.startsWith('/') || cleanThumb.startsWith('blob:') || cleanThumb.startsWith('data:')) {
+      add(cleanThumb);
+    } else {
+      add(buildProxiedImageUrl(cleanThumb));
+      add(cleanThumb);
+    }
+  }
+
+  // 3. YouTube thumbnail (same-origin CORS-safe proxy first, then direct with crossOrigin="anonymous")
+  if (cleanVideoId) {
+    const ytMq = `https://i.ytimg.com/vi/${cleanVideoId}/mqdefault.jpg`;
+    add(buildProxiedImageUrl(ytMq));
+    add(ytMq);
+  }
+
+  return urls;
+}
+
+export const DYNAMIC_THUMBNAIL_ACCENT_KEY =
+  'kafal_fm_dynamic_thumbnail_accent_v1';
+
+const dynamicAccentListeners = new Set<() => void>();
+
+export function readDynamicThumbnailAccent(): boolean {
+  try {
+    const raw = localStorage.getItem(DYNAMIC_THUMBNAIL_ACCENT_KEY);
+    if (raw === 'false' || raw === '0' || raw === 'off') return false;
+    return true;
+  } catch {
+    return true;
+  }
+}
+
+export function saveDynamicThumbnailAccent(enabled: boolean): void {
+  try {
+    localStorage.setItem(DYNAMIC_THUMBNAIL_ACCENT_KEY, String(enabled));
+  } catch {
+    // ignore storage errors
+  }
+  dynamicAccentListeners.forEach((fn) => fn());
+}
+
+export function subscribeDynamicThumbnailAccent(
+  listener: () => void
+): () => void {
+  dynamicAccentListeners.add(listener);
+  return () => {
+    dynamicAccentListeners.delete(listener);
+  };
+}
+
+const DEFAULT_FALLBACK_SWATCH: ExtractedSwatch = {
+  dominant: DETERMINISTIC_PALETTES[0].dominant,
+  secondary: DETERMINISTIC_PALETTES[0].secondary,
+  source: 'fallback',
+};
+
 /**
- * React hook that extracts a vibrant CSS color palette from the active track's artwork
- * (preferring local offline Blob URLs first, then artwork URL / YouTube thumbnail),
- * falling back seamlessly to a deterministic track-seeded palette when CORS blocks pixel readback.
+ * React hook that derives a CORS-safe, WCAG contrast-verified Now Playing theme
+ * dynamically from the active track's cover thumbnail, falling back cleanly and
+ * deterministically to Kafal FM's Nanda Devi Glacier & Copper / Alpine Snow palette.
+ */
+export function useDynamicTrackTheme(
+  track: Track | null,
+  isDark: boolean
+): DynamicTrackTheme {
+  const [blobTick, setBlobTick] = useState(0);
+  const [dynamicAccentEnabled, setDynamicAccentEnabled] = useState<boolean>(() =>
+    readDynamicThumbnailAccent()
+  );
+  const [swatch, setSwatch] = useState<ExtractedSwatch>(() => {
+    if (!track || !readDynamicThumbnailAccent()) {
+      return DEFAULT_FALLBACK_SWATCH;
+    }
+    return swatchCache.get(track.id) || getDeterministicTrackSwatch(track);
+  });
+
+  useEffect(() => {
+    return subscribeDynamicThumbnailAccent(() => {
+      setDynamicAccentEnabled(readDynamicThumbnailAccent());
+    });
+  }, []);
+
+  useEffect(() => {
+    return subscribeThumbnailBlobUpdates(() => setBlobTick((n) => n + 1));
+  }, []);
+
+  useEffect(() => {
+    if (!track || !dynamicAccentEnabled) {
+      setSwatch(DEFAULT_FALLBACK_SWATCH);
+      return;
+    }
+    let cancelled = false;
+
+    const cached = swatchCache.get(track.id);
+    const fallback = getDeterministicTrackSwatch(track);
+    setSwatch(cached || fallback);
+
+    // Skip network sampling if already extracted & cached for this track
+    if (cached && cached.source === 'extracted') {
+      return;
+    }
+
+    const candidates = buildSamplingCandidateUrls(track);
+    if (candidates.length === 0) return;
+
+    (async () => {
+      for (const src of candidates) {
+        const extracted = await sampleImageSwatch(src);
+        if (cancelled) return;
+        if (extracted) {
+          swatchCache.set(track.id, extracted);
+          setSwatch(extracted);
+          return;
+        }
+      }
+      if (!cancelled) {
+        swatchCache.set(track.id, fallback);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [track?.id, track?.thumbnailUrl, track?.youtubeId, blobTick, dynamicAccentEnabled]);
+
+  const effectiveSwatch = dynamicAccentEnabled ? swatch : DEFAULT_FALLBACK_SWATCH;
+  return useMemo(
+    () => buildDynamicTrackTheme(effectiveSwatch, isDark),
+    [effectiveSwatch, isDark]
+  );
+}
+
+/**
+ * Backwards-compatible ambient glow hook returning raw RGB triplet strings.
  */
 export function useArtworkAmbientGlow(track: Track): AmbientPalette {
   const [blobTick, setBlobTick] = useState(0);
@@ -179,22 +723,19 @@ export function useArtworkAmbientGlow(track: Track): AmbientPalette {
     const cached = paletteCache.get(track.id);
     setPalette(cached || fallback);
 
-    const blobUrl = getCachedThumbnailBlobUrl(track.id);
-    const candidates = [
-      blobUrl,
-      track.thumbnailUrl,
-      track.youtubeId && track.youtubeId.length === 11
-        ? `https://i.ytimg.com/vi/${track.youtubeId}/mqdefault.jpg`
-        : null,
-    ].filter((u): u is string => Boolean(u));
-
+    const candidates = buildSamplingCandidateUrls(track);
     (async () => {
       for (const src of candidates) {
-        const extracted = await sampleImageColors(src);
+        const extracted = await sampleImageSwatch(src);
         if (cancelled) return;
         if (extracted) {
-          paletteCache.set(track.id, extracted);
-          setPalette(extracted);
+          const next: AmbientPalette = {
+            primary: `${extracted.dominant[0]}, ${extracted.dominant[1]}, ${extracted.dominant[2]}`,
+            secondary: `${extracted.secondary[0]}, ${extracted.secondary[1]}, ${extracted.secondary[2]}`,
+            accent: `${extracted.dominant[0]}, ${extracted.dominant[1]}, ${extracted.dominant[2]}`,
+          };
+          paletteCache.set(track.id, next);
+          setPalette(next);
           return;
         }
       }

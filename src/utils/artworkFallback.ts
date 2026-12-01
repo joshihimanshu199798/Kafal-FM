@@ -3,6 +3,7 @@ import kumaoniRegionalArt from '../assets/images/kumaoni_regional_art_1795280300
 import jaunsariRegionalArt from '../assets/images/jaunsari_regional_art_1795280301980.jpg';
 import hindiPunjabiRegionalArt from '../assets/images/hindi_punjabi_art_1795280313087.jpg';
 import globalAlpineRegionalArt from '../assets/images/global_alpine_art_1795280300338.jpg';
+import { canUseSameOriginApi } from './capacitorRuntime';
 
 export interface RegionalFallbackConfig {
   key: 'garhwali' | 'kumaoni' | 'jaunsari' | 'hindi_punjabi' | 'alpine';
@@ -93,8 +94,12 @@ export function sanitizeImageUrl(raw?: string | null): string | null {
     return value;
   }
 
-  // Permit relative local paths (bundled assets or same-origin API routes)
-  if (value.startsWith('/') && !value.startsWith('//')) {
+  // Permit relative local paths (Vite base: './' bundled assets or same-origin routes)
+  if (
+    value.startsWith('./') ||
+    value.startsWith('../') ||
+    (value.startsWith('/') && !value.startsWith('//'))
+  ) {
     return value;
   }
 
@@ -138,6 +143,7 @@ export function sanitizeImageUrl(raw?: string | null): string | null {
  */
 export function buildProxiedImageUrl(remoteUrl: string): string | null {
   if (!remoteUrl || !/^https?:\/\//i.test(remoteUrl)) return null;
+  if (!canUseSameOriginApi()) return null;
   if (remoteUrl.includes('/api/proxy-image')) return remoteUrl;
   return `/api/proxy-image?url=${encodeURIComponent(remoteUrl)}`;
 }
@@ -292,11 +298,17 @@ export function buildArtworkCandidateChain({
 
   const safeThumbUrl = !recoveredVideoId ? sanitizeImageUrl(thumbnailUrl) : null;
 
+  const isLetterboxedYtThumb = Boolean(
+    safeThumbUrl &&
+      isYouTubeThumbnailUrl(safeThumbUrl) &&
+      /\/(?:hqdefault|sddefault|default)\.(?:jpg|webp)/i.test(safeThumbUrl)
+  );
+
   const pushThumbnailCandidates = () => {
     if (!safeThumbUrl) return;
     pushUnique({
       src: safeThumbUrl,
-      kind: 'direct',
+      kind: isYouTubeThumbnailUrl(safeThumbUrl) ? 'youtube' : 'direct',
       cacheSourceUrl: /^https?:\/\//i.test(safeThumbUrl)
         ? safeThumbUrl
         : undefined,
@@ -305,7 +317,7 @@ export function buildArtworkCandidateChain({
     if (proxiedThumb) {
       pushUnique({
         src: proxiedThumb,
-        kind: 'proxy',
+        kind: isYouTubeThumbnailUrl(safeThumbUrl) ? 'youtube-proxy' : 'proxy',
         cacheSourceUrl: safeThumbUrl,
       });
     }
@@ -316,9 +328,9 @@ export function buildArtworkCandidateChain({
     if (preferHighRes) {
       const tiers = [
         `https://i.ytimg.com/vi/${cleanVideoId}/maxresdefault.jpg`,
+        `https://i.ytimg.com/vi/${cleanVideoId}/mqdefault.jpg`,
         `https://i.ytimg.com/vi/${cleanVideoId}/sddefault.jpg`,
         `https://i.ytimg.com/vi/${cleanVideoId}/hqdefault.jpg`,
-        `https://i.ytimg.com/vi/${cleanVideoId}/mqdefault.jpg`,
       ];
       for (const ytUrl of tiers) {
         pushUnique({
@@ -327,17 +339,18 @@ export function buildArtworkCandidateChain({
           cacheSourceUrl: ytUrl,
         });
       }
-      const proxyHq = buildProxiedImageUrl(
-        `https://i.ytimg.com/vi/${cleanVideoId}/hqdefault.jpg`
+      const proxyMq = buildProxiedImageUrl(
+        `https://i.ytimg.com/vi/${cleanVideoId}/mqdefault.jpg`
       );
-      if (proxyHq) {
+      if (proxyMq) {
         pushUnique({
-          src: proxyHq,
+          src: proxyMq,
           kind: 'youtube-proxy',
-          cacheSourceUrl: `https://i.ytimg.com/vi/${cleanVideoId}/hqdefault.jpg`,
+          cacheSourceUrl: `https://i.ytimg.com/vi/${cleanVideoId}/mqdefault.jpg`,
         });
       }
     } else {
+      // mqdefault (320x180) is native 16:9 with zero top/bottom black letterbox bars
       const mqUrl = `https://i.ytimg.com/vi/${cleanVideoId}/mqdefault.jpg`;
       const hqUrl = `https://i.ytimg.com/vi/${cleanVideoId}/hqdefault.jpg`;
       pushUnique({
@@ -361,12 +374,12 @@ export function buildArtworkCandidateChain({
     }
   };
 
-  if (preferHighRes) {
-    // Full-screen hero prioritizes crisp YouTube HD frames, then explicit thumbnailUrl
+  if (preferHighRes || isLetterboxedYtThumb) {
+    // Prioritize native 16:9 YouTube frames (zero black letterbox bars) ahead of hqdefault/sddefault
     pushYouTubeCandidates();
     pushThumbnailCandidates();
   } else {
-    // Cards/thumbnails prioritize explicit thumbnailUrl, then YouTube tiers
+    // Cards/thumbnails with custom non-letterboxed artwork prioritize explicit thumbnailUrl first
     pushThumbnailCandidates();
     pushYouTubeCandidates();
   }

@@ -8,11 +8,15 @@ import {
   sanitizeImageUrl,
 } from '../utils/artworkFallback';
 import { getDynamicDisplayYear } from '../utils/freshnessEngine';
+import { getTrackLanguageLabel } from '../data/multiLanguageCatalog';
+import { parseTrackEntities } from '../utils/trackMetadataParser';
+import { useDynamicTrackTheme } from '../utils/artworkAmbientGlow';
 
 interface SpotlightCarouselProps {
   tracks: Track[];
-  currentTrack: Track;
+  currentTrack: Track | null;
   isPlaying: boolean;
+  isDark?: boolean;
   badgePrefix?: string;
   sectionAriaLabel?: string;
   onSelectTrack: (track: Track, queue?: Track[]) => void;
@@ -64,8 +68,9 @@ export const SpotlightCarousel: React.FC<SpotlightCarouselProps> = ({
   tracks,
   currentTrack,
   isPlaying,
-  badgePrefix = 'PREMIERE',
-  sectionAriaLabel = 'Featured Premieres',
+  isDark = false,
+  badgePrefix = 'FEATURED DROP',
+  sectionAriaLabel = 'Featured Drop Spotlight',
   onSelectTrack,
   onPlayPause,
 }) => {
@@ -84,6 +89,9 @@ export const SpotlightCarousel: React.FC<SpotlightCarouselProps> = ({
     }
     return unique;
   }, [tracks]);
+
+  const activeSlideTrack = spotlightTracks[activeIndex] || spotlightTracks[0] || null;
+  const dynamicTheme = useDynamicTrackTheme(activeSlideTrack, isDark);
 
   const handleScroll = useCallback(() => {
     const container = scrollContainerRef.current;
@@ -109,10 +117,9 @@ export const SpotlightCarousel: React.FC<SpotlightCarouselProps> = ({
     });
   }, []);
 
-  if (spotlightTracks.length === 0) return null;
+  if (spotlightTracks.length === 0 || !activeSlideTrack) return null;
 
-  const activeSlideTrack = spotlightTracks[activeIndex] || spotlightTracks[0];
-  const isActiveSlideCurrent = currentTrack.id === activeSlideTrack.id;
+  const isActiveSlideCurrent = currentTrack?.id === activeSlideTrack.id;
   const isActiveSlidePlaying = isActiveSlideCurrent && isPlaying;
 
   return (
@@ -120,26 +127,53 @@ export const SpotlightCarousel: React.FC<SpotlightCarouselProps> = ({
       aria-label={sectionAriaLabel}
       className="w-full max-w-full overflow-hidden"
     >
-      {/* Full-Bleed Horizontal Scroll-Snap Glassmorphic Editorial Hero Card */}
-      <div className="w-full max-w-full rounded-3xl overflow-hidden shadow-xl relative bg-[#0B1117] ring-1 ring-white/10">
+      {/* Wide Editorial Featured Drop Spotlight with Soft Thumbnail-Matched Gradient */}
+      <div
+        className="w-full max-w-full rounded-2xl sm:rounded-3xl overflow-hidden shadow-lg relative transition-colors duration-500"
+        style={{
+          backgroundColor: isDark ? '#151E26' : '#13222E',
+          border: isDark
+            ? `1px solid ${dynamicTheme.accentSoftBorder}`
+            : '1px solid rgba(13, 27, 36, 0.12)',
+        }}
+      >
+        {/* Thumbnail-Matched Soft Gradient Ambient Layer */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 transition-opacity duration-500"
+          style={{
+            background: `radial-gradient(110% 140% at 92% 14%, ${dynamicTheme.ambientHalo} 0%, transparent 62%), linear-gradient(125deg, #0D1318 0%, #151E26 54%, #1D2833 100%)`,
+          }}
+        />
+
         <div
           ref={scrollContainerRef}
           onScroll={handleScroll}
-          className="w-full max-w-full overflow-x-auto snap-x snap-mandatory flex no-scrollbar"
+          className="relative z-10 w-full max-w-full overflow-x-auto snap-x snap-mandatory flex no-scrollbar"
         >
           {spotlightTracks.map((track, slideIdx) => {
-            const cleanTitle = sanitizeSpotlightTitle(track.title, track.artist);
-            const isCurrent = currentTrack.id === track.id;
+            const parsed = parseTrackEntities(track);
+            const cleanTitle =
+              parsed.cleanTitle || sanitizeSpotlightTitle(track.title, track.artist);
+            const isCurrent = currentTrack?.id === track.id;
             const isPlayingThis = isCurrent && isPlaying;
             const releaseYear = getDynamicDisplayYear(track);
+            const numericReleaseYear = Number(releaseYear) || 0;
+            const langLabel = getTrackLanguageLabel(track);
+            const badgeLabel =
+              numericReleaseYear >= 2026
+                ? `${badgePrefix} · ${releaseYear}`
+                : releaseYear
+                  ? `SPOTLIGHT · ${releaseYear}`
+                  : `SPOTLIGHT · ${langLabel || 'PICK'}`;
             const regionalArt = getRegionalFallbackArtwork(track.region);
             const cleanYtId = extractCleanYouTubeId(track.youtubeId);
             const safeThumb = sanitizeImageUrl(track.thumbnailUrl);
             const coverUrl =
-              safeThumb && !safeThumb.includes('hqdefault')
+              safeThumb && !safeThumb.includes('hqdefault') && !safeThumb.includes('sddefault')
                 ? safeThumb
                 : cleanYtId
-                  ? `https://i.ytimg.com/vi/${cleanYtId}/hqdefault.jpg`
+                  ? `https://i.ytimg.com/vi/${cleanYtId}/mqdefault.jpg`
                   : safeThumb || regionalArt.imageSrc;
 
             return (
@@ -153,9 +187,9 @@ export const SpotlightCarousel: React.FC<SpotlightCarouselProps> = ({
                     onSelectTrack(track, tracks);
                   }
                 }}
-                className="w-full max-w-full shrink-0 snap-center min-h-[196px] sm:min-h-[228px] relative cursor-pointer group flex flex-col justify-between p-4 sm:p-6 pb-14 sm:pb-16 box-border overflow-hidden"
+                className="w-full max-w-full shrink-0 snap-center min-h-[184px] sm:min-h-[212px] relative cursor-pointer group flex flex-col justify-between p-4 sm:p-5 pb-14 sm:pb-15 box-border overflow-hidden"
               >
-                {/* Full-Bleed Artwork with Subtle Parallax Depth */}
+                {/* Softly Blurred Artwork Wash for Thumbnail-Matched Atmospheric Depth */}
                 <img
                   src={coverUrl}
                   alt=""
@@ -166,42 +200,41 @@ export const SpotlightCarousel: React.FC<SpotlightCarouselProps> = ({
                       e.currentTarget.src = regionalArt.imageSrc;
                     }
                   }}
-                  className={`absolute inset-0 w-full h-full object-cover object-center transition-transform duration-700 ease-out pointer-events-none select-none ${
-                    slideIdx === activeIndex
-                      ? 'scale-105 group-hover:scale-110'
-                      : 'scale-110'
+                  className={`absolute inset-0 w-full h-full object-cover object-center opacity-28 blur-xl pointer-events-none select-none transition-transform duration-700 ${
+                    slideIdx === activeIndex ? 'scale-125' : 'scale-110'
                   }`}
                 />
 
-                {/* Warm Himalayan Twilight Glassmorphic Gradient Scrim */}
+                {/* High-Contrast Scrim Ensuring >= 7:1 Text Legibility */}
                 <div
                   aria-hidden="true"
                   className="absolute inset-0 pointer-events-none"
                   style={{
                     background:
-                      'linear-gradient(125deg, rgba(11, 17, 23, 0.90) 0%, rgba(15, 42, 54, 0.72) 52%, rgba(227, 100, 20, 0.34) 100%)',
-                  }}
-                />
-                <div
-                  aria-hidden="true"
-                  className="absolute inset-0 pointer-events-none"
-                  style={{
-                    background:
-                      'linear-gradient(180deg, rgba(11, 17, 23, 0.15) 0%, rgba(11, 17, 23, 0.72) 100%)',
+                      'linear-gradient(120deg, rgba(13, 19, 24, 0.88) 0%, rgba(21, 30, 38, 0.72) 55%, rgba(13, 19, 24, 0.52) 100%)',
                   }}
                 />
 
-                {/* Top Editorial Premiere Pill */}
+                {/* Top Release Pill + Language Tag */}
                 <div className="relative z-10 flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/14 backdrop-blur-md border border-white/20 text-[10px] font-bold uppercase tracking-wider text-white/95 kafal-tabular max-w-full truncate">
-                    <span className="w-1.5 h-1.5 rounded-full bg-[#FF7B29] shrink-0" />
-                    <span className="truncate">
-                      {badgePrefix} · {releaseYear}
-                    </span>
+                  <span
+                    className="inline-flex items-center px-2.5 py-1 rounded-full backdrop-blur-md text-[10px] font-bold uppercase tracking-wider text-[#F2F7FA] kafal-tabular max-w-full truncate"
+                    style={{
+                      backgroundColor: 'rgba(255, 255, 255, 0.12)',
+                      border: '1px solid rgba(255, 255, 255, 0.18)',
+                    }}
+                  >
+                    {badgeLabel}
                   </span>
+
+                  {langLabel && (
+                    <span className="text-[10.5px] font-semibold text-[#A6BCCB] shrink-0">
+                      {langLabel}
+                    </span>
+                  )}
                 </div>
 
-                {/* Middle Row: Crisp Floating Artwork Thumbnail + Editorial Title & Artist */}
+                {/* Main Row: Clean Square Cover Art + Editorial Track Title & Artist */}
                 <div className="relative z-10 flex items-center gap-3.5 sm:gap-4 mt-3">
                   <TrackArtwork
                     trackId={track.id}
@@ -209,20 +242,20 @@ export const SpotlightCarousel: React.FC<SpotlightCarouselProps> = ({
                     thumbnailUrl={coverUrl}
                     region={track.region}
                     alt={cleanTitle}
-                    artist={track.artist}
+                    artist={parsed.primaryArtist}
                     isActive={isCurrent}
                     isPlaying={isPlayingThis}
                     showEqualizer={true}
-                    className="w-[74px] h-[74px] sm:w-[96px] sm:h-[96px] rounded-2xl shrink-0 shadow-2xl ring-1 ring-white/25"
-                    imgClassName="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                    className="w-[82px] h-[82px] sm:w-[100px] sm:h-[100px] aspect-square rounded-xl shrink-0 shadow-xl ring-1 ring-white/20"
+                    imgClassName="w-full h-full object-cover object-center group-hover:scale-[1.15] transition-transform duration-500"
                   />
 
                   <div className="min-w-0 flex-1 space-y-1">
-                    <h2 className="font-display font-extrabold text-lg sm:text-2xl text-white leading-tight line-clamp-2 drop-shadow-sm">
+                    <h2 className="font-display font-extrabold text-lg sm:text-2xl text-[#F2F7FA] leading-tight line-clamp-2">
                       {cleanTitle}
                     </h2>
-                    <p className="text-xs sm:text-sm font-medium text-white/85 truncate">
-                      {track.artist}
+                    <p className="text-xs sm:text-sm font-medium text-[#A6BCCB] truncate">
+                      {parsed.displayArtistLine}
                     </p>
                   </div>
                 </div>
@@ -231,13 +264,12 @@ export const SpotlightCarousel: React.FC<SpotlightCarouselProps> = ({
           })}
         </div>
 
-        {/* Anchored Bottom Overlay Bar: Pagination Dots (Bottom-Left) + High-Contrast Saffron Play Pill (Bottom-Right) */}
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 px-4 sm:px-6 pb-3.5 sm:pb-4 flex items-center justify-between gap-3">
-          {/* Bottom-Left Pagination Dots */}
+        {/* Bottom Control Rail: Slide Indicators + High-Contrast Play Now Pill */}
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 px-4 sm:px-5 pb-3.5 flex items-center justify-between gap-3">
           <div
             className="pointer-events-auto flex items-center gap-1.5"
             role="tablist"
-            aria-label="Featured Premiere slides"
+            aria-label="Featured Drop slides"
           >
             {spotlightTracks.map((track, idx) => {
               const isActive = idx === activeIndex;
@@ -247,7 +279,7 @@ export const SpotlightCarousel: React.FC<SpotlightCarouselProps> = ({
                   type="button"
                   role="tab"
                   aria-selected={isActive}
-                  aria-label={`View premiere ${idx + 1}: ${sanitizeSpotlightTitle(
+                  aria-label={`View spotlight ${idx + 1}: ${sanitizeSpotlightTitle(
                     track.title,
                     track.artist
                   )}`}
@@ -255,17 +287,21 @@ export const SpotlightCarousel: React.FC<SpotlightCarouselProps> = ({
                     e.stopPropagation();
                     jumpToSlide(idx);
                   }}
+                  style={
+                    isActive
+                      ? { backgroundColor: dynamicTheme.accentSolid }
+                      : undefined
+                  }
                   className={`h-1.5 rounded-full transition-all duration-300 cursor-pointer ${
                     isActive
-                      ? 'w-6 bg-[#FF7B29]'
-                      : 'w-1.5 bg-white/40 hover:bg-white/70'
+                      ? 'w-6'
+                      : 'w-1.5 bg-white/35 hover:bg-white/65'
                   }`}
                 />
               );
             })}
           </div>
 
-          {/* Bottom-Right High-Contrast Saffron-Orange Play Pill */}
           <button
             type="button"
             onClick={(e) => {
@@ -276,7 +312,7 @@ export const SpotlightCarousel: React.FC<SpotlightCarouselProps> = ({
                 onSelectTrack(activeSlideTrack, tracks);
               }
             }}
-            className="pointer-events-auto px-4 py-2 rounded-full bg-[#E36414] hover:bg-[#D1560D] text-white text-xs font-bold flex items-center gap-1.5 shadow-lg shadow-black/25 cursor-pointer kafal-press shrink-0"
+            className="pointer-events-auto min-h-[38px] px-4 py-2 rounded-full bg-[#E07A47] hover:bg-[#D16A37] text-[#0D1318] text-xs font-extrabold tracking-tight flex items-center gap-1.5 shadow-lg shadow-black/30 cursor-pointer kafal-press shrink-0"
           >
             {isActiveSlidePlaying ? (
               <>
@@ -286,7 +322,7 @@ export const SpotlightCarousel: React.FC<SpotlightCarouselProps> = ({
             ) : (
               <>
                 <Play className="w-3.5 h-3.5 fill-current" />
-                <span>Play</span>
+                <span>Play Now</span>
               </>
             )}
           </button>

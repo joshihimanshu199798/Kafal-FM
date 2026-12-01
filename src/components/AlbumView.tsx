@@ -8,7 +8,7 @@ interface AlbumViewProps {
   allTracks: Track[];
   selectedAlbumId: string | null;
   onSelectAlbum: (albumId: string | null) => void;
-  currentTrack: Track;
+  currentTrack: Track | null;
   isPlaying: boolean;
   onSelectTrack: (track: Track) => void;
 }
@@ -140,7 +140,7 @@ export const AlbumView: React.FC<AlbumViewProps> = ({
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2 pt-1">
             {albumTracks.map((t, i) => {
-              const isCurrent = t.id === currentTrack.id;
+              const isCurrent = t.id === currentTrack?.id;
               return (
                 <button
                   key={t.id}

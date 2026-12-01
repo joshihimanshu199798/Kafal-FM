@@ -1,8 +1,9 @@
 import React from 'react';
-import { Heart, Play, Pause, Quote, HardDriveDownload } from 'lucide-react';
+import { Play, Pause, Quote, HardDriveDownload } from 'lucide-react';
 import { Track } from '../data/tracks';
 import { SmartSearchMatch } from '../utils/smartSearch';
 import { TrackArtwork } from './TrackArtwork';
+import { PulsingHeartIcon } from './PulsingHeartIcon';
 
 interface TrackListProps {
   matches: SmartSearchMatch[];
@@ -170,7 +171,7 @@ export const TrackList: React.FC<TrackListProps> = ({
                     : 'kafal-text-muted hover:kafal-text-primary'
                 }`}
               >
-                <Heart className={`w-4 h-4 ${isFavorite ? 'fill-current' : ''}`} />
+                <PulsingHeartIcon isLiked={isFavorite} className="w-4 h-4" />
               </button>
 
               <button

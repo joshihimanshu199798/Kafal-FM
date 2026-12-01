@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Sparkles,
   Play,
@@ -25,7 +25,7 @@ interface AiMoodPlaylistResult {
 
 interface AiMoodPlaylistGeneratorProps {
   allTracks: Track[];
-  currentTrack: Track;
+  currentTrack: Track | null;
   isPlaying: boolean;
   onSelectTrack: (track: Track, customQueue?: Track[]) => void;
   onSavePlaylist: (playlist: {
@@ -96,6 +96,17 @@ export const AiMoodPlaylistGenerator: React.FC<AiMoodPlaylistGeneratorProps> = (
     () => new Map(allTracks.map((t) => [t.id, t])),
     [allTracks]
   );
+
+  // Clear or prune generated mix immediately when language-scoped `allTracks` changes
+  useEffect(() => {
+    setGenerated((prev) => {
+      if (!prev) return null;
+      const validTracks = prev.tracks.filter((t) => trackLookupMap.has(t.id));
+      if (validTracks.length === 0) return null;
+      if (validTracks.length === prev.tracks.length) return prev;
+      return { ...prev, tracks: validTracks };
+    });
+  }, [trackLookupMap]);
 
   const runLocalKeywordMatch = (rawQuery: string) => {
     const q = rawQuery.trim().toLowerCase();
@@ -650,7 +661,7 @@ export const AiMoodPlaylistGenerator: React.FC<AiMoodPlaylistGeneratorProps> = (
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 pt-2 border-t-[1.5px] border-[var(--border-ink)]/15">
             {generated.tracks.map((track, idx) => {
-              const isCurrent = currentTrack.id === track.id;
+              const isCurrent = currentTrack?.id === track.id;
               return (
                 <div
                   key={`${track.id}-${idx}`}
@@ -696,8 +707,8 @@ export const AiMoodPlaylistGenerator: React.FC<AiMoodPlaylistGeneratorProps> = (
             })}
           </div>
         </div>
-      );
-    })()}
+        );
+      })()}
     </div>
   );
 };

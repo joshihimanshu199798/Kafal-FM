@@ -1,14 +1,18 @@
 import React from 'react';
-import { Play, Heart, Trash2 } from 'lucide-react';
+import { Play, Shuffle } from 'lucide-react';
 import { Track } from '../data/tracks';
 import { TrackArtwork } from './TrackArtwork';
+import { PulsingHeartIcon } from './PulsingHeartIcon';
+import { parseTrackEntities } from '../utils/trackMetadataParser';
 
 interface RecentlyPlayedShelfProps {
   tracks: Track[];
-  currentTrack: Track;
+  currentTrack: Track | null;
   isPlaying: boolean;
   favorites: string[];
   onSelectTrack: (track: Track) => void;
+  onPlayAll?: (tracks: Track[]) => void;
+  onShuffle?: (tracks: Track[]) => void;
   onToggleFavorite: (trackId: string, e?: React.MouseEvent) => void;
   onClearHistory: () => void;
 }
@@ -19,6 +23,8 @@ export const RecentlyPlayedShelf: React.FC<RecentlyPlayedShelfProps> = ({
   isPlaying,
   favorites,
   onSelectTrack,
+  onPlayAll,
+  onShuffle,
   onToggleFavorite,
   onClearHistory,
 }) => {
@@ -26,23 +32,46 @@ export const RecentlyPlayedShelf: React.FC<RecentlyPlayedShelfProps> = ({
 
   return (
     <section className="space-y-3">
-      <div className="flex items-center justify-between px-1">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
         <h2 className="font-display text-base font-bold kafal-text-primary">
           Recently Played
         </h2>
-        <button
-          type="button"
-          onClick={onClearHistory}
-          className="text-xs font-semibold kafal-text-muted hover:kafal-text-primary transition-colors cursor-pointer"
-        >
-          Clear
-        </button>
+        <div className="flex items-center gap-2 flex-wrap">
+          {onPlayAll && (
+            <button
+              type="button"
+              onClick={() => onPlayAll(tracks)}
+              className="min-h-[34px] px-3 py-1 rounded-full kafal-btn-primary text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer kafal-press"
+            >
+              <Play className="w-3 h-3 fill-current" />
+              <span>Play All</span>
+            </button>
+          )}
+          {onShuffle && (
+            <button
+              type="button"
+              onClick={() => onShuffle(tracks)}
+              className="min-h-[34px] px-3 py-1 rounded-full kafal-feature-pill text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer hover:kafal-accent-text kafal-press"
+            >
+              <Shuffle className="w-3 h-3" />
+              <span>Shuffle</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onClearHistory}
+            className="min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-semibold kafal-text-muted hover:kafal-text-primary transition-colors cursor-pointer"
+          >
+            Clear
+          </button>
+        </div>
       </div>
 
       <div className="space-y-1.5">
         {tracks.map((track) => {
-          const isCurrent = currentTrack.id === track.id;
+          const isCurrent = currentTrack?.id === track.id;
           const isFav = favorites.includes(track.id);
+          const parsed = parseTrackEntities(track);
 
           return (
             <div
@@ -62,8 +91,8 @@ export const RecentlyPlayedShelf: React.FC<RecentlyPlayedShelfProps> = ({
                     videoId={track.youtubeId}
                     thumbnailUrl={track.thumbnailUrl}
                     region={track.region}
-                    alt={track.title}
-                    artist={track.artist}
+                    alt={parsed.cleanTitle}
+                    artist={parsed.primaryArtist}
                     className="w-full h-full object-cover"
                   />
                   {isCurrent && isPlaying && (
@@ -78,25 +107,16 @@ export const RecentlyPlayedShelf: React.FC<RecentlyPlayedShelfProps> = ({
                 </div>
 
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
-                    <h4 className="text-xs font-bold kafal-text-primary truncate">
-                      {track.title}
-                    </h4>
-                    <span className="font-devanagari text-xs kafal-highlight-text font-medium truncate">
-                      {track.devanagariTitle}
-                    </span>
-                  </div>
+                  <h4 className="text-xs font-bold kafal-text-primary truncate">
+                    {parsed.cleanTitle}
+                  </h4>
                   <p className="text-[11px] kafal-text-secondary truncate mt-0.5">
-                    {track.artist}
+                    {parsed.displayArtistLine}
                   </p>
                 </div>
               </div>
 
               <div className="flex items-center gap-3 shrink-0">
-                <span className="px-2 py-0.5 rounded text-[10px] font-semibold kafal-feature-pill uppercase tracking-wider hidden sm:inline">
-                  {track.region}
-                </span>
-
                 <button
                   type="button"
                   onClick={(e) => {
@@ -110,7 +130,7 @@ export const RecentlyPlayedShelf: React.FC<RecentlyPlayedShelfProps> = ({
                   }`}
                   title={isFav ? 'Remove from favorites' : 'Add to favorites'}
                 >
-                  <Heart className={`w-4 h-4 ${isFav ? 'fill-current' : ''}`} />
+                  <PulsingHeartIcon isLiked={isFav} className="w-4 h-4" />
                 </button>
               </div>
             </div>

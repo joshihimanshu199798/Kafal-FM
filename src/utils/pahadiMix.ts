@@ -1,9 +1,10 @@
-import { EraType, RegionType, Track } from '../data/tracks';
+import { EraType, LanguageId, RegionType, Track } from '../data/tracks';
 import {
   getTrackLanguageLabel,
-  isOtherLanguageTrack,
   isPahadiTrack,
 } from '../data/multiLanguageCatalog';
+import { parseTrackReleaseTimestamp } from './freshnessEngine';
+import { matchesTrackLanguageContext } from './queueUtils';
 
 export interface PahadiMixItem {
   track: Track;
@@ -26,6 +27,7 @@ export interface PahadiMixResult {
 
 interface GeneratePahadiMixOptions {
   allTracks: Track[];
+  selectedLanguages?: LanguageId[];
   selectedRegion: RegionType | 'All';
   selectedEra: EraType | 'All';
   seedTrack: Track;
@@ -78,21 +80,24 @@ function formatCompactGenre(folkForm: string | undefined, fallbackLang: string):
  */
 export function generatePahadiMix({
   allTracks,
+  selectedLanguages = [],
   selectedRegion,
   selectedEra,
   seedTrack,
   maxItems = 18,
   shuffleNonce = 0,
 }: GeneratePahadiMixOptions): PahadiMixResult {
-  const seedIsPahadi = isPahadiTrack(seedTrack);
-  const seedLangLabel = getTrackLanguageLabel(seedTrack);
-
-  // Restrict mix pool to the seed track's language group so non-Pahadi tracks
-  // never mix with Pahadi tracks (and vice versa).
-  const groupPool = allTracks.filter((t) =>
-    seedIsPahadi ? isPahadiTrack(t) : isOtherLanguageTrack(t)
+  // Strictly restrict mix pool to tracks matching the seed track's active language context.
+  // Never fall back to an unfiltered all-language catalog.
+  const effectiveSeed = seedTrack;
+  const languageScopedPool = allTracks.filter((t) =>
+    matchesTrackLanguageContext(t, effectiveSeed, selectedLanguages)
   );
-  const candidatePool = groupPool.length > 0 ? groupPool : allTracks;
+
+  const seedIsPahadi = isPahadiTrack(effectiveSeed);
+  const seedLangLabel = getTrackLanguageLabel(effectiveSeed);
+  const candidatePool =
+    languageScopedPool.length > 0 ? languageScopedPool : [effectiveSeed];
 
   // 1. Pick the best anchor track matching active Region & Era filters (for Pahadi)
   const matchesRegion = (t: Track) =>
@@ -104,8 +109,8 @@ export function generatePahadiMix({
   const regionPool = candidatePool.filter(matchesRegion);
   const eraPool = candidatePool.filter(matchesEra);
 
-  let anchorTrack = seedTrack;
-  if (seedIsPahadi && !(matchesRegion(seedTrack) && matchesEra(seedTrack))) {
+  let anchorTrack = effectiveSeed;
+  if (seedIsPahadi && !(matchesRegion(effectiveSeed) && matchesEra(effectiveSeed))) {
     if (exactPool.length > 0) {
       anchorTrack =
         exactPool[shuffleNonce % exactPool.length] || exactPool[0];
@@ -233,6 +238,14 @@ export function generatePahadiMix({
       score += 35;
     }
 
+    // Fresh 2026 recency lift so radio mixes favor newest releases over older tracks
+    const releaseYear = new Date(parseTrackReleaseTimestamp(candidate)).getUTCFullYear();
+    if (releaseYear >= 2026) {
+      score += 18;
+    } else if (releaseYear === 2025) {
+      score += 10;
+    }
+
     // Subtle reshuffle jitter when user hits "Refresh Mix"
     if (shuffleNonce > 0) {
       score += seededJitter(candidate.id, shuffleNonce) * 18;
@@ -250,7 +263,12 @@ export function generatePahadiMix({
     };
   });
 
-  scored.sort((a, b) => b.similarityScore - a.similarityScore);
+  scored.sort((a, b) => {
+    if (Math.abs(b.similarityScore - a.similarityScore) > 0.5) {
+      return b.similarityScore - a.similarityScore;
+    }
+    return parseTrackReleaseTimestamp(b.track) - parseTrackReleaseTimestamp(a.track);
+  });
 
   // 3. Interleave artists gently so consecutive tracks feel like a curated radio mix
   const selected: PahadiMixItem[] = [];

@@ -3,18 +3,22 @@ import { AnimatePresence, motion } from 'motion/react';
 import {
   ChevronDown,
   ChevronUp,
-  Heart,
   Pause,
   Play,
   SkipForward,
 } from 'lucide-react';
 import { Track } from '../data/tracks';
 import { TrackArtwork } from './TrackArtwork';
+import { PulsingHeartIcon } from './PulsingHeartIcon';
+import { useDynamicTrackTheme } from '../utils/artworkAmbientGlow';
+import { parseTrackEntities } from '../utils/trackMetadataParser';
 
 interface FloatingMiniPlayerProps {
   isDark?: boolean;
-  isFullScreenOpen?: boolean;
-  currentTrack: Track;
+  isNowPlayingOpen?: boolean;
+  isMiniPlayerCollapsed?: boolean;
+  onToggleCollapse?: (collapsed: boolean) => void;
+  currentTrack: Track | null;
   isPlaying: boolean;
   isFavorite: boolean;
   currentTime: number;
@@ -24,17 +28,22 @@ interface FloatingMiniPlayerProps {
   onNextTrack: () => void;
   onPreviousTrack: () => void;
   onToggleFavorite: (e: React.MouseEvent) => void;
+  onDismissPlayer?: () => void;
+  onSeek?: (newTimeSeconds: number) => void;
 }
 
 const CAPSULE_SPRING = {
   type: 'spring' as const,
-  stiffness: 430,
+  stiffness: 420,
   damping: 32,
   mass: 0.85,
 };
 
 export const FloatingMiniPlayer: React.FC<FloatingMiniPlayerProps> = ({
-  isFullScreenOpen = false,
+  isDark = false,
+  isNowPlayingOpen = false,
+  isMiniPlayerCollapsed: controlledCollapsed,
+  onToggleCollapse,
   currentTrack,
   isPlaying,
   isFavorite,
@@ -45,7 +54,18 @@ export const FloatingMiniPlayer: React.FC<FloatingMiniPlayerProps> = ({
   onNextTrack,
   onPreviousTrack,
   onToggleFavorite,
+  onSeek,
 }) => {
+  const dynamicTheme = useDynamicTrackTheme(currentTrack, isDark);
+  const [internalCollapsed, setInternalCollapsed] = useState(false);
+  const isCollapsed =
+    controlledCollapsed !== undefined ? controlledCollapsed : internalCollapsed;
+
+  const setCollapsed = (next: boolean) => {
+    setInternalCollapsed(next);
+    onToggleCollapse?.(next);
+  };
+
   const gestureRef = useRef<{
     startX: number;
     startY: number;
@@ -56,8 +76,12 @@ export const FloatingMiniPlayer: React.FC<FloatingMiniPlayerProps> = ({
   const [dragOffsetX, setDragOffsetX] = useState(0);
   const [dragOffsetY, setDragOffsetY] = useState(0);
   const [isSwiping, setIsSwiping] = useState(false);
-  const [isCollapsedPill, setIsCollapsedPill] = useState(false);
-  const [heartBurst, setHeartBurst] = useState(false);
+
+  if (!currentTrack) return null;
+
+  const parsedCurrent = parseTrackEntities(currentTrack);
+  const displayTitle = parsedCurrent.cleanTitle || currentTrack.title;
+  const displayArtist = parsedCurrent.displayArtistLine || currentTrack.artist;
 
   const effectiveDuration =
     duration > 0 ? duration : currentTrack.durationSeconds || 240;
@@ -67,8 +91,8 @@ export const FloatingMiniPlayer: React.FC<FloatingMiniPlayerProps> = ({
   );
   const progressPct = progressRatio * 100;
 
-  // SVG circular progress ring geometry for collapsed corner pill
-  const ringRadius = 18;
+  // SVG circular progress ring geometry for collapsed corner disc/pill
+  const ringRadius = 20;
   const ringCircumference = 2 * Math.PI * ringRadius;
   const ringOffset = ringCircumference * (1 - progressRatio);
 
@@ -96,7 +120,7 @@ export const FloatingMiniPlayer: React.FC<FloatingMiniPlayerProps> = ({
     } else if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) {
       gestureRef.current.didSwipe = true;
       setIsSwiping(true);
-      setDragOffsetY(Math.max(-36, Math.min(28, dy * 0.42)));
+      setDragOffsetY(Math.max(-36, Math.min(36, dy * 0.45)));
       setDragOffsetX(0);
     }
   };
@@ -112,8 +136,8 @@ export const FloatingMiniPlayer: React.FC<FloatingMiniPlayerProps> = ({
     setDragOffsetY(0);
 
     if (Math.abs(dy) > Math.abs(dx)) {
-      if (dy > 38) {
-        setIsCollapsedPill(true);
+      if (dy > 42) {
+        setCollapsed(true);
         return;
       }
       if (dy < -32) {
@@ -131,154 +155,217 @@ export const FloatingMiniPlayer: React.FC<FloatingMiniPlayerProps> = ({
 
   const handleFavoriteClick = (e: React.MouseEvent) => {
     e.stopPropagation();
-    setHeartBurst(true);
-    window.setTimeout(() => setHeartBurst(false), 360);
     onToggleFavorite(e);
+  };
+
+  const handleProgressBarClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!onSeek || effectiveDuration <= 0) return;
+    e.stopPropagation();
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+    onSeek(ratio * effectiveDuration);
   };
 
   return (
     <AnimatePresence mode="wait" initial={false}>
-      {!isFullScreenOpen && (
-        isCollapsedPill ? (
+      {!isNowPlayingOpen &&
+        (isCollapsed ? (
+          /* =============================================================== */
+          /* 2. COLLAPSED FLOATING PILL / DISC (Bottom-Right Above Nav Bar)  */
+          /* =============================================================== */
           <motion.div
-            key="mini-corner-pill"
-            initial={{ opacity: 0, scale: 0.76, y: 20 }}
+            key="mini-collapsed-pill"
+            initial={{ opacity: 0, scale: 0.78, y: 18 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.82, y: -16 }}
+            exit={{ opacity: 0, scale: 0.82, y: 12 }}
             transition={CAPSULE_SPRING}
-            className="fixed right-3 z-[45] pointer-events-auto"
+            className="fixed right-3.5 z-[46] pointer-events-auto"
             style={{
-              bottom: 'calc(84px + env(safe-area-inset-bottom, 0px))',
+              bottom: 'calc(76px + env(safe-area-inset-bottom, 0px))',
             }}
           >
-            <div className="kafal-card rounded-full p-1.5 pr-2.5 flex items-center gap-2 shadow-xl">
-              <button
-                type="button"
-                onClick={onPlayPause}
-                aria-label={isPlaying ? 'Pause' : 'Play'}
-                className="relative w-10 h-10 rounded-full flex items-center justify-center shrink-0 cursor-pointer kafal-press"
-              >
+            <div
+              onClick={() => setCollapsed(false)}
+              role="button"
+              tabIndex={0}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  setCollapsed(false);
+                }
+              }}
+              aria-label={`Expand mini player for ${displayTitle}`}
+              style={{
+                borderColor: dynamicTheme.accentSoftBorder,
+                backgroundImage: `linear-gradient(125deg, ${dynamicTheme.accentSoftBg} 0%, transparent 72%)`,
+              }}
+              className="group bg-[var(--bg-card)] rounded-full p-1.5 pr-3 flex items-center gap-2.5 shadow-[0_12px_32px_-6px_rgba(10,18,26,0.34)] dark:shadow-[0_14px_36px_-6px_rgba(0,0,0,0.72)] border cursor-pointer select-none transition-colors duration-300"
+            >
+              {/* Album Cover Disc with Animated Audio Pulse Ring & Quick Play/Pause Badge */}
+              <div className="relative w-11 h-11 flex items-center justify-center shrink-0">
+                {isPlaying && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute inset-0 rounded-full animate-ping opacity-20"
+                    style={{ backgroundColor: dynamicTheme.accentSolid }}
+                  />
+                )}
                 <svg
                   aria-hidden="true"
-                  className="absolute inset-0 w-10 h-10 -rotate-90"
-                  viewBox="0 0 40 40"
+                  className="absolute inset-0 w-11 h-11 -rotate-90 pointer-events-none"
+                  viewBox="0 0 44 44"
                 >
                   <circle
-                    cx="20"
-                    cy="20"
+                    cx="22"
+                    cy="22"
                     r={ringRadius}
                     fill="none"
                     stroke="var(--border-hairline)"
-                    strokeOpacity="0.3"
+                    strokeOpacity="0.35"
                     strokeWidth="2.5"
                   />
                   <circle
-                    cx="20"
-                    cy="20"
+                    cx="22"
+                    cy="22"
                     r={ringRadius}
                     fill="none"
-                    stroke="var(--accent-primary)"
+                    stroke={dynamicTheme.accentSolid}
                     strokeWidth="2.5"
                     strokeLinecap="round"
                     strokeDasharray={ringCircumference}
                     strokeDashoffset={ringOffset}
-                    className="transition-[stroke-dashoffset] duration-150 ease-linear"
+                    className="transition-[stroke-dashoffset,stroke] duration-300 ease-linear"
                   />
                 </svg>
-                <div className="w-8 h-8 rounded-full overflow-hidden relative">
+
+                <div className="w-9 h-9 rounded-full overflow-hidden relative shadow-xs">
                   <TrackArtwork
                     trackId={currentTrack.id}
                     videoId={currentTrack.youtubeId}
                     thumbnailUrl={currentTrack.thumbnailUrl}
                     region={currentTrack.region}
-                    alt={currentTrack.title}
-                    artist={currentTrack.artist}
+                    alt={displayTitle}
+                    artist={parsedCurrent.primaryArtist}
                     className="w-full h-full rounded-full"
-                    imgClassName="w-full h-full object-cover object-center"
+                    imgClassName={`w-full h-full object-cover object-center ${
+                      isPlaying ? 'animate-[spin_14s_linear_infinite]' : ''
+                    }`}
                   />
-                  <span className="absolute inset-0 bg-black/35 flex items-center justify-center text-white">
-                    {isPlaying ? (
-                      <Pause className="w-3.5 h-3.5 fill-current" />
-                    ) : (
-                      <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
-                    )}
-                  </span>
                 </div>
-              </button>
 
-              <button
-                type="button"
-                onClick={onOpenFullPlayer}
-                className="text-left max-w-[110px] min-w-0 cursor-pointer"
-                aria-label={`Open full player for ${currentTrack.title}`}
-              >
-                <p className="text-[11px] font-bold kafal-text-primary truncate leading-tight">
-                  {currentTrack.title}
+                {/* Quick Play/Pause Tap Badge */}
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onPlayPause();
+                  }}
+                  aria-label={isPlaying ? 'Pause' : 'Play'}
+                  style={{
+                    backgroundColor: dynamicTheme.accentSolid,
+                    color: dynamicTheme.accentOnSolid,
+                  }}
+                  className="absolute -bottom-1 -right-1 w-6 h-6 rounded-full shadow-md flex items-center justify-center cursor-pointer transition-colors duration-300 kafal-press"
+                >
+                  {isPlaying ? (
+                    <Pause className="w-2.5 h-2.5 fill-current" />
+                  ) : (
+                    <Play className="w-2.5 h-2.5 fill-current ml-0.5" />
+                  )}
+                </button>
+              </div>
+
+              {/* Compact Track Title + Expand Hint */}
+              <div className="min-w-0 max-w-[120px] text-left">
+                <p className="font-display text-[11.5px] font-bold kafal-text-primary truncate leading-tight">
+                  {displayTitle}
                 </p>
                 <p className="text-[10px] kafal-text-secondary truncate leading-tight mt-0.5">
-                  {currentTrack.artist}
+                  {displayArtist}
                 </p>
-              </button>
+              </div>
 
-              <button
-                type="button"
-                onClick={() => setIsCollapsedPill(false)}
-                aria-label="Expand mini player"
-                className="w-7 h-7 rounded-full kafal-elevated kafal-text-secondary hover:kafal-text-primary flex items-center justify-center cursor-pointer kafal-press"
+              <span
+                aria-hidden="true"
+                className="w-6 h-6 rounded-full kafal-elevated kafal-text-secondary group-hover:kafal-text-primary flex items-center justify-center shrink-0"
               >
                 <ChevronUp className="w-3.5 h-3.5" />
-              </button>
+              </span>
             </div>
           </motion.div>
         ) : (
+          /* =============================================================== */
+          /* 1. EXPANDED MINI PLAYER BAR (16px Rounded Floating Card)        */
+          /* =============================================================== */
           <motion.div
-            key="mini-capsule"
-            initial={{ opacity: 0, y: 24, scale: 0.94 }}
+            key="mini-expanded-bar"
+            initial={{ opacity: 0, y: 24, scale: 0.96 }}
             animate={{
               opacity: 1,
               y: dragOffsetY,
               x: dragOffsetX,
-              scale: dragOffsetY < -14 ? 1.02 : 1,
+              scale: dragOffsetY < -14 ? 1.015 : 1,
             }}
-            exit={{ opacity: 0, y: -24, scale: 0.95 }}
+            exit={{ opacity: 0, y: 20, scale: 0.96 }}
             transition={
               isSwiping
                 ? { type: 'tween', duration: 0.04 }
                 : CAPSULE_SPRING
             }
-            className="fixed inset-x-0 z-[45] pointer-events-none"
+            className="fixed inset-x-0 z-[46] pointer-events-none"
             style={{
-              bottom: 'calc(80px + env(safe-area-inset-bottom, 0px))',
+              bottom: 'calc(76px + env(safe-area-inset-bottom, 0px))',
             }}
           >
-            <div className="w-full max-w-2xl mx-auto pointer-events-auto">
+            <div className="w-full max-w-2xl mx-auto px-3 pointer-events-auto">
               <div
                 onTouchStart={handleTouchStart}
                 onTouchMove={handleTouchMove}
                 onTouchEnd={handleTouchEnd}
                 onTouchCancel={handleTouchEnd}
-                className="relative kafal-card rounded-xl mx-3 mb-1.5 overflow-hidden select-none will-change-transform"
                 style={{
-                  backgroundImage:
-                    'linear-gradient(120deg, color-mix(in srgb, var(--accent-primary) 10%, var(--bg-card)) 0%, var(--bg-card) 58%, color-mix(in srgb, var(--accent-highlight) 8%, var(--bg-card)) 100%)',
+                  borderColor: dynamicTheme.accentSoftBorder,
+                  backgroundImage: `linear-gradient(120deg, ${dynamicTheme.accentSoftBg} 0%, transparent 74%)`,
                 }}
+                className="relative bg-[var(--bg-card)] rounded-2xl overflow-hidden select-none shadow-[0_12px_34px_-8px_rgba(10,18,26,0.28)] dark:shadow-[0_16px_40px_-8px_rgba(0,0,0,0.72)] border will-change-transform transition-colors duration-300"
               >
+                {/* Thin Interactive Progress Bar Along Top Edge */}
+                <div
+                  onClick={handleProgressBarClick}
+                  role="progressbar"
+                  aria-valuemin={0}
+                  aria-valuemax={Math.round(effectiveDuration)}
+                  aria-valuenow={Math.round(currentTime)}
+                  aria-label="Track playback progress"
+                  style={{ backgroundColor: dynamicTheme.progressTrackBg }}
+                  className="w-full h-[3px] cursor-pointer"
+                >
+                  <div
+                    className="h-full transition-[width,background-color] duration-200 ease-linear"
+                    style={{
+                      width: `${progressPct}%`,
+                      backgroundColor: dynamicTheme.accentSolid,
+                    }}
+                  />
+                </div>
+
                 <div className="px-2.5 py-2 flex items-center justify-between gap-2">
-                  {/* Subtle Collapse-to-Pill Handle */}
+                  {/* Left Collapse Button (ChevronDown) */}
                   <button
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
-                      setIsCollapsedPill(true);
+                      setCollapsed(true);
                     }}
-                    aria-label="Collapse mini player to corner pill"
-                    title="Collapse mini player"
-                    className="w-7 h-9 rounded-lg flex items-center justify-center kafal-text-muted hover:kafal-text-primary shrink-0 cursor-pointer kafal-press"
+                    aria-label="Collapse mini player to floating pill"
+                    title="Minimize to floating pill"
+                    className="w-9 h-10 rounded-xl flex items-center justify-center kafal-text-secondary hover:kafal-text-primary hover:bg-[var(--bg-elevated)] shrink-0 cursor-pointer kafal-press"
                   >
                     <ChevronDown className="w-4 h-4" />
                   </button>
 
-                  {/* Left Tappable Zone: Crisp Artwork Thumbnail + Title & Artist (No Hindi translation line) */}
+                  {/* Center-Left Tappable Zone: 42px Rounded Square Album Art + Track Title & Artist */}
                   <motion.button
                     type="button"
                     whileTap={{ scale: 0.985 }}
@@ -289,7 +376,7 @@ export const FloatingMiniPlayer: React.FC<FloatingMiniPlayerProps> = ({
                       }
                       onOpenFullPlayer();
                     }}
-                    aria-label={`Open full player for ${currentTrack.title} by ${currentTrack.artist}`}
+                    aria-label={`Open full screen player for ${displayTitle} by ${displayArtist}`}
                     className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
                   >
                     <TrackArtwork
@@ -297,43 +384,48 @@ export const FloatingMiniPlayer: React.FC<FloatingMiniPlayerProps> = ({
                       videoId={currentTrack.youtubeId}
                       thumbnailUrl={currentTrack.thumbnailUrl}
                       region={currentTrack.region}
-                      alt={currentTrack.title}
-                      artist={currentTrack.artist}
+                      alt={displayTitle}
+                      artist={parsedCurrent.primaryArtist}
                       isActive={true}
                       isPlaying={isPlaying}
                       showEqualizer={false}
-                      className="w-11 h-11 rounded-xl shrink-0 border border-[var(--border-hairline)] shadow-xs"
+                      className="w-[42px] h-[42px] rounded-xl shrink-0 border border-[var(--border-hairline)] shadow-xs"
                       imgClassName="w-full h-full object-cover object-center"
                     />
 
                     <div className="min-w-0 flex-1">
                       <p className="font-display text-[13.5px] font-bold kafal-text-primary truncate leading-snug">
-                        {currentTrack.title}
+                        {displayTitle}
                       </p>
                       <p className="text-[11.5px] kafal-text-secondary truncate leading-snug mt-0.5">
-                        {currentTrack.artist}
+                        {displayArtist}
                       </p>
                     </div>
                   </motion.button>
 
-                  {/* Right Action Cluster: Heart Toggle, Circular Play/Pause, Next Track */}
-                  <div className="flex items-center gap-0.5 shrink-0">
+                  {/* Right Controls: Heart/Vault Toggle, Circular Play/Pause, Next Track, and Paused Dismiss (×) */}
+                  <div className="flex items-center gap-1 shrink-0">
                     <button
                       type="button"
                       onClick={handleFavoriteClick}
+                      style={
+                        isFavorite
+                          ? { color: dynamicTheme.accentText }
+                          : undefined
+                      }
                       className={`w-10 h-10 rounded-full flex items-center justify-center transition-colors cursor-pointer kafal-press ${
                         isFavorite
-                          ? 'kafal-highlight-text'
+                          ? ''
                           : 'kafal-text-secondary hover:kafal-text-primary'
                       }`}
                       aria-label={
-                        isFavorite ? 'Remove from favorites' : 'Save to favorites'
+                        isFavorite ? 'Remove from Liked Vault' : 'Save to Liked Vault'
                       }
                     >
-                      <Heart
-                        className={`w-[18px] h-[18px] ${
-                          isFavorite ? 'fill-current' : ''
-                        } ${heartBurst ? 'animate-heart-pop' : ''}`}
+                      <PulsingHeartIcon
+                        key={currentTrack.id}
+                        isLiked={isFavorite}
+                        className="w-[18px] h-[18px]"
                       />
                     </button>
 
@@ -343,7 +435,11 @@ export const FloatingMiniPlayer: React.FC<FloatingMiniPlayerProps> = ({
                         e.stopPropagation();
                         onPlayPause();
                       }}
-                      className="w-9 h-9 rounded-full kafal-btn-primary flex items-center justify-center cursor-pointer kafal-press"
+                      style={{
+                        backgroundColor: dynamicTheme.accentSolid,
+                        color: dynamicTheme.accentOnSolid,
+                      }}
+                      className="w-10 h-10 rounded-full flex items-center justify-center shadow-sm transition-colors duration-300 cursor-pointer kafal-press"
                       aria-label={isPlaying ? 'Pause' : 'Play'}
                     >
                       {isPlaying ? (
@@ -366,23 +462,10 @@ export const FloatingMiniPlayer: React.FC<FloatingMiniPlayerProps> = ({
                     </button>
                   </div>
                 </div>
-
-                {/* Bottom Edge: Thin Live Progress Track */}
-                <div className="w-full h-[2.5px] bg-[var(--border-hairline)]">
-                  <div
-                    className="h-full transition-[width] duration-150 ease-linear"
-                    style={{
-                      width: `${progressPct}%`,
-                      background:
-                        'linear-gradient(90deg, var(--accent-primary) 0%, var(--accent-highlight) 100%)',
-                    }}
-                  />
-                </div>
               </div>
             </div>
           </motion.div>
-        )
-      )}
+        ))}
     </AnimatePresence>
   );
 };

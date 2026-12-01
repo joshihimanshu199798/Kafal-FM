@@ -2,6 +2,8 @@ import 'dotenv/config';
 import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import dns from 'node:dns/promises';
+import net from 'node:net';
 import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 
@@ -9,6 +11,216 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = 3000;
+
+function isPrivateOrReservedIp(ip: string): boolean {
+  const clean = ip.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (net.isIPv4(clean)) {
+    const parts = clean.split('.').map(Number);
+    if (parts.length !== 4 || parts.some((n) => Number.isNaN(n) || n < 0 || n > 255)) {
+      return true;
+    }
+    const [a, b] = parts;
+    if (a === 0) return true; // 0.0.0.0/8
+    if (a === 10) return true; // 10.0.0.0/8
+    if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT 100.64.0.0/10
+    if (a === 127) return true; // Loopback 127.0.0.0/8
+    if (a === 169 && b === 254) return true; // Link-local & cloud metadata 169.254.0.0/16
+    if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12
+    if (a === 192 && b === 0 && parts[2] === 0) return true; // 192.0.0.0/24
+    if (a === 192 && b === 168) return true; // 192.168.0.0/16
+    if (a === 198 && (b === 18 || b === 19)) return true; // Benchmark 198.18.0.0/15
+    if (a >= 224) return true; // Multicast & reserved 224.0.0.0+
+    return false;
+  }
+
+  if (net.isIPv6(clean)) {
+    const normalized = clean.split('%')[0];
+    if (normalized === '::' || normalized === '::1') return true;
+    // IPv4-mapped IPv6 (e.g. ::ffff:127.0.0.1 or ::ffff:7f00:1)
+    if (normalized.startsWith('::ffff:')) {
+      const mapped = normalized.slice(7);
+      if (net.isIPv4(mapped)) {
+        return isPrivateOrReservedIp(mapped);
+      }
+      const hexParts = mapped.split(':');
+      if (hexParts.length === 2) {
+        const hi = parseInt(hexParts[0], 16);
+        const lo = parseInt(hexParts[1], 16);
+        if (!Number.isNaN(hi) && !Number.isNaN(lo)) {
+          const v4 = `${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`;
+          return isPrivateOrReservedIp(v4);
+        }
+      }
+      return true;
+    }
+    const firstHextet = parseInt(normalized.split(':')[0] || '0', 16);
+    if ((firstHextet & 0xfe00) === 0xfc00) return true; // ULA fc00::/7
+    if ((firstHextet & 0xffc0) === 0xfe80) return true; // Link-local fe80::/10
+    if ((firstHextet & 0xff00) === 0xff00) return true; // Multicast ff00::/8
+    return false;
+  }
+
+  return true;
+}
+
+function sanitizeHttpUrlString(raw: string): string {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.toString();
+    }
+  } catch {
+    // ignore invalid URL
+  }
+  return '';
+}
+
+async function assertSafePublicUrl(rawUrl: string): Promise<URL> {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed || trimmed.length > 2048) {
+    throw new Error('INVALID_URL');
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error('MALFORMED_URL');
+  }
+
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('UNSUPPORTED_PROTOCOL');
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error('HOST_NOT_PERMITTED');
+  }
+
+  const hostname = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (
+    !hostname ||
+    hostname === 'localhost' ||
+    hostname.endsWith('.localhost') ||
+    hostname.endsWith('.local') ||
+    hostname.endsWith('.internal') ||
+    hostname === 'metadata.google.internal'
+  ) {
+    throw new Error('HOST_NOT_PERMITTED');
+  }
+
+  if (net.isIP(hostname)) {
+    if (isPrivateOrReservedIp(hostname)) {
+      throw new Error('HOST_NOT_PERMITTED');
+    }
+    return parsed;
+  }
+
+  let records: Array<{ address: string }>;
+  try {
+    records = await dns.lookup(hostname, { all: true });
+  } catch {
+    throw new Error('DNS_LOOKUP_FAILED');
+  }
+
+  if (!records || records.length === 0) {
+    throw new Error('DNS_LOOKUP_FAILED');
+  }
+  for (const record of records) {
+    if (isPrivateOrReservedIp(record.address)) {
+      throw new Error('HOST_NOT_PERMITTED');
+    }
+  }
+
+  return parsed;
+}
+
+async function fetchSafeExternalUrl(
+  rawUrl: string,
+  options: {
+    headers?: Record<string, string>;
+    signal?: AbortSignal;
+    maxRedirects?: number;
+  } = {}
+): Promise<{ response: Response; finalUrl: URL }> {
+  const maxRedirects = options.maxRedirects ?? 3;
+  let currentUrl = await assertSafePublicUrl(rawUrl);
+
+  for (let hop = 0; hop <= maxRedirects; hop += 1) {
+    const res = await fetch(currentUrl.toString(), {
+      signal: options.signal,
+      redirect: 'manual',
+      headers: options.headers,
+    });
+
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get('location');
+      if (!location || hop === maxRedirects) {
+        throw new Error('TOO_MANY_REDIRECTS');
+      }
+      const nextUrl = new URL(location, currentUrl).toString();
+      currentUrl = await assertSafePublicUrl(nextUrl);
+      continue;
+    }
+
+    return { response: res, finalUrl: currentUrl };
+  }
+
+  throw new Error('TOO_MANY_REDIRECTS');
+}
+
+async function readResponseBufferWithLimit(
+  response: Response,
+  maxBytes: number
+): Promise<Buffer> {
+  const contentLengthHeader = response.headers.get('content-length');
+  if (contentLengthHeader) {
+    const declared = Number(contentLengthHeader);
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      throw new Error('PAYLOAD_TOO_LARGE');
+    }
+  }
+
+  if (!response.body) {
+    const arr = await response.arrayBuffer();
+    if (arr.byteLength > maxBytes) {
+      throw new Error('PAYLOAD_TOO_LARGE');
+    }
+    return Buffer.from(arr);
+  }
+
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => {});
+          throw new Error('PAYLOAD_TOO_LARGE');
+        }
+        chunks.push(value);
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks, total);
+}
+
+const ALLOWED_PROXY_IMAGE_MIMES = new Set([
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+  'image/avif',
+  'image/gif',
+  'image/x-icon',
+  'image/vnd.microsoft.icon',
+]);
 
 function getGenAIClient(): GoogleGenAI | null {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -49,6 +261,10 @@ export interface ServerYouTubeResult {
   durationSeconds: number;
   thumbnail: string;
   description?: string;
+  publishedAt?: number;
+  releaseDate?: string;
+  releaseYear?: string;
+  languageId?: string;
 }
 
 function parseDurationTextToSeconds(text: string): number {
@@ -62,6 +278,91 @@ function parseDurationTextToSeconds(text: string): number {
     return parts[0] * 60 + parts[1];
   }
   return parts[0] || 240;
+}
+
+const MONTH_INDEX_MAP: Record<string, number> = {
+  jan: 0, january: 0,
+  feb: 1, february: 1,
+  mar: 2, march: 2,
+  apr: 3, april: 3,
+  may: 4,
+  jun: 5, june: 5,
+  jul: 6, july: 6,
+  aug: 7, august: 7,
+  sep: 8, sept: 8, september: 8,
+  oct: 9, october: 9,
+  nov: 10, november: 10,
+  dec: 11, december: 11,
+};
+
+const SERVER_COMPILATION_SPAM_RE =
+  /\b(mashup|juke\s*box|video\s+jukebox|audio\s+jukebox|non[\s-]?stop|back[\s-]?to[\s-]?back|full\s+album|playlist\s*\d*|top\s*\d+|trending\s+songs?(?:\s*20\d{2})?|latest\s+romantic\s+songs?|best\s+of\s+(?:20\d{2}|all\s+time|\d+)|mega\s*mix|medley|lofi\s*mix|all\s+songs\s+of|1\s*hour|30\s*min(?:utes)?\s+of|superhit\s+songs?\s+collection|evergreen\s+hits?\s+collection|audio\s+collection)\b|(?:video\s+jukebox|latest\s+romantic\s+songs|trending\s+songs)\s*(?:feat|pl|\.{2,}|…)/i;
+
+const SERVER_REMASTER_OR_PROMO_RE =
+  /\b(?:[48]k\s*(?:uhd\s*)?(?:video\s*song|video|remaster)|remastered|teaser|trailer|promo|on\s+dooh|dialogues?)\b/i;
+
+function isCleanSingleSongResult(item: ServerYouTubeResult): boolean {
+  if (!item || !item.videoId || !item.title) return false;
+  if (SERVER_COMPILATION_SPAM_RE.test(item.title)) return false;
+  if (SERVER_REMASTER_OR_PROMO_RE.test(item.title)) return false;
+  if (item.channel && SERVER_COMPILATION_SPAM_RE.test(item.channel)) return false;
+  if (item.durationSeconds > 480 || item.durationSeconds < 45) return false;
+  return true;
+}
+
+function parseRelativeYouTubeTime(
+  publishedText?: string,
+  titleHint?: string
+): { publishedAt?: number; releaseDate?: string; releaseYear?: string } {
+  const now = Date.now();
+  const clean = (publishedText || '').trim().toLowerCase();
+  const m = clean.match(/(\d+)\s+(second|minute|hour|day|week|month|year)s?\s+ago/);
+  if (m) {
+    const qty = Number(m[1]);
+    const unit = m[2];
+    const msPerUnit: Record<string, number> = {
+      second: 1000,
+      minute: 60 * 1000,
+      hour: 60 * 60 * 1000,
+      day: 24 * 60 * 60 * 1000,
+      week: 7 * 24 * 60 * 60 * 1000,
+      month: 30 * 24 * 60 * 60 * 1000,
+      year: 365 * 24 * 60 * 60 * 1000,
+    };
+    const ts = Math.max(0, now - qty * (msPerUnit[unit] || 0));
+    const dt = new Date(ts);
+    return {
+      publishedAt: ts,
+      releaseDate: dt.toISOString(),
+      releaseYear: String(dt.getUTCFullYear()),
+    };
+  }
+  const combinedHint = `${publishedText || ''} ${titleHint || ''}`;
+  const monthYearMatch = combinedHint.match(
+    /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s*,?\s*(19[6-9]\d|20[0-2]\d)\b/i
+  );
+  if (monthYearMatch) {
+    const monthKey = monthYearMatch[1].toLowerCase();
+    const monthIdx = MONTH_INDEX_MAP[monthKey] ?? 5;
+    const yr = Number(monthYearMatch[2]);
+    const dt = new Date(Date.UTC(yr, monthIdx, 15));
+    return {
+      publishedAt: dt.getTime(),
+      releaseDate: dt.toISOString(),
+      releaseYear: String(yr),
+    };
+  }
+  const explicitYear = (titleHint || '').match(/\b(19[6-9]\d|20[0-2]\d)\b/);
+  if (explicitYear) {
+    const yr = Number(explicitYear[1]);
+    const dt = new Date(Date.UTC(yr, 5, 15));
+    return {
+      publishedAt: dt.getTime(),
+      releaseDate: dt.toISOString(),
+      releaseYear: String(yr),
+    };
+  }
+  return {};
 }
 
 function parseYtInitialDataHtml(
@@ -92,6 +393,7 @@ function parseYtInitialDataHtml(
       longBylineText?: { runs?: Array<{ text?: string }> };
       shortBylineText?: { runs?: Array<{ text?: string }> };
       lengthText?: { simpleText?: string; runs?: Array<{ text?: string }> };
+      publishedTimeText?: { simpleText?: string; runs?: Array<{ text?: string }> };
       descriptionSnippet?: { runs?: Array<{ text?: string }> };
       detailedMetadataSnippets?: Array<{
         snippetText?: { runs?: Array<{ text?: string }> };
@@ -104,17 +406,22 @@ function parseYtInitialDataHtml(
       const title =
         v.title?.runs?.[0]?.text ||
         v.title?.simpleText ||
-        'Uttarakhandi Folk Song';
+        'Music Track';
       const channel =
         v.ownerText?.runs?.[0]?.text ||
         v.longBylineText?.runs?.[0]?.text ||
         v.shortBylineText?.runs?.[0]?.text ||
-        'Uttarakhand Music';
+        'Official Music';
       const durationText =
         v.lengthText?.simpleText ||
         v.lengthText?.runs?.[0]?.text ||
         '4:10';
       const durationSeconds = parseDurationTextToSeconds(durationText);
+      const publishedText =
+        v.publishedTimeText?.simpleText ||
+        v.publishedTimeText?.runs?.[0]?.text ||
+        '';
+      const parsedDate = parseRelativeYouTubeTime(publishedText, title);
       const snippetRuns =
         v.detailedMetadataSnippets?.[0]?.snippetText?.runs ||
         v.descriptionSnippet?.runs ||
@@ -133,6 +440,7 @@ function parseYtInitialDataHtml(
         durationSeconds,
         thumbnail: `https://i.ytimg.com/vi/${v.videoId}/hqdefault.jpg`,
         description: description || undefined,
+        ...parsedDate,
       });
     };
 
@@ -184,11 +492,17 @@ async function fetchYouTubeSearchResults(
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '2mb' }));
+  app.disable('x-powered-by');
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    next();
+  });
+  app.use(express.json({ limit: '1mb' }));
 
   // Fast Server-Side YouTube Search Proxy (parses ytInitialData videoRenderer objects)
   app.get('/api/yt-search', async (req, res) => {
-    const rawQ = String(req.query.q || '').trim();
+    const rawQ = String(req.query.q || '').trim().slice(0, 180);
     const limit = Math.min(40, Math.max(8, Number(req.query.limit) || 24));
     if (!rawQ) {
       res.json({ results: [] });
@@ -323,80 +637,64 @@ async function startServer() {
       return;
     }
 
-    let parsedUrl: URL;
-    try {
-      parsedUrl = new URL(rawUrl);
-    } catch {
-      res.status(400).json({ error: 'Malformed image URL.' });
-      return;
-    }
-
-    if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
-      res.status(400).json({ error: 'Unsupported URL protocol.' });
-      return;
-    }
-
-    const hostname = parsedUrl.hostname.toLowerCase().replace(/^\[|\]$/g, '');
-    const isPrivateOrLocalHost =
-      hostname === 'localhost' ||
-      hostname === '0.0.0.0' ||
-      hostname === '::1' ||
-      hostname.endsWith('.local') ||
-      hostname.endsWith('.internal') ||
-      /^127\./.test(hostname) ||
-      /^10\./.test(hostname) ||
-      /^169\.254\./.test(hostname) ||
-      /^192\.168\./.test(hostname) ||
-      /^172\.(1[6-9]|2\d|3[0-1])\./.test(hostname) ||
-      /^(fc|fd)[0-9a-f]{2}:/i.test(hostname) ||
-      /^fe80:/i.test(hostname);
-
-    if (isPrivateOrLocalHost) {
-      res.status(403).json({ error: 'Host not permitted.' });
-      return;
-    }
-
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 6000);
     try {
-      const imgRes = await fetch(parsedUrl.toString(), {
+      const { response: imgRes, finalUrl } = await fetchSafeExternalUrl(rawUrl, {
         signal: controller.signal,
-        redirect: 'follow',
+        maxRedirects: 3,
         headers: {
           'User-Agent':
             'Mozilla/5.0 (compatible; KafalFM/2.6; +https://kafal.fm)',
-          Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+          Accept: 'image/avif,image/webp,image/apng,image/png,image/jpeg,*/*;q=0.5',
         },
       });
       if (!imgRes.ok) {
         res.status(imgRes.status).end();
         return;
       }
-      const contentType = (imgRes.headers.get('content-type') || '').toLowerCase();
-      if (!contentType.startsWith('image/')) {
-        res.status(415).json({ error: 'Upstream response is not an image.' });
+      const rawContentType = (imgRes.headers.get('content-type') || '').toLowerCase();
+      const mimeType = rawContentType.split(';')[0].trim();
+      if (!ALLOWED_PROXY_IMAGE_MIMES.has(mimeType)) {
+        res.status(415).json({ error: 'Upstream response is not a supported raster image.' });
         return;
       }
-      const arrayBuf = await imgRes.arrayBuffer();
       const maxBytes = 8 * 1024 * 1024;
-      if (arrayBuf.byteLength === 0 || arrayBuf.byteLength > maxBytes) {
+      const imgBuffer = await readResponseBufferWithLimit(imgRes, maxBytes);
+      if (imgBuffer.byteLength === 0) {
         res.status(422).json({ error: 'Image payload out of bounds.' });
         return;
       }
+      const finalHost = finalUrl.hostname.toLowerCase();
       // Reject YouTube's tiny ~1KB 120x90 grey unavailable placeholder so clients fall back cleanly
       if (
-        (hostname.includes('ytimg.com') || hostname.includes('youtube.com')) &&
-        arrayBuf.byteLength < 1600
+        (finalHost.includes('ytimg.com') || finalHost.includes('youtube.com')) &&
+        imgBuffer.byteLength < 1600
       ) {
         res.status(404).end();
         return;
       }
-      res.setHeader('Content-Type', contentType);
+      res.setHeader('Content-Type', mimeType);
+      res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+      res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Access-Control-Allow-Origin', '*');
       res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
       res.setHeader('Cache-Control', 'public, max-age=86400');
-      res.send(Buffer.from(arrayBuf));
-    } catch {
+      res.send(imgBuffer);
+    } catch (err) {
+      const code = err instanceof Error ? err.message : '';
+      if (code === 'HOST_NOT_PERMITTED') {
+        res.status(403).json({ error: 'Host not permitted.' });
+        return;
+      }
+      if (code === 'INVALID_URL' || code === 'MALFORMED_URL' || code === 'UNSUPPORTED_PROTOCOL') {
+        res.status(400).json({ error: 'Invalid image URL.' });
+        return;
+      }
+      if (code === 'PAYLOAD_TOO_LARGE') {
+        res.status(422).json({ error: 'Image payload out of bounds.' });
+        return;
+      }
       res.status(502).json({ error: 'Unable to fetch remote artwork.' });
     } finally {
       clearTimeout(timer);
@@ -631,84 +929,220 @@ async function startServer() {
     });
   });
 
-  // Autonomous Auto-Sync & Live Discovery Feed (Songs, Podcasts, Artist Interviews & Storytelling)
-  let autoSyncCache: {
-    timestamp: number;
-    key: string;
-    payload: Record<string, unknown>;
-  } | null = null;
+  // Autonomous Auto-Sync & Live Discovery Feed (Strictly scoped by user's selected languages, 2026 newest-first)
+  const autoSyncCacheMap = new Map<
+    string,
+    { timestamp: number; payload: Record<string, unknown> }
+  >();
+
+  const LANGUAGE_RSS_CHANNELS: Record<string, string[]> = {
+    hindi: ['UCq-Fj5jknLsUf-MWSy4_brA'], // T-Series
+    punjabi: ['UC2XdaAV7M7z6P9gK7u7c6aA', 'UCj22tfcQrWG7EMEKS0qLeEg'],
+    english: ['UC-9-kyTW8ZkZNDHQJ6FgpwQ'],
+    tamil: ['UC1d2hR1t5b0kR3eY0s5t2Xg'],
+    telugu: ['UCKZSn5C-RzrLjpWbfdMEwDg'],
+    korean: ['UC3IZKseVpdzPSBaWxBxundA'], // HYBE LABELS
+  };
+
+  async function fetchYouTubeChannelRss(
+    channelId: string,
+    languageId: string,
+    maxItems = 5
+  ): Promise<ServerYouTubeResult[]> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3500);
+    try {
+      const res = await fetch(
+        `https://www.youtube.com/feeds/videos.xml?channel_id=${encodeURIComponent(channelId)}`,
+        {
+          signal: controller.signal,
+          headers: { 'User-Agent': 'KafalFM/2.0' },
+        }
+      );
+      if (!res.ok) return [];
+      const xml = await res.text();
+      const entries = xml.match(/<entry>[\s\S]*?<\/entry>/g) || [];
+      const out: ServerYouTubeResult[] = [];
+      for (const entry of entries.slice(0, maxItems)) {
+        const videoId = entry.match(/<yt:videoId>([^<]+)<\/yt:videoId>/)?.[1]?.trim();
+        const title = entry.match(/<title>([^<]+)<\/title>/)?.[1]?.trim();
+        const channel = entry.match(/<author>[\s\S]*?<name>([^<]+)<\/name>/)?.[1]?.trim();
+        const published = entry.match(/<published>([^<]+)<\/published>/)?.[1]?.trim();
+        if (!videoId || !title) continue;
+        const ts = published ? Date.parse(published) : NaN;
+        const validTs = Number.isFinite(ts) ? ts : undefined;
+        out.push({
+          videoId,
+          title: title
+            .replace(/&amp;/g, '&')
+            .replace(/&quot;/g, '"')
+            .replace(/&#39;/g, "'"),
+          channel: channel || `${languageId} Music`,
+          durationText: '3:45',
+          durationSeconds: 225,
+          thumbnail: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+          publishedAt: validTs,
+          releaseDate: validTs ? new Date(validTs).toISOString() : undefined,
+          releaseYear: validTs
+            ? String(new Date(validTs).getUTCFullYear())
+            : undefined,
+          languageId,
+        });
+      }
+      return out;
+    } catch {
+      return [];
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  function buildLanguageSearchQuery(langId: string, year: number): string {
+    switch (langId) {
+      case 'pahadi':
+        return `New Pahadi Garhwali Kumaoni single song November December ${year} official audio -jukebox -mashup`;
+      case 'garhwali':
+        return `New Garhwali song November December ${year} official audio single -jukebox -mashup`;
+      case 'kumaoni':
+        return `New Kumaoni song November December ${year} official audio single -jukebox -mashup`;
+      case 'jaunsari':
+        return `New Jaunsari folk song ${year} official audio single -jukebox -mashup`;
+      case 'hindi':
+        return `New Hindi song November December ${year} official audio single -jukebox -mashup -nonstop -playlist -8k -4k -remaster -teaser`;
+      case 'punjabi':
+        return `New Punjabi song November December ${year} official audio single -jukebox -mashup -nonstop -playlist -8k -4k -remaster -teaser`;
+      case 'english':
+        return `New English pop indie single November December ${year} official audio -playlist -mix -teaser`;
+      case 'korean':
+        return `New Korean K-Pop single November December ${year} official MV audio -playlist -teaser`;
+      case 'spanish':
+        return `Nueva cancion espanol Latin pop single November December ${year} official audio -mix -teaser`;
+      default: {
+        const pretty = langId
+          .split('-')
+          .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : ''))
+          .join(' ');
+        return `New ${pretty} song November December ${year} official audio single -jukebox -mashup -nonstop -8k -4k`;
+      }
+    }
+  }
 
   app.get('/api/auto-sync-feed', async (req, res) => {
     const seedQuery = String(req.query.q || '').trim();
     const seedArtist = String(req.query.artist || '').trim();
-    const seedRegion = String(req.query.region || 'Garhwali').trim();
+    const rawLanguages = String(req.query.languages || '').trim();
+    const targetYear = Math.max(
+      2026,
+      Number(req.query.year) || new Date().getFullYear()
+    );
     const force = String(req.query.force || '') === '1';
-    const cacheKey = `${seedQuery}|${seedArtist}|${seedRegion}`.toLowerCase();
 
-    if (
-      !force &&
-      autoSyncCache &&
-      autoSyncCache.key === cacheKey &&
-      Date.now() - autoSyncCache.timestamp < 180000
-    ) {
-      res.json(autoSyncCache.payload);
+    const requestedLanguages = Array.from(
+      new Set(
+        rawLanguages
+          .split(',')
+          .map((s) => s.trim().toLowerCase())
+          .filter(Boolean)
+      )
+    );
+    const effectiveLanguages =
+      requestedLanguages.length > 0
+        ? requestedLanguages.slice(0, 6)
+        : ['hindi', 'punjabi', 'english'];
+
+    const cacheKey = `${seedQuery}|${seedArtist}|${effectiveLanguages.join(',')}|${targetYear}`.toLowerCase();
+    const cached = autoSyncCacheMap.get(cacheKey);
+    if (!force && cached && Date.now() - cached.timestamp < 180000) {
+      res.json(cached.payload);
       return;
     }
 
-    const songQueries = seedQuery
-      ? [
-          `${seedQuery} Pahadi Garhwali Kumaoni song`,
-          `${seedArtist || seedRegion} new Pahadi song`,
-        ]
+    const songQuerySpecs: Array<{ languageId: string; query: string }> = seedQuery
+      ? effectiveLanguages.slice(0, 3).map((langId) => ({
+          languageId: langId,
+          query: `${seedQuery} ${langId} song ${targetYear} official`,
+        }))
       : seedArtist
-      ? [
-          `${seedArtist} hit Pahadi songs`,
-          `${seedArtist} latest Garhwali Kumaoni song`,
-        ]
-      : [
-          'New Garhwali song 2025 2026 official',
-          'New Kumaoni song 2025 2026 official',
-          'Jaunsari Harul new folk song',
-        ];
+        ? [
+            {
+              languageId: effectiveLanguages[0],
+              query: `${seedArtist} new song ${targetYear} official`,
+            },
+          ]
+        : effectiveLanguages.map((langId) => ({
+            languageId: langId,
+            query: buildLanguageSearchQuery(langId, targetYear),
+          }));
 
-    const podcastAndInterviewQueries = seedArtist
-      ? [
-          `${seedArtist} interview Uttarakhand podcast`,
-          `${seedArtist} biography story Pahadi`,
-        ]
-      : [
-          'Narendra Singh Negi interview Garhwali podcast',
-          'Pritam Bhartwan interview Jagar Dhol Sagar',
-          'Priyanka Meher Pahadi singer interview',
-          'Jeetu Bagdwal Garhwali folk story documentary',
-          'Rajula Malushahi Kumaoni folk story ballad',
-          'Pappu Karki Kumaoni tribute documentary interview',
-        ];
+    const podcastQuerySpecs: Array<{ languageId: string; query: string }> =
+      seedArtist
+        ? [
+            {
+              languageId: effectiveLanguages[0],
+              query: `${seedArtist} interview music podcast`,
+            },
+          ]
+        : effectiveLanguages.slice(0, 4).map((langId) => ({
+            languageId: langId,
+            query: `${langId} music artist interview storytelling podcast ${targetYear}`,
+          }));
+
+    const rssTasks: Array<Promise<ServerYouTubeResult[]>> = [];
+    if (!seedQuery && !seedArtist) {
+      for (const langId of effectiveLanguages.slice(0, 4)) {
+        const channels = LANGUAGE_RSS_CHANNELS[langId] || [];
+        for (const chId of channels.slice(0, 1)) {
+          rssTasks.push(fetchYouTubeChannelRss(chId, langId, 4));
+        }
+      }
+    }
 
     try {
-      const [songBatches, podcastBatches] = await Promise.all([
+      const [songBatches, rssBatches, podcastBatches] = await Promise.all([
         Promise.allSettled(
-          songQueries.map((qStr) => fetchYouTubeSearchResults(qStr, 8))
+          songQuerySpecs.map((spec) => fetchYouTubeSearchResults(spec.query, 8))
         ),
+        Promise.allSettled(rssTasks),
         Promise.allSettled(
-          podcastAndInterviewQueries.map((qStr) =>
-            fetchYouTubeSearchResults(qStr, 4)
-          )
+          podcastQuerySpecs.map((spec) => fetchYouTubeSearchResults(spec.query, 3))
         ),
       ]);
 
       const discoveredSongs: ServerYouTubeResult[] = [];
       const seenSongIds = new Set<string>();
-      for (const b of songBatches) {
-        if (b.status === 'fulfilled') {
-          for (const item of b.value) {
-            if (item.videoId && !seenSongIds.has(item.videoId)) {
-              seenSongIds.add(item.videoId);
-              discoveredSongs.push(item);
-            }
+
+      for (const rb of rssBatches) {
+        if (rb.status !== 'fulfilled') continue;
+        for (const item of rb.value) {
+          if (item.videoId && !seenSongIds.has(item.videoId) && isCleanSingleSongResult(item)) {
+            seenSongIds.add(item.videoId);
+            discoveredSongs.push(item);
           }
         }
       }
+
+      songBatches.forEach((b, idx) => {
+        if (b.status !== 'fulfilled') return;
+        const langId = songQuerySpecs[idx]?.languageId;
+        for (const item of b.value) {
+          if (item.videoId && !seenSongIds.has(item.videoId) && isCleanSingleSongResult(item)) {
+            seenSongIds.add(item.videoId);
+            discoveredSongs.push({
+              ...item,
+              languageId: item.languageId || langId,
+              releaseYear: item.releaseYear,
+            });
+          }
+        }
+      });
+
+      // Strictly sort discovered songs by verified newest release date descending (Nov/Dec 2026 first; undated never faked as 2026)
+      discoveredSongs.sort((a, b) => {
+        const yA = Number(a.releaseYear) || 0;
+        const yB = Number(b.releaseYear) || 0;
+        if (yA !== yB) return yB - yA;
+        return (b.publishedAt || 0) - (a.publishedAt || 0);
+      });
 
       const discoveredShows: Array<
         ServerYouTubeResult & {
@@ -725,25 +1159,29 @@ async function startServer() {
 
       podcastBatches.forEach((b, idx) => {
         if (b.status !== 'fulfilled') return;
-        const qUsed = podcastAndInterviewQueries[idx] || '';
+        const spec = podcastQuerySpecs[idx];
+        const qUsed = spec?.query || '';
+        const langId = spec?.languageId || 'all';
         const category:
           | 'Podcast'
           | 'Artist Interview'
           | 'Cultural Storytelling'
-          | 'Recorded Radio' = /story|bagdwal|malushahi|ballad|katha/i.test(qUsed)
+          | 'Recorded Radio' = /story|ballad|katha|folk/i.test(qUsed)
           ? 'Cultural Storytelling'
-          : /tribute|radio|baithak/i.test(qUsed)
-          ? 'Recorded Radio'
-          : /podcast|dhol sagar/i.test(qUsed)
-          ? 'Podcast'
-          : 'Artist Interview';
+          : /radio|baithak/i.test(qUsed)
+            ? 'Recorded Radio'
+            : /podcast/i.test(qUsed)
+              ? 'Podcast'
+              : 'Artist Interview';
 
         const region: 'Garhwali' | 'Kumaoni' | 'Jaunsari' | 'All' =
-          /kumaon|malushahi|pappu/i.test(qUsed)
+          langId === 'kumaoni'
             ? 'Kumaoni'
-            : /jaunsar/i.test(qUsed)
-            ? 'Jaunsari'
-            : 'Garhwali';
+            : langId === 'jaunsari'
+              ? 'Jaunsari'
+              : langId === 'garhwali'
+                ? 'Garhwali'
+                : 'All';
 
         for (const item of b.value.slice(0, 2)) {
           if (
@@ -754,6 +1192,7 @@ async function startServer() {
             seenShowIds.add(item.videoId);
             discoveredShows.push({
               ...item,
+              languageId: langId,
               category,
               region,
               queryUsed: qUsed,
@@ -764,20 +1203,25 @@ async function startServer() {
 
       const payload = {
         syncedAt: new Date().toISOString(),
-        songs: discoveredSongs.slice(0, 16),
+        languages: effectiveLanguages,
+        songs: discoveredSongs.slice(0, 24),
         shows: discoveredShows.slice(0, 12),
       };
 
-      autoSyncCache = {
+      autoSyncCacheMap.set(cacheKey, {
         timestamp: Date.now(),
-        key: cacheKey,
         payload,
-      };
+      });
+      if (autoSyncCacheMap.size > 20) {
+        const oldestKey = autoSyncCacheMap.keys().next().value;
+        if (oldestKey) autoSyncCacheMap.delete(oldestKey);
+      }
 
       res.json(payload);
     } catch {
       res.json({
         syncedAt: new Date().toISOString(),
+        languages: effectiveLanguages,
         songs: [],
         shows: [],
       });
@@ -811,13 +1255,21 @@ async function startServer() {
     }
   });
 
-  // Resilient RSS-to-JSON Endpoint (Tries rss2json API, then falls back to direct XML parsing for standard RSS & YouTube Atom feeds)
+  // Resilient RSS-to-JSON Endpoint (Validates public feed host, tries rss2json API, then falls back to safe direct XML parsing)
   app.get('/api/podcasts/rss', async (req, res) => {
-    const rssUrl = String(req.query.rss_url || '').trim();
-    if (!rssUrl || !rssUrl.startsWith('http')) {
-      res.status(400).json({ status: 'error', items: [] });
+    const rawRssUrl = String(req.query.rss_url || '').trim();
+    let validatedFeedUrl: URL;
+    try {
+      validatedFeedUrl = await assertSafePublicUrl(rawRssUrl);
+    } catch (err) {
+      const code = err instanceof Error ? err.message : '';
+      res
+        .status(code === 'HOST_NOT_PERMITTED' ? 403 : 400)
+        .json({ status: 'error', items: [] });
       return;
     }
+
+    const rssUrl = validatedFeedUrl.toString();
 
     const decodeXmlEntities = (str: string): string =>
       str
@@ -876,12 +1328,13 @@ async function startServer() {
       // Fallback to direct XML fetch & parse
     }
 
-    // 2. Direct Server-Side XML Parser (handles RSS 2.0 & YouTube Atom XML feeds)
+    // 2. Direct Server-Side XML Parser (handles RSS 2.0 & YouTube Atom XML feeds with redirect & size safety)
     const c2 = new AbortController();
     const t2 = setTimeout(() => c2.abort(), 6000);
     try {
-      const xmlRes = await fetch(rssUrl, {
+      const { response: xmlRes } = await fetchSafeExternalUrl(rssUrl, {
         signal: c2.signal,
+        maxRedirects: 3,
         headers: {
           'User-Agent': 'KafalFM/2.0 (Podcast-RSS-Sync)',
           Accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml',
@@ -891,7 +1344,8 @@ async function startServer() {
         res.json({ status: 'error', items: [] });
         return;
       }
-      const xml = await xmlRes.text();
+      const xmlBuf = await readResponseBufferWithLimit(xmlRes, 2 * 1024 * 1024);
+      const xml = xmlBuf.toString('utf8');
       const isAtom = /<feed[\s>]/i.test(xml) && /<entry[\s>]/i.test(xml);
 
       if (isAtom) {
@@ -900,7 +1354,8 @@ async function startServer() {
           extractTag(xml, 'name') || extractTag(xml, 'author') || feedTitle;
         const entryBlocks = xml.match(/<entry[\s>][\s\S]*?<\/entry>/gi) || [];
         const items = entryBlocks.slice(0, 15).map((entry) => {
-          const videoId = extractTag(entry, 'yt:videoId');
+          const rawVideoId = extractTag(entry, 'yt:videoId');
+          const videoId = /^[a-zA-Z0-9_-]{11}$/.test(rawVideoId) ? rawVideoId : '';
           const title = extractTag(entry, 'title') || 'Podcast Episode';
           const pubDate =
             extractTag(entry, 'published') || extractTag(entry, 'updated');
@@ -909,10 +1364,10 @@ async function startServer() {
             extractTag(entry, 'summary') ||
             title;
           const thumb =
-            extractAttr(entry, 'media:thumbnail', 'url') ||
+            sanitizeHttpUrlString(extractAttr(entry, 'media:thumbnail', 'url')) ||
             (videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : '');
           const link =
-            extractAttr(entry, 'link', 'href') ||
+            sanitizeHttpUrlString(extractAttr(entry, 'link', 'href')) ||
             (videoId ? `https://www.youtube.com/watch?v=${videoId}` : '');
           return {
             title,
@@ -941,8 +1396,8 @@ async function startServer() {
         extractTag(channelHeader, 'author') ||
         feedTitle;
       const feedImage =
-        extractAttr(channelHeader, 'itunes:image', 'href') ||
-        extractTag(channelHeader, 'url') ||
+        sanitizeHttpUrlString(extractAttr(channelHeader, 'itunes:image', 'href')) ||
+        sanitizeHttpUrlString(extractTag(channelHeader, 'url')) ||
         '';
       const feedDesc =
         extractTag(channelHeader, 'itunes:summary') ||
@@ -953,22 +1408,24 @@ async function startServer() {
       const items = itemBlocks.slice(0, 20).map((item) => {
         const title = extractTag(item, 'title') || 'Untitled Episode';
         const pubDate = extractTag(item, 'pubDate');
-        const link = extractTag(item, 'link');
+        const link = sanitizeHttpUrlString(extractTag(item, 'link'));
         const guid = extractTag(item, 'guid') || link || title;
         const description =
           extractTag(item, 'content:encoded') ||
           extractTag(item, 'itunes:summary') ||
           extractTag(item, 'description') ||
           '';
-        const enclosureUrl =
+        const enclosureUrl = sanitizeHttpUrlString(
           extractAttr(item, 'enclosure', 'url') ||
-          extractAttr(item, 'media:content', 'url') ||
-          '';
+            extractAttr(item, 'media:content', 'url') ||
+            ''
+        );
         const enclosureType =
           extractAttr(item, 'enclosure', 'type') || 'audio/mpeg';
         const duration = extractTag(item, 'itunes:duration');
         const thumbnail =
-          extractAttr(item, 'itunes:image', 'href') || feedImage;
+          sanitizeHttpUrlString(extractAttr(item, 'itunes:image', 'href')) ||
+          feedImage;
 
         return {
           title,
@@ -1363,7 +1820,8 @@ async function startServer() {
     }
   });
 
-  // Server-side in-memory cache for 360° dossiers to prevent redundant Gemini API calls
+  // Bounded server-side in-memory cache for 360° dossiers to prevent unbounded memory growth
+  const MAX_DOSSIER_CACHE_ENTRIES = 200;
   const serverDossierCache = new Map<
     string,
     { dossier: Record<string, unknown>; sources: Array<{ uri: string; title: string }> }
@@ -1373,7 +1831,9 @@ async function startServer() {
   app.post('/api/dossier360', async (req, res) => {
     const { title, artist, albumTitle, region, folkForm, query, forceRefresh } =
       req.body || {};
-    const targetQuery = (query || `${title || ''} ${artist || ''}`).trim();
+    const targetQuery = String(query || `${title || ''} ${artist || ''}`)
+      .trim()
+      .slice(0, 220);
 
     if (!targetQuery) {
       res.status(400).json({ error: 'Missing song title or search query.' });
@@ -1516,6 +1976,10 @@ Return ONLY a valid JSON object (no markdown commentary outside the JSON) matchi
           .filter(Boolean) as Array<{ uri: string; title: string }>;
 
         if (parsed) {
+          if (serverDossierCache.size >= MAX_DOSSIER_CACHE_ENTRIES) {
+            const oldestKey = serverDossierCache.keys().next().value;
+            if (oldestKey) serverDossierCache.delete(oldestKey);
+          }
           serverDossierCache.set(cacheKey, { dossier: parsed, sources });
         }
 
@@ -1559,7 +2023,7 @@ Return ONLY a valid JSON object (no markdown commentary outside the JSON) matchi
       catalog = [],
     } = req.body || {};
 
-    const cleanMood = String(moodQuery || '').trim();
+    const cleanMood = String(moodQuery || '').trim().slice(0, 160);
     if (!cleanMood) {
       res.status(400).json({ error: 'Please enter a mood or emotional keyword.' });
       return;
@@ -1720,13 +2184,14 @@ ${JSON.stringify(compactCatalog)}`;
           ? 'Gemini API authentication failed. Please check or update your API key in Settings > Secrets.'
           : isQuotaErr
           ? 'Gemini API quota exceeded. Please try again shortly or check your billing-enabled API key in Settings > Secrets.'
-          : `Failed to generate AI mood playlist: ${msg}`,
+          : 'Unable to generate AI mood playlist right now. Please try again shortly.',
       });
     }
   });
 
   // Ensure browsers always fetch the latest service worker instead of a stale cached sw.js
   app.use('/sw.js', (_req, res, next) => {
+    res.setHeader('Service-Worker-Allowed', '/');
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
     res.setHeader('Pragma', 'no-cache');
     res.setHeader('Expires', '0');

@@ -21,7 +21,7 @@ interface YearMusicExplorerProps {
   selectedYear: number | null;
   onSelectDecade: (decade: DecadeBucketId) => void;
   onSelectYear: (year: number | null) => void;
-  currentTrack: Track;
+  currentTrack: Track | null;
   isPlaying: boolean;
   favorites: string[];
   cachedTrackIds?: Set<string>;
@@ -329,7 +329,7 @@ export const YearMusicExplorer: React.FC<YearMusicExplorerProps> = ({
               <EditorialTrackRow
                 key={track.id}
                 track={track}
-                isCurrent={currentTrack.id === track.id}
+                isCurrent={currentTrack?.id === track.id}
                 isPlaying={isPlaying}
                 isFavorite={favorites.includes(track.id)}
                 isCached={Boolean(cachedTrackIds?.has(track.id))}

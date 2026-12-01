@@ -5,7 +5,6 @@ import {
   Check,
   Disc,
   Download,
-  Heart,
   Play,
   ShieldCheck,
   Sparkles,
@@ -18,6 +17,7 @@ import {
   parseTrackReleaseYear,
 } from '../utils/yearDiscovery';
 import { TrackArtwork } from './TrackArtwork';
+import { PulsingHeartIcon } from './PulsingHeartIcon';
 import { getDialectBadgeClasses } from '../utils/dialectBadge';
 import { canSaveTrackOffline } from '../utils/trackLicensing';
 import {
@@ -31,7 +31,7 @@ import cassette90sImg from '../assets/images/kafal_cassette_90s_1795044267306.jp
 interface LandingPageProps {
   allTracks: Track[];
   allArtists: ArtistProfile[];
-  currentTrack: Track;
+  currentTrack: Track | null;
   isPlaying: boolean;
   favorites: string[];
   cachedTrackIds?: Set<string>;
@@ -362,7 +362,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
           {quickPlayTracks.map((track) => {
-            const isCurrent = currentTrack.id === track.id;
+            const isCurrent = currentTrack?.id === track.id;
             const isFav = favorites.includes(track.id);
             const yr = parseTrackReleaseYear(track.releaseYear);
 
@@ -445,7 +445,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     }`}
                     title={isFav ? 'Remove from favorites' : 'Save to favorites'}
                   >
-                    <Heart className={`w-3.5 h-3.5 ${isFav ? 'fill-current' : ''}`} />
+                    <PulsingHeartIcon isLiked={isFav} className="w-3.5 h-3.5" />
                   </button>
                 </div>
               </div>

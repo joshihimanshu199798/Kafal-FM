@@ -323,7 +323,8 @@ export const SpotlightSearch: React.FC<SpotlightSearchProps> = ({
                   `${trimmedQuery} song`
                 )}`}
                 target="_blank"
-                rel="noopener noreferrer"
+                rel="noopener"
+                referrerPolicy="strict-origin-when-cross-origin"
                 className="inline-flex items-center gap-1 px-3 py-1 rounded-lg kafal-elevated text-xs font-semibold kafal-text-primary"
               >
                 <span>YouTube App ↗</span>

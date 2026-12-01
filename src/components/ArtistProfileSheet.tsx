@@ -38,6 +38,7 @@ import {
   getLanguageOrDialectBadgeClasses,
   getTrackLanguageLabel,
 } from '../data/multiLanguageCatalog';
+import { parseTrackEntities } from '../utils/trackMetadataParser';
 import {
   ArtistSyncProgress,
   buildOwnArtistAliases,
@@ -47,6 +48,7 @@ import {
 import { getDialectBadgeClasses } from '../utils/dialectBadge';
 import { resolveArtistProfileChannelUrl } from '../utils/trackLicensing';
 import { TrackArtwork } from './TrackArtwork';
+import { ArtistPortraitAvatar } from './ArtistPortraitAvatar';
 
 type SortMode = 'popular' | 'latest' | 'az';
 type ArtistSection = 'all' | 'popular' | 'albums' | 'live';
@@ -56,7 +58,7 @@ interface ArtistProfileSheetProps {
   allTracks: Track[];
   allAlbums: Album[];
   allArtists: ArtistProfile[];
-  currentTrack: Track;
+  currentTrack: Track | null;
   isPlaying: boolean;
   favorites: string[];
   followedArtists: string[];
@@ -423,12 +425,13 @@ export const ArtistProfileSheet: React.FC<ArtistProfileSheetProps> = ({
             className="flex items-center gap-2 min-w-0"
           >
             <div className="w-7 h-7 rounded-full overflow-hidden border border-[var(--border-ink)] shrink-0">
-              <TrackArtwork
-                videoId={artist.photoVideoId}
-                region={artist.region}
-                alt={artist.name}
-                artist={artist.name}
-                className="w-full h-full rounded-full"
+              <ArtistPortraitAvatar
+                artist={artist}
+                name={artist.name}
+                sizeClass="w-full h-full"
+                roundedClass="rounded-full"
+                textClass="text-[10px]"
+                ringClass=""
               />
             </div>
             <div className="min-w-0">
@@ -500,12 +503,13 @@ export const ArtistProfileSheet: React.FC<ArtistProfileSheetProps> = ({
               }}
               className="origin-center w-20 h-20 sm:w-24 sm:h-24 rounded-2xl overflow-hidden border-[1.5px] border-[var(--border-ink)] shadow-[var(--pill-shadow)] shrink-0 will-change-transform"
             >
-              <TrackArtwork
-                videoId={artist.photoVideoId}
-                region={artist.region}
-                alt={artist.name}
-                artist={artist.name}
-                className="w-full h-full"
+              <ArtistPortraitAvatar
+                artist={artist}
+                name={artist.name}
+                sizeClass="w-full h-full"
+                roundedClass="rounded-2xl"
+                textClass="text-2xl"
+                ringClass=""
               />
             </motion.div>
 
@@ -543,7 +547,8 @@ export const ArtistProfileSheet: React.FC<ArtistProfileSheetProps> = ({
                   <a
                     href={channel.url}
                     target="_blank"
-                    rel="noopener noreferrer"
+                    rel="noopener"
+                    referrerPolicy="strict-origin-when-cross-origin"
                     className="inline-flex items-center gap-1 text-[11px] font-semibold kafal-accent-text hover:underline pt-0.5"
                   >
                     <span>Visit {channel.label}</span>
@@ -772,10 +777,15 @@ export const ArtistProfileSheet: React.FC<ArtistProfileSheetProps> = ({
           ) : (
             <div className="space-y-1.5">
               {displayedSongs.map((track, index) => {
-                const isCurrent = currentTrack.id === track.id;
+                const isCurrent = currentTrack?.id === track.id;
                 const isPlayingThis = isCurrent && isPlaying;
                 const isSavedToVault = favorites.includes(track.id);
                 const queueContext = displayedSongs;
+                const parsedMeta = parseTrackEntities(track);
+                const subtitleLine =
+                  parsedMeta.featuredArtists.length > 0
+                    ? `feat. ${parsedMeta.featuredArtists.join(', ')}`
+                    : parsedMeta.versionOrMovieTag || track.albumTitle;
 
                 return (
                   <div
@@ -798,8 +808,8 @@ export const ArtistProfileSheet: React.FC<ArtistProfileSheetProps> = ({
                         trackId={track.id}
                         videoId={track.youtubeId}
                         thumbnailUrl={track.thumbnailUrl}
-                        alt={track.title}
-                        artist={track.artist}
+                        alt={parsedMeta.cleanTitle}
+                        artist={parsedMeta.primaryArtist}
                         isActive={isCurrent}
                         isPlaying={isPlayingThis}
                         showEqualizer={true}
@@ -815,7 +825,7 @@ export const ArtistProfileSheet: React.FC<ArtistProfileSheetProps> = ({
                                 : 'kafal-text-primary'
                             }`}
                           >
-                            {track.title}
+                            {parsedMeta.cleanTitle}
                           </h4>
                           <span
                             className={`px-1.5 py-0.5 rounded text-[9px] font-extrabold shrink-0 ${getLanguageOrDialectBadgeClasses(
@@ -827,7 +837,7 @@ export const ArtistProfileSheet: React.FC<ArtistProfileSheetProps> = ({
                         </div>
                         <div className="flex items-center gap-1.5 text-[11px] kafal-text-muted min-w-0">
                           <span className="font-sans truncate min-w-0">
-                            {track.albumTitle}
+                            {subtitleLine}
                           </span>
                           <span className="shrink-0 opacity-60">·</span>
                           <span className="font-semibold kafal-text-primary font-mono tabular-nums shrink-0">
@@ -853,7 +863,7 @@ export const ArtistProfileSheet: React.FC<ArtistProfileSheetProps> = ({
                             ? 'kafal-highlight-bg'
                             : 'kafal-btn-primary'
                         }`}
-                        title={`Play ${track.title}`}
+                        title={`Play ${parsedMeta.cleanTitle}`}
                       >
                         {isPlayingThis ? (
                           <>
@@ -1058,10 +1068,13 @@ export const ArtistProfileSheet: React.FC<ArtistProfileSheetProps> = ({
                   className="flex flex-col items-center w-28 shrink-0 text-center cursor-pointer group p-2 rounded-2xl kafal-card"
                 >
                   <div className="w-16 h-16 rounded-full overflow-hidden border-[1.5px] border-[var(--border-ink)]">
-                    <TrackArtwork
-                      videoId={rel.photoVideoId}
-                      alt={rel.name}
-                      className="w-full h-full rounded-full"
+                    <ArtistPortraitAvatar
+                      artist={rel}
+                      name={rel.name}
+                      sizeClass="w-full h-full"
+                      roundedClass="rounded-full"
+                      textClass="text-base"
+                      ringClass=""
                     />
                   </div>
                   <span className="font-display font-bold text-xs kafal-text-primary mt-2 truncate w-full">

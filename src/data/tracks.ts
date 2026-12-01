@@ -2,8 +2,9 @@ export type EraType = 'Golden Classics' | '2000s Revival' | 'Modern Indie';
 export type RegionType = 'Garhwali' | 'Kumaoni' | 'Jaunsari';
 export type LanguageGroup = 'pahadi' | 'other';
 export type LanguageMode = 'pahadi' | 'other';
-export type LanguageType = 'Uttarakhandi' | 'Hindi' | 'Punjabi' | 'English';
-export type TrackRegion = RegionType | 'Hindi' | 'Punjabi' | 'English' | 'Other';
+export type LanguageId = string;
+export type LanguageType = LanguageId;
+export type TrackRegion = RegionType | LanguageId;
 export type TrackLicenseType =
   | 'CC0'
   | 'CC-BY'
@@ -17,12 +18,7 @@ export type MoodType =
   | 'jagar'
   | 'cassette-90s';
 
-export type RadioStationId =
-  | 'all-devbhoomi'
-  | 'garhwali-classics'
-  | 'kumaoni-jhora'
-  | 'modern-indie'
-  | 'jagar-devotional';
+export type RadioStationId = string;
 
 export interface RadioStation {
   id: RadioStationId;
@@ -31,6 +27,11 @@ export interface RadioStation {
   subtitle: string;
   frequency: string;
   regionTag: string;
+  languageId?: LanguageId;
+  languageLabel?: string;
+  searchQuery?: string;
+  coverVideoId?: string;
+  isDynamicFallback?: boolean;
 }
 
 export const RADIO_STATIONS: RadioStation[] = [
@@ -82,8 +83,11 @@ export interface ArtistProfile {
   devanagariName: string;
   region: TrackRegion;
   language?: LanguageType;
+  languageId?: LanguageId;
   languageGroup?: LanguageGroup;
   languageLabel?: string;
+  dialect?: string;
+  origin?: string;
   roleTitle: string;
   bio: string;
   photoVideoId: string;
@@ -324,6 +328,8 @@ export interface Track {
   albumId: string;
   albumTitle: string;
   releaseYear: string;
+  releaseDate?: string;
+  publishedAt?: number;
   releaseDateTag?: string;
   isLatestRelease?: boolean;
   addedAt?: number;
@@ -331,8 +337,10 @@ export interface Track {
   era: EraType;
   region: TrackRegion;
   language?: LanguageType;
+  languageId?: LanguageId;
   languageGroup?: LanguageGroup;
   languageLabel?: string;
+  dialect?: string;
   folkForm: string;
   instruments: string[];
   youtubeId: string;
@@ -815,7 +823,7 @@ export const TRACKS: Track[] = [
     albumTitle: '2025–2026 Fresh Pahadi Drops',
     releaseYear: '2025',
     releaseDateTag: '2025 Hit',
-    isLatestRelease: true,
+    isLatestRelease: false,
     valley: 'Dehradun & Pauri Garhwal',
     era: 'Modern Indie',
     region: 'Garhwali',
@@ -858,7 +866,7 @@ export const TRACKS: Track[] = [
     albumTitle: '2025–2026 Fresh Pahadi Drops',
     releaseYear: '2025',
     releaseDateTag: '2025 Drop',
-    isLatestRelease: true,
+    isLatestRelease: false,
     valley: 'Nainital, Almora & Chamoli',
     era: 'Modern Indie',
     region: 'Kumaoni',
@@ -895,7 +903,7 @@ export const TRACKS: Track[] = [
     albumTitle: '2025–2026 Fresh Pahadi Drops',
     releaseYear: '2025',
     releaseDateTag: '2025 Drop',
-    isLatestRelease: true,
+    isLatestRelease: false,
     valley: 'Kumaon & Garhwal',
     era: 'Modern Indie',
     region: 'Kumaoni',

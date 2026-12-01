@@ -2,7 +2,6 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Check,
   Download,
-  Heart,
   ListPlus,
   MoreHorizontal,
 } from 'lucide-react';
@@ -10,6 +9,8 @@ import { Track } from '../data/tracks';
 import { getDynamicDisplayYear } from '../utils/freshnessEngine';
 import { canSaveTrackOffline } from '../utils/trackLicensing';
 import { TrackArtwork } from './TrackArtwork';
+import { PulsingHeartIcon } from './PulsingHeartIcon';
+import { parseTrackEntities } from '../utils/trackMetadataParser';
 
 interface EditorialTrackRowProps {
   track: Track;
@@ -55,11 +56,17 @@ export const EditorialTrackRow: React.FC<EditorialTrackRowProps> = ({
     return () => document.removeEventListener('mousedown', handleOutside);
   }, [menuOpen]);
 
+  const parsed = parseTrackEntities(track);
   const yearLabel = getDynamicDisplayYear(track);
+  const isNewRelease =
+    Boolean(track.isLatestRelease) ||
+    (typeof track.addedAt === 'number' && track.addedAt > 0) ||
+    Number(yearLabel) >= new Date().getFullYear();
   const durationLabel = formatTrackDuration(track.durationSeconds);
   const rawAlbum = (track.albumTitle || '').trim();
   const cleanAlbum =
     rawAlbum &&
+    rawAlbum.toLowerCase() !== parsed.cleanTitle.trim().toLowerCase() &&
     rawAlbum.toLowerCase() !== track.title.trim().toLowerCase() &&
     !/^(n\/a|na|none|null|undefined|unknown|-+)$/i.test(rawAlbum) &&
     !/live youtube session|open archive|fresh pahadi drops/i.test(rawAlbum)
@@ -81,28 +88,35 @@ export const EditorialTrackRow: React.FC<EditorialTrackRowProps> = ({
           videoId={track.youtubeId}
           thumbnailUrl={track.thumbnailUrl}
           region={track.region}
-          alt={track.title}
-          artist={track.artist}
+          alt={parsed.cleanTitle}
+          artist={parsed.primaryArtist}
           isActive={isCurrent}
           isPlaying={isCurrent && isPlaying}
           showEqualizer={true}
           className="w-[52px] h-[52px] rounded-xl shrink-0 shadow-sm"
-          imgClassName="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+          imgClassName="w-full h-full object-cover group-hover:scale-[1.24] transition-transform duration-300"
         />
 
         <div className="min-w-0 flex-1 space-y-0.5">
-          <h4
-            className={`font-display font-bold text-sm truncate leading-snug transition-colors ${
-              isCurrent
-                ? 'kafal-accent-text'
-                : 'kafal-text-primary group-hover:kafal-accent-text'
-            }`}
-          >
-            {track.title}
-          </h4>
+          <div className="flex items-center gap-1.5 min-w-0">
+            <h4
+              className={`font-display font-bold text-sm truncate leading-snug transition-colors ${
+                isCurrent
+                  ? 'kafal-accent-text'
+                  : 'kafal-text-primary group-hover:kafal-accent-text'
+              }`}
+            >
+              {parsed.cleanTitle}
+            </h4>
+            {isNewRelease && (
+              <span className="px-1.5 py-0.2 rounded-md kafal-btn-primary text-[9px] font-extrabold uppercase tracking-wider shrink-0">
+                NEW
+              </span>
+            )}
+          </div>
           <div className="flex items-center gap-1.5 text-xs kafal-text-secondary leading-snug min-w-0">
             <span className="truncate min-w-0">
-              {track.artist}
+              {parsed.displayArtistLine}
               {cleanAlbum ? (
                 <>
                   <span className="mx-1.5 opacity-55">•</span>
@@ -139,7 +153,7 @@ export const EditorialTrackRow: React.FC<EditorialTrackRowProps> = ({
           title={isFavorite ? 'Remove from favorites' : 'Save to favorites'}
           aria-label={isFavorite ? 'Remove from favorites' : 'Save to favorites'}
         >
-          <Heart className={`w-4 h-4 ${isFavorite ? 'fill-current' : ''}`} />
+          <PulsingHeartIcon isLiked={isFavorite} className="w-4 h-4" />
         </button>
 
         <div className="relative">

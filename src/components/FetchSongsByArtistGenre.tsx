@@ -23,7 +23,7 @@ import { TrackArtwork } from './TrackArtwork';
 interface FetchSongsByArtistGenreProps {
   artists: ArtistProfile[];
   allTracks: Track[];
-  currentTrack: Track;
+  currentTrack: Track | null;
   isPlaying: boolean;
   savedVideoIds: Set<string>;
   onPlayLiveMatch: (
@@ -351,7 +351,7 @@ export const FetchSongsByArtistGenre: React.FC<FetchSongsByArtistGenreProps> = (
           {fetchedYouTube.length > 0 && (
             <div className="divide-y divide-[var(--border-hairline)] max-h-72 overflow-y-auto pr-1">
               {fetchedYouTube.map((item) => {
-                const isCurrent = currentTrack.youtubeId === item.videoId;
+                const isCurrent = currentTrack?.youtubeId === item.videoId;
                 const isSaved = savedVideoIds.has(item.videoId);
                 return (
                   <div

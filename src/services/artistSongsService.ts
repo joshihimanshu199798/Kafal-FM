@@ -430,7 +430,7 @@ function convertItunesItemToTrack(
     },
     behindTheScenes: {
       originAndInspiration: `Discovered dynamically from ${resolvedArtistName}'s discography (${albumName}, ${releaseYear}).`,
-      makingAndAnecdotes: 'Tap AI Enrich Lyrics inside the player for detailed song history.',
+      makingAndAnecdotes: 'Open the Artist tab inside Now Playing for song and artist details.',
     },
     glossary: [],
     musicology: {
@@ -760,7 +760,7 @@ export async function fetchArtistFullDiscography(
           },
           behindTheScenes: {
             originAndInspiration: `Discovered via Kafal FM Artist Discography Sync.`,
-            makingAndAnecdotes: 'Tap AI Enrich Lyrics for detailed notes.',
+            makingAndAnecdotes: 'Synced via Kafal FM Artist Discography.',
           },
           glossary: [],
           musicology: {

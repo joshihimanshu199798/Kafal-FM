@@ -1,9 +1,12 @@
-import { ArtistProfile, LanguageMode, Track } from '../data/tracks';
+import { ArtistProfile, LanguageId, LanguageMode, Track } from '../data/tracks';
 import { CuratedPlaylist } from '../data/cultureAndMediaData';
 import {
+  CustomLanguageEntry,
   getArtistLanguageLabel,
+  getLanguageEntry,
   getTrackLanguageLabel,
   isPahadiArtist,
+  normalizeLanguageId,
 } from '../data/multiLanguageCatalog';
 import { parseTrackReleaseYear } from './yearDiscovery';
 
@@ -242,23 +245,30 @@ export function computeTrackFreshnessScore(
 
   let score = 0;
 
-  // 1. Primary: Release recency
+  // 1. Primary: Release recency (strictly preferring verified late-2026 singles)
+  const nov2026CutoffMs = Date.UTC(2026, 9, 1);
   if (parsedYear !== null) {
     const yearDelta = Math.max(-40, Math.min(2, parsedYear - currentYear));
     score += 1000 + yearDelta * 120;
     if (parsedYear >= currentYear) {
-      score += 360;
+      score += 380;
+      if (
+        (typeof track.publishedAt === 'number' && track.publishedAt >= nov2026CutoffMs) ||
+        (track.releaseDate && Date.parse(track.releaseDate) >= nov2026CutoffMs)
+      ) {
+        score += 240;
+      }
     } else if (parsedYear === currentYear - 1) {
-      score += 210;
+      score += 190;
     } else if (parsedYear === currentYear - 2) {
-      score += 90;
+      score += 80;
     }
   } else {
-    score += 650;
+    score += 620;
   }
 
-  if (track.isLatestRelease) {
-    score += 320;
+  if (track.isLatestRelease && parsedYear !== null && parsedYear >= currentYear) {
+    score += 300;
   }
 
   const tag = (track.releaseDateTag || '').toLowerCase();
@@ -327,18 +337,14 @@ export function rankTracksByFreshness(
     return scored;
   }
 
-  // Interleave across primary language buckets while preserving freshness order inside each bucket
+  // Interleave across every represented language bucket while preserving newest-first order
   const buckets = new Map<string, Track[]>();
-  const bucketOrder = ['Garhwali', 'Hindi', 'Kumaoni', 'Punjabi', 'English', 'Jaunsari', 'Other'];
-  for (const key of bucketOrder) {
-    buckets.set(key, []);
-  }
-
   for (const t of scored) {
-    const lbl = getTrackLanguageLabel(t);
-    const key = buckets.has(lbl) ? lbl : 'Other';
-    buckets.get(key)!.push(t);
+    const lbl = getTrackLanguageLabel(t) || 'Other';
+    if (!buckets.has(lbl)) buckets.set(lbl, []);
+    buckets.get(lbl)!.push(t);
   }
+  const bucketOrder = Array.from(buckets.keys());
 
   const blended: Track[] = [];
   let added = true;
@@ -357,38 +363,75 @@ export function rankTracksByFreshness(
 }
 
 /**
- * Sorts a unified song catalog strictly newest-first:
- * 1. Newly added / live-fetched tracks (ordered by `addedAt` descending)
- * 2. Latest release year descending (current year drops first, down to older classics)
- * 3. Popularity & freshness score as deterministic tie-breaker
+ * Resolves a numeric release timestamp (epoch ms) for strict newest-first sorting.
+ * Priority: explicit `publishedAt` -> ISO `releaseDate` -> `releaseYear` (2026 prioritized).
+ */
+export function parseTrackReleaseTimestamp(track: Track): number {
+  if (typeof track.publishedAt === 'number' && Number.isFinite(track.publishedAt) && track.publishedAt > 0) {
+    return track.publishedAt;
+  }
+  if (track.releaseDate) {
+    const parsedMs = Date.parse(track.releaseDate);
+    if (Number.isFinite(parsedMs)) {
+      return parsedMs;
+    }
+  }
+  const currentYear = Math.max(2026, getCurrentYear());
+  const parsedYear = parseTrackReleaseYear(track.releaseYear);
+  if (parsedYear !== null) {
+    // Anchor verified current-year singles cleanly near year end while keeping 2025/older honest
+    const month = parsedYear >= currentYear && track.isLatestRelease ? 10 : 5;
+    return Date.UTC(parsedYear, month, 15);
+  }
+  return Date.UTC(2022, 0, 1);
+}
+
+/**
+ * Sorts a unified song catalog strictly by newest release date descending:
+ * 1. Release year descending (2026 releases always at the very top over 2025/2024/older songs)
+ * 2. Exact release date / published timestamp descending within the same year
+ * 3. `isLatestRelease` flag & `addedAt` timestamp descending
+ * 4. Freshness score as deterministic tie-breaker
  */
 export function sortTracksNewestFirst(tracks: Track[]): Track[] {
-  const currentYear = getCurrentYear();
+  const currentYear = Math.max(2026, getCurrentYear());
 
   return tracks
     .map((track, idx) => {
-      const addedAt = typeof track.addedAt === 'number' ? track.addedAt : 0;
       const parsedYear = parseTrackReleaseYear(track.releaseYear);
-      const effectiveYear = track.isLatestRelease
-        ? Math.max(parsedYear ?? currentYear, currentYear)
-        : (parsedYear ?? 2015);
+      const releaseTs = parseTrackReleaseTimestamp(track);
+      const effectiveYear =
+        parsedYear !== null
+          ? parsedYear
+          : track.isLatestRelease
+            ? currentYear
+            : new Date(releaseTs).getUTCFullYear();
+      const addedAt = typeof track.addedAt === 'number' ? track.addedAt : 0;
       const freshnessScore = computeTrackFreshnessScore(track, idx);
 
       return {
         track,
-        addedAt,
         effectiveYear,
+        releaseTs,
         isLatest: track.isLatestRelease ? 1 : 0,
+        addedAt,
         freshnessScore,
         idx,
       };
     })
     .sort((a, b) => {
-      if (a.addedAt !== b.addedAt) return b.addedAt - a.addedAt;
       if (a.effectiveYear !== b.effectiveYear) {
         return b.effectiveYear - a.effectiveYear;
       }
-      if (a.isLatest !== b.isLatest) return b.isLatest - a.isLatest;
+      if (a.releaseTs !== b.releaseTs) {
+        return b.releaseTs - a.releaseTs;
+      }
+      if (a.isLatest !== b.isLatest) {
+        return b.isLatest - a.isLatest;
+      }
+      if (a.addedAt !== b.addedAt) {
+        return b.addedAt - a.addedAt;
+      }
       if (a.freshnessScore !== b.freshnessScore) {
         return b.freshnessScore - a.freshnessScore;
       }
@@ -479,41 +522,163 @@ export function rankPlaylistsByFreshness(
 }
 
 /**
- * Formats a clean release year label, replacing stale hardcoded 2025 labels
- * on fresh/featured picks with the dynamically computed current year.
+ * Formats an honest verified release year label (never overwriting 2025 or undated
+ * catalog items with 2026). Returns '' if no release year could be verified.
  */
 export function getDynamicDisplayYear(track: Track): string {
-  const currentYear = getCurrentYear();
   const parsed = parseTrackReleaseYear(track.releaseYear);
-  if (track.isLatestRelease || !parsed || parsed >= currentYear - 1) {
-    return String(currentYear);
+  if (parsed !== null) {
+    return String(parsed);
   }
-  return String(parsed);
+  if (typeof track.publishedAt === 'number' && track.publishedAt > 0) {
+    const yr = new Date(track.publishedAt).getUTCFullYear();
+    if (yr >= 1900 && yr <= 2100) return String(yr);
+  }
+  if (track.releaseDate) {
+    const ms = Date.parse(track.releaseDate);
+    if (Number.isFinite(ms)) {
+      const yr = new Date(ms).getUTCFullYear();
+      if (yr >= 1900 && yr <= 2100) return String(yr);
+    }
+  }
+  return '';
 }
 
 /**
- * Builds a live YouTube discovery search query for fresh current-year releases
- * in the active global language.
+ * Builds a live YouTube discovery search query biased toward late-2026 official single releases
+ * while excluding jukebox/compilation spam.
  */
 export function getFreshFetchQueryForLanguage(
   language: GlobalLanguageFilter
 ): string {
-  const year = getCurrentYear();
+  const year = Math.max(2026, getCurrentYear());
   switch (language) {
     case 'Garhwali':
-      return `New Garhwali song ${year} official music video latest`;
+      return `New Garhwali song November December ${year} official audio song -jukebox -mashup -nonstop`;
     case 'Kumaoni':
-      return `New Kumaoni song ${year} official music video latest`;
+      return `New Kumaoni song November December ${year} official audio song -jukebox -mashup -nonstop`;
     case 'Pahadi':
-      return `New Pahadi Garhwali Kumaoni song ${year} official latest`;
+      return `New Pahadi Garhwali Kumaoni single song November December ${year} official audio -jukebox -mashup`;
     case 'Hindi':
-      return `New Hindi song ${year} official latest trending Bollywood indie`;
+      return `New Hindi song November December ${year} official audio single -jukebox -mashup -nonstop -playlist`;
     case 'Punjabi':
-      return `New Punjabi song ${year} official latest trending`;
+      return `New Punjabi song November December ${year} official audio single -jukebox -mashup -nonstop -playlist`;
     case 'English':
-      return `New English pop indie song ${year} official music video`;
+      return `New English pop indie single November December ${year} official audio -playlist -mix`;
     case 'All':
     default:
-      return `New Indian Pahadi Hindi Punjabi song ${year} official latest`;
+      return `New music single November December ${year} official audio song -jukebox -mashup -nonstop`;
   }
+}
+
+export interface LanguageFreshQuerySpec {
+  languageId: LanguageId;
+  label: string;
+  query: string;
+}
+
+/**
+ * Builds strict late-2026 YouTube single-release queries scoped exclusively to the user's
+ * saved `kafal_user_languages` array (excluding jukeboxes, mashups, and nonstop mixes).
+ */
+export function getFreshFetchQueriesForSelectedLanguages(
+  selectedLanguages: LanguageId[],
+  customLanguages: CustomLanguageEntry[] = []
+): LanguageFreshQuerySpec[] {
+  const year = Math.max(2026, getCurrentYear());
+  const normalized = Array.from(
+    new Set(
+      (selectedLanguages || [])
+        .map((id) => normalizeLanguageId(id))
+        .filter(Boolean)
+    )
+  );
+
+  if (normalized.length === 0) {
+    return [
+      {
+        languageId: 'hindi',
+        label: 'Hindi',
+        query: `New Hindi song November December ${year} official audio single -jukebox -mashup -nonstop`,
+      },
+      {
+        languageId: 'punjabi',
+        label: 'Punjabi',
+        query: `New Punjabi song November December ${year} official audio single -jukebox -mashup -nonstop`,
+      },
+      {
+        languageId: 'english',
+        label: 'English',
+        query: `New English pop indie single November December ${year} official audio -playlist -mix`,
+      },
+    ];
+  }
+
+  return normalized.map((langId) => {
+    const entry = getLanguageEntry(langId, customLanguages);
+    const label = entry?.shortLabel || langId;
+
+    switch (langId) {
+      case 'pahadi':
+        return {
+          languageId: langId,
+          label: 'Pahadi',
+          query: `New Pahadi Garhwali Kumaoni single song November December ${year} official audio -jukebox -mashup`,
+        };
+      case 'garhwali':
+        return {
+          languageId: langId,
+          label: 'Garhwali',
+          query: `New Garhwali song November December ${year} official audio single -jukebox -mashup`,
+        };
+      case 'kumaoni':
+        return {
+          languageId: langId,
+          label: 'Kumaoni',
+          query: `New Kumaoni song November December ${year} official audio single -jukebox -mashup`,
+        };
+      case 'jaunsari':
+        return {
+          languageId: langId,
+          label: 'Jaunsari',
+          query: `New Jaunsari folk song ${year} official audio single -jukebox -mashup`,
+        };
+      case 'hindi':
+        return {
+          languageId: langId,
+          label: 'Hindi',
+          query: `New Hindi song November December ${year} official audio single -jukebox -mashup -nonstop -playlist`,
+        };
+      case 'punjabi':
+        return {
+          languageId: langId,
+          label: 'Punjabi',
+          query: `New Punjabi song November December ${year} official audio single -jukebox -mashup -nonstop -playlist`,
+        };
+      case 'english':
+        return {
+          languageId: langId,
+          label: 'English',
+          query: `New English pop indie single November December ${year} official audio -playlist -mix`,
+        };
+      case 'korean':
+        return {
+          languageId: langId,
+          label: 'Korean',
+          query: `New Korean K-Pop single November December ${year} official MV audio -playlist`,
+        };
+      case 'spanish':
+        return {
+          languageId: langId,
+          label: 'Spanish',
+          query: `Nueva cancion espanol Latin pop single November December ${year} official audio -mix`,
+        };
+      default:
+        return {
+          languageId: langId,
+          label,
+          query: `New ${label} song November December ${year} official audio single -jukebox -mashup -nonstop`,
+        };
+    }
+  });
 }

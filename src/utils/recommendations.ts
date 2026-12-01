@@ -1,5 +1,16 @@
-import { Track } from '../data/tracks';
-import { computeTrackFreshnessScore } from './freshnessEngine';
+import { ArtistProfile, LanguageId, Track } from '../data/tracks';
+import {
+  filterTracksBySelectedLanguagesStrict,
+  getTrackLanguageLabel,
+} from '../data/multiLanguageCatalog';
+import {
+  computeTrackFreshnessScore,
+  getDynamicDisplayYear,
+  parseTrackReleaseTimestamp,
+} from './freshnessEngine';
+import { isTrackUsed, markTrackUsed } from './exploreDeduplication';
+import { isInvalidArtistToken, parseTrackEntities } from './trackMetadataParser';
+import { filterCleanSingleTracks } from './queueUtils';
 
 export interface RecommendedTrackItem {
   track: Track;
@@ -9,39 +20,75 @@ export interface RecommendedTrackItem {
 
 interface ComputeRecommendationsInput {
   allTracks: Track[];
+  allArtists?: ArtistProfile[];
+  selectedLanguages?: LanguageId[];
   likedIds: string[];
   recentTrackIds: string[];
   playCounts: Record<string, number>;
   followedArtists?: string[];
+  excludeTrackKeys?: Set<string>;
   limit?: number;
 }
 
 /**
- * Computes personalized track recommendations scored from:
- * 1. Liked Vault tracks (artists, folk forms/genres, moods, instruments)
- * 2. Previously played tracks & play counts (artist & genre affinity)
- * 3. Followed artist IDs
- * Prioritizes fresh discoveries from matching artists/genres rather than duplicating
- * already-liked songs at the front, while gracefully filling the shelf.
+ * Computes personalized track recommendations scored strictly within `selectedLanguages`:
+ * 1. Strictly pre-filters `allTracks` by `selectedLanguages` (trimmed, lowercase; excludes missing/unknown).
+ * 2. Filters Liked Vault, recently played, and play-count seed tracks by `selectedLanguages` so past
+ *    plays in unselected languages never influence or leak into Explore recommendations.
+ * 3. Zero unfiltered fallback or padding — returns only matching-language tracks (or `[]` if none).
  */
 export function computeRecommendedTracks({
   allTracks,
+  allArtists = [],
+  selectedLanguages = [],
   likedIds,
   recentTrackIds,
   playCounts,
   followedArtists = [],
+  excludeTrackKeys,
   limit = 12,
 }: ComputeRecommendationsInput): RecommendedTrackItem[] {
-  if (allTracks.length === 0) return [];
+  // 1. Strict pre-filter before any ranking or seed inspection (language-locked + clean singles only)
+  const scopedTracks = filterCleanSingleTracks(
+    filterTracksBySelectedLanguagesStrict(allTracks, selectedLanguages)
+  );
+
+  if (scopedTracks.length === 0) return [];
 
   const trackById = new Map<string, Track>();
-  for (const t of allTracks) {
+  for (const t of scopedTracks) {
     trackById.set(t.id, t);
   }
 
-  const likedSet = new Set(likedIds);
-  const recentSet = new Set(recentTrackIds);
+  // Filter liked, recent, and playCount seed IDs strictly to tracks inside `selectedLanguages`
+  const scopedLikedIds = likedIds.filter((id) => trackById.has(id));
+  const scopedRecentIds = recentTrackIds.filter((id) => trackById.has(id));
+  const scopedPlayCountEntries = Object.entries(playCounts).filter(
+    ([id, count]) => count > 0 && trackById.has(id)
+  );
+
+  const likedSet = new Set(scopedLikedIds);
+  const recentSet = new Set(scopedRecentIds);
   const followedArtistIds = new Set(followedArtists);
+  const followedArtistNames = new Set<string>();
+  for (const artist of allArtists) {
+    if (followedArtistIds.has(artist.id) && artist.name.trim()) {
+      followedArtistNames.add(artist.name.trim().toLowerCase());
+    }
+  }
+
+  const getCleanPrimaryArtistKey = (track: Track): string => {
+    const parsed = parseTrackEntities(track);
+    const candidate = (parsed.primaryArtist || '').trim();
+    if (
+      !candidate ||
+      isInvalidArtistToken(candidate) ||
+      candidate.toLowerCase() === parsed.cleanTitle.trim().toLowerCase()
+    ) {
+      return '';
+    }
+    return candidate.toLowerCase();
+  };
 
   const artistWeights = new Map<string, number>();
   const artistSources = new Map<string, 'liked' | 'played' | 'followed'>();
@@ -59,11 +106,11 @@ export function computeRecommendedTracks({
     map.set(clean, (map.get(clean) || 0) + amount);
   };
 
-  // 1. Liked Vault history signals
-  for (const id of likedIds) {
+  // 1. Language-filtered Liked Vault history signals
+  for (const id of scopedLikedIds) {
     const t = trackById.get(id);
     if (!t) continue;
-    const artistKey = t.artist.trim().toLowerCase();
+    const artistKey = getCleanPrimaryArtistKey(t);
     addWeight(artistWeights, artistKey, 5.5);
     if (!artistSources.has(artistKey)) {
       artistSources.set(artistKey, 'liked');
@@ -73,12 +120,12 @@ export function computeRecommendedTracks({
     for (const inst of t.instruments) addWeight(instrumentWeights, inst, 1.5);
   }
 
-  // 2. Previously played tracks (recency-weighted)
-  recentTrackIds.forEach((id, idx) => {
+  // 2. Language-filtered previously played tracks (recency-weighted)
+  scopedRecentIds.forEach((id, idx) => {
     const t = trackById.get(id);
     if (!t) return;
     const recencyBoost = Math.max(1.0, 2.6 - idx * 0.12);
-    const artistKey = t.artist.trim().toLowerCase();
+    const artistKey = getCleanPrimaryArtistKey(t);
     addWeight(artistWeights, artistKey, 3.8 * recencyBoost);
     if (!artistSources.has(artistKey)) {
       artistSources.set(artistKey, 'played');
@@ -90,13 +137,12 @@ export function computeRecommendedTracks({
     }
   });
 
-  // 3. Explicit play count signals (for older tracks played multiple times)
-  for (const [id, count] of Object.entries(playCounts)) {
-    if (!count || count <= 0) continue;
+  // 3. Language-filtered explicit play count signals
+  for (const [id, count] of scopedPlayCountEntries) {
     const t = trackById.get(id);
     if (!t) continue;
     const playMultiplier = Math.min(4.0, Math.log2(1 + count));
-    const artistKey = t.artist.trim().toLowerCase();
+    const artistKey = getCleanPrimaryArtistKey(t);
     addWeight(artistWeights, artistKey, 2.5 * playMultiplier);
     if (!artistSources.has(artistKey)) {
       artistSources.set(artistKey, 'played');
@@ -104,24 +150,39 @@ export function computeRecommendedTracks({
     addWeight(genreWeights, t.folkForm, 1.8 * playMultiplier);
   }
 
-  // 4. Followed artists boost
-  for (const t of allTracks) {
-    if (t.artistId && followedArtistIds.has(t.artistId)) {
-      const artistKey = t.artist.trim().toLowerCase();
-      addWeight(artistWeights, artistKey, 3.0);
-      if (!artistSources.has(artistKey)) {
-        artistSources.set(artistKey, 'followed');
-      }
+  // 4. Strong boost for followed artists present inside the language-scoped catalog
+  let matchedFollowedTrackCount = 0;
+  for (const t of scopedTracks) {
+    const artistKey = getCleanPrimaryArtistKey(t);
+    const isFollowed =
+      (Boolean(t.artistId) && followedArtistIds.has(t.artistId!)) ||
+      followedArtistNames.has(artistKey);
+    if (isFollowed) {
+      matchedFollowedTrackCount += 1;
+      addWeight(artistWeights, artistKey, 6.5);
+      artistSources.set(artistKey, 'followed');
     }
   }
 
   const hasUserHistory =
-    likedIds.length > 0 ||
-    recentTrackIds.length > 0 ||
-    Object.keys(playCounts).length > 0;
+    scopedLikedIds.length > 0 ||
+    scopedRecentIds.length > 0 ||
+    scopedPlayCountEntries.length > 0 ||
+    matchedFollowedTrackCount > 0;
 
-  const scored: RecommendedTrackItem[] = allTracks.map((track, idx) => {
-    const artistKey = track.artist.trim().toLowerCase();
+  // Strictly exclude tracks already used in earlier Explore sections.
+  // Never pad with tracks outside `selectedLanguages`; if no unused language-matched
+  // tracks remain, return empty so the shelf hides cleanly without duplicates or leaks.
+  const candidateTracks =
+    excludeTrackKeys && excludeTrackKeys.size > 0
+      ? scopedTracks.filter((track) => !isTrackUsed(track, excludeTrackKeys))
+      : scopedTracks;
+
+  if (candidateTracks.length === 0) return [];
+
+  const scored: RecommendedTrackItem[] = candidateTracks.map((track, idx) => {
+    const parsedMeta = parseTrackEntities(track);
+    const artistKey = getCleanPrimaryArtistKey(track);
     const genreKey = (track.folkForm || '').trim().toLowerCase();
 
     const artistScore = artistWeights.get(artistKey) || 0;
@@ -150,8 +211,20 @@ export function computeRecommendedTracks({
     const discoveryBonus = !isLiked && !recentSet.has(track.id) ? 3.5 : !isLiked ? 1.5 : -2.2;
     const justPlayedPenalty = isJustPlayed ? -6.0 : 0;
 
-    // Gentle quality/freshness tiebreaker scaled down so taste affinity dominates
-    const freshnessTie = computeTrackFreshnessScore(track, idx) * 0.004;
+    // Strong 2026 / newest-release recency prioritization so fresh drops surface first
+    const releaseTs = parseTrackReleaseTimestamp(track);
+    const verifiedYearStr = getDynamicDisplayYear(track);
+    const releaseYear = Number(verifiedYearStr) || 0;
+    const isVerified2026Release = releaseYear >= 2026;
+    const recencyBonus =
+      isVerified2026Release
+        ? 9.0
+        : releaseYear === 2025
+          ? 5.0
+          : releaseYear === 2024
+            ? 2.2
+            : 0;
+    const freshnessTie = computeTrackFreshnessScore(track, idx) * 0.008;
 
     const totalScore =
       artistScore +
@@ -160,27 +233,46 @@ export function computeRecommendedTracks({
       instScore * 0.5 +
       discoveryBonus +
       justPlayedPenalty +
+      recencyBonus +
       freshnessTie;
 
-    let reason = 'Curated pick for your Vault';
+    const trackLangLabel = getTrackLanguageLabel(track);
+    const cleanArtistLabel = parsedMeta.primaryArtist.trim();
+    const hasValidArtistLabel =
+      Boolean(artistKey) &&
+      Boolean(cleanArtistLabel) &&
+      !isInvalidArtistToken(cleanArtistLabel) &&
+      cleanArtistLabel.toLowerCase() !== parsedMeta.cleanTitle.trim().toLowerCase();
+
+    let reason = trackLangLabel ? `Popular in ${trackLangLabel}` : 'Timeless Hit';
     if (hasUserHistory) {
-      if (artistScore >= genreScore && artistScore > 0) {
+      if (artistScore >= genreScore && artistScore > 0 && hasValidArtistLabel) {
         const src = artistSources.get(artistKey);
         reason =
-          src === 'liked'
-            ? `Because you like ${track.artist}`
-            : src === 'played'
-            ? `From played artist ${track.artist}`
-            : `Artist you follow · ${track.artist}`;
+          src === 'followed'
+            ? `Artist you follow · ${cleanArtistLabel}`
+            : src === 'liked'
+              ? `Because you like ${cleanArtistLabel}`
+              : `Because you listen to ${cleanArtistLabel}`;
       } else if (genreScore > 0 && track.folkForm) {
         reason = `Matches your ${track.folkForm} taste`;
       } else if (bestMoodVal > 0 && bestMoodName) {
         reason = `Fits your ${bestMoodName} vibe`;
-      } else if (track.isLatestRelease) {
-        reason = 'Fresh release to discover';
+      } else if (isVerified2026Release) {
+        reason = 'Fresh 2026 release to discover';
+      } else if (releaseYear > 0 && releaseYear <= 2023) {
+        reason = 'Timeless Hit';
+      } else if (trackLangLabel) {
+        reason = `Popular in ${trackLangLabel}`;
+      } else {
+        reason = 'Recommended for you';
       }
-    } else if (track.isLatestRelease) {
-      reason = 'Trending new release';
+    } else if (isVerified2026Release) {
+      reason = 'Fresh 2026 release';
+    } else if (releaseYear > 0 && releaseYear <= 2023) {
+      reason = 'Timeless Hit';
+    } else if (trackLangLabel) {
+      reason = `Popular in ${trackLangLabel}`;
     }
 
     return {
@@ -190,30 +282,41 @@ export function computeRecommendedTracks({
     };
   });
 
-  // Sort highest affinity first, while enforcing gentle artist diversity so one artist
-  // doesn't monopolize all 12 slots when there are other strong matches
-  scored.sort((a, b) => b.score - a.score);
+  // Sort strictly by release date descending when no history, or affinity + 2026 recency with newest tie-breaker
+  scored.sort((a, b) => {
+    const tsA = parseTrackReleaseTimestamp(a.track);
+    const tsB = parseTrackReleaseTimestamp(b.track);
+    if (!hasUserHistory && tsA !== tsB) {
+      return tsB - tsA;
+    }
+    if (Math.abs(b.score - a.score) > 0.25) {
+      return b.score - a.score;
+    }
+    return tsB - tsA;
+  });
 
   const selected: RecommendedTrackItem[] = [];
+  const selectedKeys = new Set<string>();
   const artistCap = new Map<string, number>();
 
   for (const item of scored) {
     if (selected.length >= limit) break;
-    const key = item.track.artist.trim().toLowerCase();
+    if (isTrackUsed(item.track, selectedKeys)) continue;
+    const key = getCleanPrimaryArtistKey(item.track);
     const count = artistCap.get(key) || 0;
     if (count >= 2 && scored.length > limit * 2) continue;
     selected.push(item);
+    markTrackUsed(item.track, selectedKeys);
     artistCap.set(key, count + 1);
   }
 
   // Fill any remaining slots if diversity cap skipped too many
   if (selected.length < limit) {
-    const selectedIds = new Set(selected.map((s) => s.track.id));
     for (const item of scored) {
       if (selected.length >= limit) break;
-      if (!selectedIds.has(item.track.id)) {
+      if (!isTrackUsed(item.track, selectedKeys)) {
         selected.push(item);
-        selectedIds.add(item.track.id);
+        markTrackUsed(item.track, selectedKeys);
       }
     }
   }

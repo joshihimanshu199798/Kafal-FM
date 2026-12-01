@@ -1,15 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   Check,
   ChevronLeft,
   ChevronRight,
   Copy,
   Disc3,
   Download,
-  FileText,
+  ExternalLink,
   Gauge,
   Headphones,
-  Heart,
   ListEnd,
   ListPlus,
   Loader2,
@@ -24,8 +24,9 @@ import {
 } from 'lucide-react';
 import { Track } from '../data/tracks';
 import { TrackArtwork } from './TrackArtwork';
+import { PulsingHeartIcon } from './PulsingHeartIcon';
 
-export type SleepTimerMode = 'off' | 15 | 30 | 45 | 'end-of-song';
+export type SleepTimerMode = 'off' | 15 | 30 | 45 | 60 | 'end-of-song';
 export type EqualizerPreset =
   | 'Balanced'
   | 'Vocal Clarity'
@@ -68,9 +69,12 @@ interface PlayerOptionsSheetProps {
   onShareTrack: () => Promise<boolean> | boolean;
   backgroundPlayEnabled?: boolean;
   onToggleBackgroundPlay?: () => void;
+  dynamicAccentSolid?: string;
+  dynamicAccentOnSolid?: string;
+  dynamicAccentText?: string;
 }
 
-type SheetSubView = 'main' | 'playlists' | 'share';
+type SheetSubView = 'main' | 'playlists' | 'share' | 'credits';
 
 function formatCountdown(sec: number): string {
   const safe = Math.max(0, Math.floor(sec));
@@ -108,6 +112,9 @@ export const PlayerOptionsSheet: React.FC<PlayerOptionsSheetProps> = ({
   onShareTrack,
   backgroundPlayEnabled = true,
   onToggleBackgroundPlay,
+  dynamicAccentSolid,
+  dynamicAccentOnSolid,
+  dynamicAccentText,
 }) => {
   const [subView, setSubView] = useState<SheetSubView>('main');
   const [newPlaylistName, setNewPlaylistName] = useState('');
@@ -117,7 +124,6 @@ export const PlayerOptionsSheet: React.FC<PlayerOptionsSheetProps> = ({
   const [sleepExpanded, setSleepExpanded] = useState(
     sleepTimerMode !== 'off'
   );
-  const [lyricsOpen, setLyricsOpen] = useState(false);
   const [dragOffsetY, setDragOffsetY] = useState(0);
   const [isDraggingSheet, setIsDraggingSheet] = useState(false);
   const [shareCopied, setShareCopied] = useState(false);
@@ -148,14 +154,12 @@ export const PlayerOptionsSheet: React.FC<PlayerOptionsSheetProps> = ({
 
   // Dismiss cleanly on Escape key or browser Back
   useEffect(() => {
-    if (!isOpen && !lyricsOpen) return;
+    if (!isOpen) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
-        if (lyricsOpen) {
-          setLyricsOpen(false);
-        } else if (subView !== 'main') {
+        if (subView !== 'main') {
           setSubView('main');
         } else {
           onClose();
@@ -164,9 +168,7 @@ export const PlayerOptionsSheet: React.FC<PlayerOptionsSheetProps> = ({
     };
 
     const handlePopState = () => {
-      if (lyricsOpen) {
-        setLyricsOpen(false);
-      } else if (isOpen) {
+      if (isOpen) {
         onClose();
       }
     };
@@ -177,62 +179,7 @@ export const PlayerOptionsSheet: React.FC<PlayerOptionsSheetProps> = ({
       window.removeEventListener('keydown', handleKeyDown, true);
       window.removeEventListener('popstate', handlePopState);
     };
-  }, [isOpen, lyricsOpen, subView, onClose]);
-
-  const cleanedLyrics = useMemo(() => {
-    const isBoilerplate = (line: string) => {
-      const trimmed = line.trim();
-      if (!trimmed) return true;
-      if (/ai enrich lyrics/i.test(trimmed)) return true;
-      if (trimmed.toLowerCase() === track.title.trim().toLowerCase()) return true;
-      if (
-        track.artist &&
-        trimmed.toLowerCase().startsWith(track.artist.trim().toLowerCase()) &&
-        trimmed.length < track.artist.length + 28
-      ) {
-        return true;
-      }
-      if (
-        track.culturalNote &&
-        trimmed.toLowerCase() === track.culturalNote.trim().toLowerCase()
-      ) {
-        return true;
-      }
-      return false;
-    };
-
-    const romanized = (track.lyrics?.romanized || []).filter(
-      (l) => !isBoilerplate(l)
-    );
-    const meaning = (track.lyrics?.meaning || []).filter(
-      (l) => !isBoilerplate(l) && !/cultural folk classic/i.test(l)
-    );
-    const devanagari = (track.lyrics?.devanagari || []).filter(
-      (l) => !isBoilerplate(l)
-    );
-
-    const maxLen = Math.max(romanized.length, devanagari.length);
-    const stanzas: Array<{
-      primary: string;
-      secondary?: string;
-      meaning?: string;
-    }> = [];
-    for (let i = 0; i < maxLen; i += 1) {
-      const primary = romanized[i] || devanagari[i] || '';
-      if (!primary) continue;
-      stanzas.push({
-        primary,
-        secondary:
-          romanized[i] &&
-          devanagari[i] &&
-          devanagari[i].trim() !== romanized[i].trim()
-            ? devanagari[i]
-            : undefined,
-        meaning: meaning[i] || undefined,
-      });
-    }
-    return stanzas;
-  }, [track]);
+  }, [isOpen, subView, onClose]);
 
   const handleTriggerDownload = () => {
     if (downloadPhase === 'downloading') return;
@@ -285,46 +232,51 @@ export const PlayerOptionsSheet: React.FC<PlayerOptionsSheetProps> = ({
   // Theme tokens bound to Alpine Snow (Light) vs Midnight Ridge (Dark)
   const t = isDark
     ? {
-        sheetBg: 'bg-[#161D24] text-[#F2F4F7] border-t border-white/[0.1]',
-        cardBg: 'bg-[#1B232C] border border-white/[0.08]',
-        subtleBg: 'bg-[#0F1419]/80 border border-white/[0.08]',
-        rowHover: 'hover:bg-white/[0.05] active:bg-white/[0.08]',
-        divider: 'divide-y divide-white/[0.07]',
-        primaryText: 'text-[#F2F4F7]',
-        secondaryText: 'text-[#9BA4B0]',
-        handle: 'bg-white/25',
+        sheetBg: 'bg-[#151E26] text-[#F2F7FA] border-t border-white/[0.10]',
+        cardBg: 'bg-[#1D2833] border border-white/[0.09]',
+        subtleBg: 'bg-[#0D1318]/85 border border-white/[0.09]',
+        rowHover: 'hover:bg-white/[0.06] active:bg-white/[0.09]',
+        divider: 'divide-y divide-white/[0.08]',
+        primaryText: 'text-[#F2F7FA]',
+        secondaryText: 'text-[#A6BCCB]',
+        handle: 'bg-[#A6BCCB]/35',
         pillInactive:
-          'bg-[#0F1419]/75 text-[#9BA4B0] border border-white/[0.08] hover:text-[#F2F4F7]',
+          'bg-[#0D1318]/80 text-[#A6BCCB] border border-white/[0.09] hover:text-[#F2F7FA]',
         pillActive:
-          'bg-[#D97B48] text-white border border-[#D97B48] shadow-[0_4px_14px_rgba(217,123,72,0.35)]',
-        accentText: 'text-[#D97B48]',
-        accentBgSoft: 'bg-[#D97B48]/15 text-[#D97B48] border-[#D97B48]/35',
+          'bg-[#E07A47] text-[#0D1318] border border-[#E07A47] shadow-[0_4px_14px_rgba(224,122,71,0.35)]',
+        accentText: 'text-[#38BDF8]',
+        accentBgSoft: 'bg-[#38BDF8]/15 text-[#38BDF8] border-[#38BDF8]/35',
         inputCls:
-          'bg-[#0F1419] border border-white/[0.12] text-[#F2F4F7] placeholder:text-[#9BA4B0]/60',
-        lyricsBackdrop: 'bg-[#0F1419]/[0.96] text-[#F2F4F7]',
+          'bg-[#0D1318] border border-white/[0.14] text-[#F2F7FA] placeholder:text-[#849DAE]',
       }
     : {
-        sheetBg: 'bg-[#F3F1EE] text-[#1A1D21] border-t border-[#E6E2DC]',
+        sheetBg: 'bg-[#F3F7FA] text-[#0D1B24] border-t border-[#0D1B24]/10',
         cardBg:
-          'bg-white border border-[#E6E2DC] shadow-[0_2px_10px_rgba(15,23,42,0.04)]',
-        subtleBg: 'bg-[#FAFAFA] border border-[#E6E2DC]',
-        rowHover: 'hover:bg-slate-900/[0.03] active:bg-slate-900/[0.06]',
-        divider: 'divide-y divide-[#E6E2DC]/80',
-        primaryText: 'text-[#1A1D21]',
-        secondaryText: 'text-[#646B73]',
-        handle: 'bg-[#1A1D21]/20',
+          'bg-white border border-[#0D1B24]/10 shadow-[0_2px_10px_rgba(13,27,36,0.05)]',
+        subtleBg: 'bg-[#E7F0F5] border border-[#0D1B24]/08',
+        rowHover: 'hover:bg-[#0D1B24]/[0.03] active:bg-[#0D1B24]/[0.06]',
+        divider: 'divide-y divide-[#0D1B24]/08',
+        primaryText: 'text-[#0D1B24]',
+        secondaryText: 'text-[#415868]',
+        handle: 'bg-[#0D1B24]/20',
         pillInactive:
-          'bg-[#FAFAFA] text-[#646B73] border border-[#E6E2DC] hover:text-[#1A1D21]',
+          'bg-[#E7F0F5] text-[#415868] border border-[#0D1B24]/08 hover:text-[#0D1B24]',
         pillActive:
-          'bg-[#C86D3B] text-white border border-[#C86D3B] shadow-[0_4px_14px_rgba(200,109,59,0.28)]',
+          'bg-[#C2592B] text-white border border-[#C2592B] shadow-[0_4px_14px_rgba(194,89,43,0.28)]',
         accentText: 'text-[#C86D3B]',
         accentBgSoft: 'bg-[#C86D3B]/12 text-[#C86D3B] border-[#C86D3B]/30',
         inputCls:
           'bg-[#FAFAFA] border border-[#E6E2DC] text-[#1A1D21] placeholder:text-[#646B73]/70',
-        lyricsBackdrop: 'bg-[#FAFAFA]/[0.97] text-[#1A1D21]',
       };
 
-  const accentHex = isDark ? '#D97B48' : '#C86D3B';
+  const accentHex = dynamicAccentText || dynamicAccentSolid || (isDark ? '#D97B48' : '#C86D3B');
+  const activeSolidStyle: React.CSSProperties | undefined = dynamicAccentSolid
+    ? {
+        backgroundColor: dynamicAccentSolid,
+        borderColor: dynamicAccentSolid,
+        color: dynamicAccentOnSolid || '#FFFFFF',
+      }
+    : undefined;
   const qualityIsLossless = audioQuality === '320kbps';
 
   const sleepBadgeLabel = useMemo(() => {
@@ -336,116 +288,10 @@ export const PlayerOptionsSheet: React.FC<PlayerOptionsSheetProps> = ({
     return `${sleepTimerMode}m`;
   }, [sleepTimerMode, sleepTimeRemainingSec]);
 
-  if (!isOpen && !lyricsOpen) return null;
+  if (!isOpen) return null;
 
   return (
     <>
-      {/* =================================================================== */}
-      {/* THEMED SCROLLABLE LYRICS OVERLAY OVER PLAYER                        */}
-      {/* =================================================================== */}
-      {lyricsOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={`Lyrics for ${track.title}`}
-          className={`fixed inset-0 z-[70] flex flex-col backdrop-blur-2xl transition-colors duration-200 animate-fade-in-up ${t.lyricsBackdrop}`}
-        >
-          <header
-            className={`px-4 py-3.5 border-b flex items-center justify-between gap-3 shrink-0 ${
-              isDark ? 'border-white/[0.08]' : 'border-[#E6E2DC]'
-            }`}
-            style={{
-              paddingTop:
-                'max(0.875rem, calc(env(safe-area-inset-top, 0px) + 0.5rem))',
-            }}
-          >
-            <div className="flex items-center gap-3 min-w-0">
-              <TrackArtwork
-                trackId={track.id}
-                videoId={track.youtubeId}
-                thumbnailUrl={track.thumbnailUrl}
-                region={track.region}
-                alt={track.title}
-                artist={track.artist}
-                className="w-10 h-10 rounded-xl shrink-0"
-                imgClassName="w-full h-full object-cover object-center"
-              />
-              <div className="min-w-0">
-                <p
-                  className={`text-[11px] font-bold uppercase tracking-wider ${t.accentText}`}
-                >
-                  Lyrics
-                </p>
-                <h3 className={`text-sm font-bold truncate ${t.primaryText}`}>
-                  {track.title} ·{' '}
-                  <span className={`font-medium ${t.secondaryText}`}>
-                    {track.artist}
-                  </span>
-                </h3>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setLyricsOpen(false)}
-              aria-label="Close lyrics"
-              className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 cursor-pointer active:scale-95 transition-transform ${t.cardBg} ${t.primaryText}`}
-            >
-              <X className="w-5 h-5" />
-            </button>
-          </header>
-
-          <div
-            className="flex-1 overflow-y-auto px-5 py-6 max-w-xl w-full mx-auto space-y-5"
-            style={{
-              paddingBottom:
-                'max(2rem, calc(env(safe-area-inset-bottom, 0px) + 1.5rem))',
-            }}
-          >
-            {cleanedLyrics.length > 0 ? (
-              cleanedLyrics.map((line, index) => (
-                <div
-                  key={index}
-                  className={`p-4 rounded-2xl ${t.cardBg} space-y-1.5`}
-                >
-                  <p
-                    className={`text-base sm:text-lg font-bold leading-relaxed ${t.primaryText}`}
-                  >
-                    {line.primary}
-                  </p>
-                  {line.secondary && (
-                    <p
-                      className={`text-sm font-medium leading-relaxed ${t.accentText}`}
-                    >
-                      {line.secondary}
-                    </p>
-                  )}
-                  {line.meaning && (
-                    <p className={`text-xs leading-relaxed pt-0.5 ${t.secondaryText}`}>
-                      {line.meaning}
-                    </p>
-                  )}
-                </div>
-              ))
-            ) : (
-              <div className={`p-6 rounded-3xl text-center space-y-3 ${t.cardBg}`}>
-                <FileText className={`w-8 h-8 mx-auto ${t.accentText}`} />
-                <div className="space-y-1">
-                  <p className={`text-sm font-bold ${t.primaryText}`}>
-                    Lyrics unavailable for this recording
-                  </p>
-                  {track.culturalNote && (
-                    <p className={`text-xs leading-relaxed ${t.secondaryText}`}>
-                      {track.culturalNote}
-                    </p>
-                  )}
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
       {/* =================================================================== */}
       {/* THREE-DOT (⋮) MATERIAL 3 MODAL BOTTOM SHEET                         */}
       {/* =================================================================== */}
@@ -528,10 +374,10 @@ export const PlayerOptionsSheet: React.FC<PlayerOptionsSheetProps> = ({
                   color: isFavorite ? accentHex : undefined,
                 }}
               >
-                <Heart
-                  className={`w-5 h-5 ${
-                    isFavorite ? 'fill-current' : t.secondaryText
-                  }`}
+                <PulsingHeartIcon
+                  key={track.id}
+                  isLiked={isFavorite}
+                  className={`w-5 h-5 ${isFavorite ? '' : t.secondaryText}`}
                 />
               </button>
             </div>
@@ -690,6 +536,7 @@ export const PlayerOptionsSheet: React.FC<PlayerOptionsSheetProps> = ({
                           })
                           .catch(() => {});
                       }}
+                      style={activeSolidStyle}
                       className={`w-full py-2.5 px-4 rounded-xl text-xs font-bold flex items-center justify-center gap-2 cursor-pointer transition-transform active:scale-[0.98] ${t.pillActive}`}
                     >
                       {shareCopied ? (
@@ -704,6 +551,100 @@ export const PlayerOptionsSheet: React.FC<PlayerOptionsSheetProps> = ({
                         </>
                       )}
                     </button>
+                  </div>
+                </div>
+              )}
+
+              {/* SUB-VIEW: SONG CREDITS & BPM */}
+              {subView === 'credits' && (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <button
+                      type="button"
+                      onClick={() => setSubView('main')}
+                      className={`inline-flex items-center gap-1.5 text-xs font-bold py-1.5 px-2.5 rounded-full cursor-pointer ${t.cardBg} ${t.primaryText}`}
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                      <span>Back</span>
+                    </button>
+                    <span className={`text-xs font-bold ${t.primaryText}`}>
+                      Song Credits &amp; BPM
+                    </span>
+                    <span className="w-14" />
+                  </div>
+
+                  <div className={`rounded-2xl p-4 space-y-3.5 ${t.cardBg}`}>
+                    <div className="grid grid-cols-3 gap-2">
+                      <div className={`p-2.5 rounded-xl text-center ${t.subtleBg}`}>
+                        <p className={`text-[10px] ${t.secondaryText}`}>Tempo</p>
+                        <p className={`text-xs font-bold tabular-nums mt-0.5 ${t.primaryText}`}>
+                          {track.musicology?.bpm || 108} BPM
+                        </p>
+                      </div>
+                      <div className={`p-2.5 rounded-xl text-center ${t.subtleBg}`}>
+                        <p className={`text-[10px] ${t.secondaryText}`}>Time Sig</p>
+                        <p className={`text-xs font-bold truncate mt-0.5 ${t.primaryText}`}>
+                          {track.musicology?.taal || '4/4'}
+                        </p>
+                      </div>
+                      <div className={`p-2.5 rounded-xl text-center ${t.subtleBg}`}>
+                        <p className={`text-[10px] ${t.secondaryText}`}>Year</p>
+                        <p className={`text-xs font-bold tabular-nums mt-0.5 ${t.primaryText}`}>
+                          {track.releaseYear || '2025'}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 text-xs">
+                      <div className={`p-2.5 rounded-xl ${t.subtleBg}`}>
+                        <p className={`text-[10px] ${t.secondaryText}`}>Lead Artist</p>
+                        <p className={`font-semibold truncate mt-0.5 ${t.primaryText}`}>
+                          {track.credits?.leadSingers || track.artist}
+                        </p>
+                      </div>
+                      <div className={`p-2.5 rounded-xl ${t.subtleBg}`}>
+                        <p className={`text-[10px] ${t.secondaryText}`}>Style / Genre</p>
+                        <p className={`font-semibold truncate mt-0.5 ${t.primaryText}`}>
+                          {track.folkForm || track.region}
+                        </p>
+                      </div>
+                      {track.credits?.lyricist && (
+                        <div className={`p-2.5 rounded-xl ${t.subtleBg}`}>
+                          <p className={`text-[10px] ${t.secondaryText}`}>Lyricist</p>
+                          <p className={`font-semibold truncate mt-0.5 ${t.primaryText}`}>
+                            {track.credits.lyricist}
+                          </p>
+                        </div>
+                      )}
+                      {(track.credits?.composer || track.credits?.label) && (
+                        <div className={`p-2.5 rounded-xl ${t.subtleBg}`}>
+                          <p className={`text-[10px] ${t.secondaryText}`}>Composer / Label</p>
+                          <p className={`font-semibold truncate mt-0.5 ${t.primaryText}`}>
+                            {[track.credits?.composer, track.credits?.label]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </p>
+                        </div>
+                      )}
+                    </div>
+
+                    {track.instruments && track.instruments.length > 0 && (
+                      <div className="space-y-1.5">
+                        <p className={`text-[10.5px] font-bold uppercase tracking-wider ${t.secondaryText}`}>
+                          Instrumentation
+                        </p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {track.instruments.map((inst) => (
+                            <span
+                              key={inst}
+                              className={`px-2.5 py-1 rounded-full text-[11px] font-medium ${t.subtleBg} ${t.primaryText}`}
+                            >
+                              {inst}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
@@ -796,20 +737,8 @@ export const PlayerOptionsSheet: React.FC<PlayerOptionsSheetProps> = ({
                     </button>
                   </div>
 
-                  {/* SECTION 2: Discovery & Lyrics */}
+                  {/* SECTION 2: Discovery & Artist */}
                   <div className={`rounded-2xl overflow-hidden ${t.cardBg} ${t.divider}`}>
-                    <button
-                      type="button"
-                      onClick={() => setLyricsOpen(true)}
-                      className={`w-full px-4 py-3 flex items-center gap-3 text-left cursor-pointer transition-colors ${t.rowHover}`}
-                    >
-                      <FileText className={`w-4 h-4 shrink-0 ${t.accentText}`} />
-                      <span className={`text-xs font-semibold flex-1 ${t.primaryText}`}>
-                        View Lyrics
-                      </span>
-                      <ChevronRight className={`w-4 h-4 shrink-0 ${t.secondaryText}`} />
-                    </button>
-
                     <button
                       type="button"
                       onClick={() => {
@@ -931,6 +860,7 @@ export const PlayerOptionsSheet: React.FC<PlayerOptionsSheetProps> = ({
                               { id: 15, label: '15m' },
                               { id: 30, label: '30m' },
                               { id: 45, label: '45m' },
+                              { id: 60, label: '60m' },
                               { id: 'end-of-song', label: 'End of Song' },
                             ] as const
                           ).map((opt) => {
@@ -1062,6 +992,46 @@ export const PlayerOptionsSheet: React.FC<PlayerOptionsSheetProps> = ({
                       </span>
                       <ChevronRight className={`w-4 h-4 shrink-0 ${t.secondaryText}`} />
                     </button>
+
+                    {/* 14. Song Credits & BPM */}
+                    <button
+                      type="button"
+                      onClick={() => setSubView('credits')}
+                      className={`w-full px-4 py-3 flex items-center gap-3 text-left cursor-pointer transition-colors ${t.rowHover}`}
+                    >
+                      <Activity className={`w-4 h-4 shrink-0 ${t.accentText}`} />
+                      <span className={`text-xs font-semibold flex-1 ${t.primaryText}`}>
+                        Song Credits &amp; BPM
+                      </span>
+                      <span className={`text-[11px] font-bold tabular-nums ${t.secondaryText}`}>
+                        {track.musicology?.bpm || 108} BPM
+                      </span>
+                      <ChevronRight className={`w-4 h-4 shrink-0 ${t.secondaryText}`} />
+                    </button>
+
+                    {/* 15. Open Original Source */}
+                    <a
+                      href={
+                        track.sourceUrl && /^https?:\/\//i.test(track.sourceUrl.trim())
+                          ? track.sourceUrl.trim()
+                          : track.youtubeId
+                            ? `https://www.youtube.com/watch?v=${encodeURIComponent(track.youtubeId)}`
+                            : `https://www.youtube.com/results?search_query=${encodeURIComponent(
+                                `${track.title} ${track.artist}`
+                              )}`
+                      }
+                      target="_blank"
+                      rel="noopener"
+                      referrerPolicy="strict-origin-when-cross-origin"
+                      onClick={onClose}
+                      className={`w-full px-4 py-3 flex items-center gap-3 text-left cursor-pointer transition-colors ${t.rowHover}`}
+                    >
+                      <ExternalLink className={`w-4 h-4 shrink-0 ${t.accentText}`} />
+                      <span className={`text-xs font-semibold flex-1 ${t.primaryText}`}>
+                        Open Original Source
+                      </span>
+                      <ChevronRight className={`w-4 h-4 shrink-0 ${t.secondaryText}`} />
+                    </a>
                   </div>
                 </>
               )}

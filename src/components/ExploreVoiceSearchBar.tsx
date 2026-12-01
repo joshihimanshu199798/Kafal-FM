@@ -491,7 +491,7 @@ export const ExploreVoiceSearchBar: React.FC<ExploreVoiceSearchBarProps> = ({
 
               <div className="pt-1.5 border-t border-[var(--border-ink)]/15 flex items-center justify-between">
                 <span className="text-[10px] kafal-text-muted">
-                  Press Enter for lyrics &amp; full search
+                  Press Enter for full search
                 </span>
                 <button
                   type="button"

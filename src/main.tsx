@@ -1,35 +1,29 @@
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
+import { registerPlaybackServiceWorker } from './utils/serviceWorkerPlaybackBridge';
 
-// Register PWA Service Worker & evict older caches so live updates render immediately
+// Evict older PWA caches so live updates and the playback service worker activate immediately
 if ('caches' in window) {
-  caches.delete('kafal-fm-cache-v1').catch(() => {});
-  caches.delete('kafal-fm-cache-v2').catch(() => {});
-  caches.delete('kafal-fm-cache-v3').catch(() => {});
-  caches.delete('kafal-fm-cache-v4').catch(() => {});
-  caches.delete('kafal-fm-cache-v5').catch(() => {});
-  caches.delete('kafal-fm-cache-v6').catch(() => {});
-  caches.delete('kafal-fm-cache-v7').catch(() => {});
-  caches.delete('kafal-fm-cache-v8').catch(() => {});
-  caches.delete('kafal-fm-cache-v9').catch(() => {});
-  caches.delete('kafal-fm-cache-v10').catch(() => {});
-  caches.delete('kafal-fm-cache-v11').catch(() => {});
-  caches.delete('kafal-fm-cache-v12').catch(() => {});
-  caches.delete('kafal-fm-cache-v13').catch(() => {});
+  for (let v = 1; v <= 16; v += 1) {
+    caches.delete(`kafal-fm-cache-v${v}`).catch(() => {});
+  }
 }
 
+// Register the Service Worker immediately so background playback keep-alive & MediaSession
+// transport routing are ready as early as possible without waiting for a full page reload.
 if ('serviceWorker' in navigator) {
-  window.addEventListener('load', () => {
-    navigator.serviceWorker
-      .register('/sw.js', { updateViaCache: 'none' })
-      .then((reg) => {
-        reg.update().catch(() => {});
-      })
-      .catch(() => {
-        // Service worker registration optional in restricted iframe previews
-      });
-  });
+  if (document.readyState === 'complete') {
+    void registerPlaybackServiceWorker();
+  } else {
+    window.addEventListener(
+      'load',
+      () => {
+        void registerPlaybackServiceWorker();
+      },
+      { once: true }
+    );
+  }
 }
 
 createRoot(document.getElementById('root')!).render(<App />);
