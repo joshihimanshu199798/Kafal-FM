@@ -325,9 +325,10 @@ export const YearMusicExplorer: React.FC<YearMusicExplorerProps> = ({
       ) : (
         <div className="space-y-2">
           <div className="divide-y divide-[var(--border-hairline)]">
-            {visibleTracks.map((track) => (
+            {visibleTracks.map((track, idx) => (
               <EditorialTrackRow
                 key={track.id}
+                index={idx}
                 track={track}
                 isCurrent={currentTrack?.id === track.id}
                 isPlaying={isPlaying}

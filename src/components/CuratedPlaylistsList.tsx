@@ -270,9 +270,10 @@ export const CuratedPlaylistsList: React.FC<CuratedPlaylistsListProps> = ({
             </div>
           </div>
           <div className="divide-y divide-[var(--border-hairline)]">
-            {selectedPlaylistTracks.map((track) => (
+            {selectedPlaylistTracks.map((track, idx) => (
               <EditorialTrackRow
                 key={track.id}
+                index={idx}
                 track={track}
                 isCurrent={currentTrack?.id === track.id}
                 isPlaying={isPlaying}

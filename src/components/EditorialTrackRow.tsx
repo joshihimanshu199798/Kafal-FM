@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
 import {
   Check,
   Download,
@@ -11,9 +12,12 @@ import { canSaveTrackOffline } from '../utils/trackLicensing';
 import { TrackArtwork } from './TrackArtwork';
 import { PulsingHeartIcon } from './PulsingHeartIcon';
 import { parseTrackEntities } from '../utils/trackMetadataParser';
+import { createTrackRowVariants } from '../utils/shelfMotion';
 
 interface EditorialTrackRowProps {
   track: Track;
+  index?: number;
+  animateEntry?: boolean;
   isCurrent: boolean;
   isPlaying: boolean;
   isFavorite: boolean;
@@ -33,6 +37,8 @@ function formatTrackDuration(secs: number): string {
 
 export const EditorialTrackRow: React.FC<EditorialTrackRowProps> = ({
   track,
+  index = 0,
+  animateEntry = true,
   isCurrent,
   isPlaying,
   isFavorite,
@@ -44,6 +50,11 @@ export const EditorialTrackRow: React.FC<EditorialTrackRowProps> = ({
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const prefersReducedMotion = useReducedMotion();
+  const rowVariants = useMemo(
+    () => createTrackRowVariants(prefersReducedMotion),
+    [prefersReducedMotion]
+  );
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -74,9 +85,16 @@ export const EditorialTrackRow: React.FC<EditorialTrackRowProps> = ({
       : '';
 
   return (
-    <div
+    <motion.div
+      custom={index}
+      variants={rowVariants}
+      initial={animateEntry ? 'hidden' : false}
+      animate="visible"
+      whileTap={prefersReducedMotion ? undefined : { scale: 0.992 }}
       onClick={onPlay}
-      className={`py-3 px-1.5 flex items-center justify-between gap-3 cursor-pointer group transition-colors rounded-xl ${
+      className={`relative py-3 px-1.5 flex items-center justify-between gap-3 cursor-pointer group transition-colors rounded-xl ${
+        menuOpen ? 'z-20' : ''
+      } ${
         isCurrent
           ? 'bg-[var(--accent-primary)]/[0.08]'
           : 'hover:bg-[var(--bg-elevated)]/65'
@@ -222,6 +240,6 @@ export const EditorialTrackRow: React.FC<EditorialTrackRowProps> = ({
           )}
         </div>
       </div>
-    </div>
+    </motion.div>
   );
 };

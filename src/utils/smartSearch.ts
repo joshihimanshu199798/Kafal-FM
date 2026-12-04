@@ -542,12 +542,18 @@ export function fetchYouTubeJsonpSuggestions(rawQuery: string): Promise<string[]
   });
 }
 
+let directAudioCooldownUntil = 0;
+const DIRECT_AUDIO_COOLDOWN_MS = 10 * 60 * 1000;
+
 /**
  * Mode 1 Playback Resolver: Race Piped `/streams/{videoId}` and Invidious `/api/v1/videos/{videoId}`
  * to extract direct `.m4a` / `.webm` audio stream URLs for native `<audio>` playback.
+ * Uses a 10-minute circuit breaker when all public mirrors are unreachable/blocked so mobile
+ * battery and radio aren't wasted retrying dead mirrors on every track switch.
  */
 export async function resolveDirectAudioStream(videoId: string): Promise<string | null> {
   if (!videoId || videoId.length !== 11) return null;
+  if (Date.now() < directAudioCooldownUntil) return null;
 
   const pipedTasks = PIPED_INSTANCES.map(async (base): Promise<string> => {
     const res = await fetchWithTimeout(`${base}/streams/${videoId}`, 3800);
@@ -576,8 +582,11 @@ export async function resolveDirectAudioStream(videoId: string): Promise<string 
   });
 
   try {
-    return await Promise.any([...pipedTasks, ...invidiousTasks]);
+    const url = await Promise.any([...pipedTasks, ...invidiousTasks]);
+    directAudioCooldownUntil = 0;
+    return url;
   } catch {
+    directAudioCooldownUntil = Date.now() + DIRECT_AUDIO_COOLDOWN_MS;
     return null;
   }
 }

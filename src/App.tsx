@@ -5349,9 +5349,10 @@ export function App() {
                             </button>
                           </div>
                           <div className="divide-y divide-[var(--border-hairline)] max-h-72 overflow-y-auto">
-                            {retroVaultTracks.map((track) => (
+                            {retroVaultTracks.map((track, idx) => (
                               <EditorialTrackRow
                                 key={track.id}
+                                index={idx}
                                 track={track}
                                 isCurrent={resolvedCurrentTrack?.id === track.id}
                                 isPlaying={isPlaying}
@@ -5698,10 +5699,14 @@ export function App() {
                         </button>
                       </div>
                     ) : (
-                      <div className="divide-y divide-[var(--border-hairline)]">
-                        {filteredExploreTracks.map((track) => (
+                      <div
+                        key={`explore-rows-${exploreActiveLanguage}-${selectedExploreGenres.join(',')}-${exploreSortBy}-${exploreSongQuery.trim().toLowerCase()}`}
+                        className="divide-y divide-[var(--border-hairline)]"
+                      >
+                        {filteredExploreTracks.map((track, idx) => (
                           <EditorialTrackRow
                             key={track.id}
+                            index={idx}
                             track={track}
                             isCurrent={resolvedCurrentTrack?.id === track.id}
                             isPlaying={isPlaying}
@@ -7001,10 +7006,14 @@ export function App() {
                 <p className="text-[11px] font-bold uppercase tracking-wider kafal-text-muted">
                   In Kafal FM Catalog ({localSearchMatches.length})
                 </p>
-                <div className="divide-y divide-[var(--border-hairline)] max-h-64 overflow-y-auto">
-                  {localSearchMatches.slice(0, 8).map(({ track }) => (
+                <div
+                  key={`search-rows-${searchQuery.trim().toLowerCase()}`}
+                  className="divide-y divide-[var(--border-hairline)] max-h-64 overflow-y-auto"
+                >
+                  {localSearchMatches.slice(0, 8).map(({ track }, idx) => (
                     <EditorialTrackRow
                       key={track.id}
+                      index={idx}
                       track={track}
                       isCurrent={resolvedCurrentTrack?.id === track.id}
                       isPlaying={isPlaying}
