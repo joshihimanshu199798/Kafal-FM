@@ -2,7 +2,7 @@ import React from 'react';
 import { motion, useReducedMotion } from 'motion/react';
 import { ArtistProfile, Track } from '../data/tracks';
 import { AutoMixCard } from '../utils/autoMixGenerator';
-import { TrackArtwork } from './TrackArtwork';
+import { SafeCoverImage } from './SafeCoverImage';
 import { ArtistPortraitAvatar } from './ArtistPortraitAvatar';
 
 export interface QuickPickItem {
@@ -71,13 +71,14 @@ export const QuickPicksGrid: React.FC<QuickPicksGridProps> = ({
                     textClass="text-xs"
                   />
                 ) : coverTrack ? (
-                  <TrackArtwork
+                  <SafeCoverImage
                     trackId={coverTrack.id}
                     videoId={coverTrack.youtubeId}
-                    thumbnailUrl={coverTrack.thumbnailUrl}
-                    region={coverTrack.region}
-                    alt={item.title}
+                    src={coverTrack.thumbnailUrl}
+                    title={item.title}
                     artist={coverTrack.artist}
+                    alt={item.title}
+                    variant="tile"
                     className="w-12 h-12 rounded-none"
                     imgClassName="w-full h-full object-cover object-center transition-transform duration-300 group-hover:scale-[1.15]"
                     isActive={isActive}
@@ -85,7 +86,13 @@ export const QuickPicksGrid: React.FC<QuickPicksGridProps> = ({
                     showEqualizer={false}
                   />
                 ) : (
-                  <div className="w-12 h-12 bg-gradient-to-br from-[#0284C7] to-[#C2592B]" />
+                  <SafeCoverImage
+                    trackId={item.id}
+                    title={item.title}
+                    alt={item.title}
+                    variant="tile"
+                    className="w-12 h-12 rounded-none"
+                  />
                 )}
               </div>
 

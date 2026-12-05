@@ -8,7 +8,7 @@ import {
   SkipForward,
 } from 'lucide-react';
 import { Track } from '../data/tracks';
-import { TrackArtwork } from './TrackArtwork';
+import { SafeCoverImage } from './SafeCoverImage';
 import { PulsingHeartIcon } from './PulsingHeartIcon';
 import { useDynamicTrackTheme } from '../utils/artworkAmbientGlow';
 import { parseTrackEntities } from '../utils/trackMetadataParser';
@@ -240,13 +240,15 @@ export const FloatingMiniPlayer: React.FC<FloatingMiniPlayerProps> = ({
                 </svg>
 
                 <div className="w-9 h-9 rounded-full overflow-hidden relative shadow-xs">
-                  <TrackArtwork
+                  <SafeCoverImage
                     trackId={currentTrack.id}
                     videoId={currentTrack.youtubeId}
-                    thumbnailUrl={currentTrack.thumbnailUrl}
-                    region={currentTrack.region}
-                    alt={displayTitle}
+                    src={currentTrack.thumbnailUrl}
+                    title={displayTitle}
                     artist={parsedCurrent.primaryArtist}
+                    alt={displayTitle}
+                    variant="tile"
+                    loading="eager"
                     className="w-full h-full rounded-full"
                     imgClassName={`w-full h-full object-cover object-center ${
                       isPlaying ? 'animate-[spin_14s_linear_infinite]' : ''
@@ -296,29 +298,32 @@ export const FloatingMiniPlayer: React.FC<FloatingMiniPlayerProps> = ({
           </motion.div>
         ) : (
           /* =============================================================== */
-          /* 1. EXPANDED MINI PLAYER BAR (16px Rounded Floating Card)        */
+          /* 1. EXPANDED MINI PLAYER BAR (Opaque Surface Dock Flush Above Nav) */
           /* =============================================================== */
           <motion.div
             key="mini-expanded-bar"
-            initial={{ opacity: 0, y: 24, scale: 0.96 }}
-            animate={{
-              opacity: 1,
-              y: dragOffsetY,
-              x: dragOffsetX,
-              scale: dragOffsetY < -14 ? 1.015 : 1,
-            }}
-            exit={{ opacity: 0, y: 20, scale: 0.96 }}
-            transition={
-              isSwiping
-                ? { type: 'tween', duration: 0.04 }
-                : CAPSULE_SPRING
-            }
-            className="fixed inset-x-0 z-[46] pointer-events-none"
+            initial={{ opacity: 0, y: 24 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 20 }}
+            transition={CAPSULE_SPRING}
+            className="fixed inset-x-0 z-[45] bg-surface border-t kafal-hairline pt-2 pb-1.5 pointer-events-auto"
             style={{
-              bottom: 'calc(76px + env(safe-area-inset-bottom, 0px))',
+              bottom: 'calc(66px + env(safe-area-inset-bottom, 0px))',
             }}
           >
-            <div className="w-full max-w-2xl mx-auto px-3 pointer-events-auto">
+            <motion.div
+              animate={{
+                y: dragOffsetY,
+                x: dragOffsetX,
+                scale: dragOffsetY < -14 ? 1.015 : 1,
+              }}
+              transition={
+                isSwiping
+                  ? { type: 'tween', duration: 0.04 }
+                  : CAPSULE_SPRING
+              }
+              className="w-full max-w-2xl mx-auto px-3"
+            >
               <div
                 onTouchStart={handleTouchStart}
                 onTouchMove={handleTouchMove}
@@ -328,7 +333,7 @@ export const FloatingMiniPlayer: React.FC<FloatingMiniPlayerProps> = ({
                   borderColor: dynamicTheme.accentSoftBorder,
                   backgroundImage: `linear-gradient(120deg, ${dynamicTheme.accentSoftBg} 0%, transparent 74%)`,
                 }}
-                className="relative bg-[var(--bg-card)] rounded-2xl overflow-hidden select-none shadow-[0_12px_34px_-8px_rgba(10,18,26,0.28)] dark:shadow-[0_16px_40px_-8px_rgba(0,0,0,0.72)] border will-change-transform transition-colors duration-300"
+                className="relative bg-[var(--bg-card)] rounded-2xl overflow-hidden select-none shadow-[0_8px_24px_-8px_rgba(10,18,26,0.2)] dark:shadow-[0_12px_30px_-8px_rgba(0,0,0,0.65)] border will-change-transform transition-colors duration-300"
               >
                 {/* Thin Interactive Progress Bar Along Top Edge */}
                 <div
@@ -379,13 +384,15 @@ export const FloatingMiniPlayer: React.FC<FloatingMiniPlayerProps> = ({
                     aria-label={`Open full screen player for ${displayTitle} by ${displayArtist}`}
                     className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
                   >
-                    <TrackArtwork
+                    <SafeCoverImage
                       trackId={currentTrack.id}
                       videoId={currentTrack.youtubeId}
-                      thumbnailUrl={currentTrack.thumbnailUrl}
-                      region={currentTrack.region}
-                      alt={displayTitle}
+                      src={currentTrack.thumbnailUrl}
+                      title={displayTitle}
                       artist={parsedCurrent.primaryArtist}
+                      alt={displayTitle}
+                      variant="tile"
+                      loading="eager"
                       isActive={true}
                       isPlaying={isPlaying}
                       showEqualizer={false}
@@ -463,7 +470,7 @@ export const FloatingMiniPlayer: React.FC<FloatingMiniPlayerProps> = ({
                   </div>
                 </div>
               </div>
-            </div>
+            </motion.div>
           </motion.div>
         ))}
     </AnimatePresence>

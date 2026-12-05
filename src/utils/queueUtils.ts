@@ -3,14 +3,17 @@ import {
   filterTracksBySelectedLanguagesStrict,
   getTrackLanguageId,
   isPahadiTrack,
+  isValidTrackForLanguages,
   normalizeLanguageId,
   trackMatchesLanguageId,
   trackMatchesSelectedLanguages,
 } from '../data/multiLanguageCatalog';
 import { isPodcastTrack } from './podcastProgress';
 
+export { isValidTrackForLanguages };
+
 const COMPILATION_OR_MASHUP_RE =
-  /\b(mashup|juke\s*box|video\s+jukebox|audio\s+jukebox|non[\s-]?stop|back[\s-]?to[\s-]?back|full\s+album|playlist\s*\d*|top\s*\d+|trending\s+songs?(?:\s*20\d{2})?|latest\s+romantic\s+songs?|best\s+of\s+(?:20\d{2}|all\s+time|\d+)|mega\s*mix|medley|lofi\s*mix|all\s+songs\s+of|1\s*hour|30\s*min(?:utes)?\s+of|superhit\s+songs?\s+collection|evergreen\s+hits?\s+collection|audio\s+collection)\b|(?:video\s+jukebox|latest\s+romantic\s+songs|trending\s+songs)\s*(?:feat|pl|\.{2,}|…)/i;
+  /\b(sale|mobile\s*offers?|fair\s*compare|unboxing|review|trailer|teaser|shorts|#shorts|mashup|juke\s*box|video\s+jukebox|audio\s+jukebox|non[\s-]?stop|nonstop|back[\s-]?to[\s-]?back|full\s+album|playlist\s*\d*|top\s*\d+|trending\s+songs?(?:\s*20\d{2})?|latest\s+romantic\s+songs?|best\s+of\s+(?:20\d{2}|all\s+time|\d+)|mega\s*mix|medley|lofi\s*mix|all\s+songs\s+of|1\s*hour|30\s*min(?:utes)?\s+of|superhit\s+songs?\s+collection|evergreen\s+hits?\s+collection|audio\s+collection|sponsored|flipkart|amazon\s*deal|price\s*drop|buying\s*guide|smartphone\s*compare|gadget\s*review|discount\s*offer|giveaway)\b|(?:video\s+jukebox|latest\s+romantic\s+songs|trending\s+songs)\s*(?:feat|pl|\.{2,}|…)/i;
 
 const MAX_SINGLE_TRACK_DURATION_SECONDS = 480; // 8 minutes
 
@@ -44,10 +47,13 @@ export function isCompilationOrMashupTitle(title?: string): boolean {
 
 export function isCompilationOrMashupTrack(track?: Track | null): boolean {
   if (!track) return false;
+  if (/^dyn-/i.test(track.id || '')) return true;
   const fields = [
     track.title,
+    track.devanagariTitle,
     track.artist,
     track.albumTitle,
+    track.folkForm,
     track.credits?.leadSingers,
     track.credits?.label,
   ];
@@ -55,11 +61,13 @@ export function isCompilationOrMashupTrack(track?: Track | null): boolean {
 }
 
 /**
- * Returns true if the track is a clean single track (not a jukebox, nonstop,
- * mashup, playlist, "Top 10/20/50" compilation, or >8 min video). Podcasts are always allowed.
+ * Returns true if the track is a clean single track (not an ad, shopping promo, review,
+ * trailer, shorts, jukebox, nonstop, mashup, full album, synthetic dyn-* filler, or >8 min video).
+ * Podcasts are always allowed.
  */
 export function isCleanSingleTrack(track?: Track | null): track is Track {
   if (!track || !track.id || !track.title) return false;
+  if (/^dyn-/i.test(track.id)) return false;
   if (isPodcastTrack(track)) return true;
   if (isCompilationOrMashupTrack(track)) return false;
   // Strictly block any track exceeding 8 minutes (480s) unless it is a podcast
@@ -69,9 +77,8 @@ export function isCleanSingleTrack(track?: Track | null): track is Track {
   ) {
     return false;
   }
-  // Filter out micro YouTube Shorts (< 35s) when auto-discovered
+  // Filter out micro YouTube Shorts (< 35s)
   if (
-    track.isInternetDiscovered &&
     typeof track.durationSeconds === 'number' &&
     track.durationSeconds > 0 &&
     track.durationSeconds < 35
@@ -122,9 +129,7 @@ export function sanitizeSingleTrackQueue(
 
 /**
  * Determines whether a candidate track belongs to the same active language context
- * as the seed track (or the user's selected language preferences if the seed track
- * has an unmapped language). Prevents English or unrelated tracks from leaking into
- * a specific-language queue (such as Hindi).
+ * as the seed track and strictly satisfies `isValidTrackForLanguages(candidate, selectedLanguages)`.
  */
 export function matchesTrackLanguageContext(
   candidate: Track,
@@ -132,6 +137,12 @@ export function matchesTrackLanguageContext(
   selectedLanguages: LanguageId[] = []
 ): boolean {
   if (!candidate || !candidate.id) return false;
+  if (
+    selectedLanguages.length > 0 &&
+    !isValidTrackForLanguages(candidate, selectedLanguages)
+  ) {
+    return false;
+  }
   if (candidate.id === seedTrack.id) return true;
 
   const seedLangId = normalizeLanguageId(getTrackLanguageId(seedTrack));
@@ -154,13 +165,12 @@ export function matchesTrackLanguageContext(
       return isPahadiTrack(candidate);
     }
 
-    // Strict same-language match for non-Pahadi languages (e.g. Hindi -> Hindi only)
+    // Strict same-language match for non-Pahadi languages (e.g. Haryanvi -> Haryanvi only)
     return trackMatchesLanguageId(candidate, seedLangId);
   }
 
-  // Fallback for unmapped/unknown tracks: honor user's selected languages only
   if (normalizedSelected.length > 0) {
-    return trackMatchesSelectedLanguages(candidate, normalizedSelected);
+    return isValidTrackForLanguages(candidate, normalizedSelected);
   }
 
   return false;
@@ -177,12 +187,8 @@ export interface BuildLanguageScopedQueueOptions {
 
 /**
  * Constructs a strictly language-scoped `activeQueue` around `track`.
- * - In `'selected-languages'` mode (used by Explore shelf "Play Mix" / "Play All"),
- *   queues ONLY the strictly `selectedLanguages`-filtered tracks from `sourceQueue`
- *   with zero outside-language padding.
- * - In `'track-language'` mode, locks strictly to the track's language (and also
- *   enforces `selectedLanguages` whenever the track belongs to `selectedLanguages`).
- * - Never falls back to an unfiltered all-language catalog.
+ * Never pads shelves, mixes, or `activeQueue` (`Up Next` / autoplay) with tracks
+ * outside `selectedLanguages`.
  */
 export function buildLanguageScopedQueue({
   track,
@@ -192,6 +198,8 @@ export function buildLanguageScopedQueue({
   minTargetLength = 6,
   scopeMode = 'track-language',
 }: BuildLanguageScopedQueueOptions): Track[] {
+  const seedIsValid = isValidTrackForLanguages(track, selectedLanguages);
+
   if (scopeMode === 'selected-languages') {
     const strictShelfTracks = filterCleanSingleTracks(
       filterTracksBySelectedLanguagesStrict(sourceQueue, selectedLanguages)
@@ -199,21 +207,15 @@ export function buildLanguageScopedQueue({
     const seedInShelf = strictShelfTracks.some((t) => t.id === track.id);
     const ordered = seedInShelf
       ? sanitizeSingleTrackQueue(strictShelfTracks, track)
-      : sanitizeSingleTrackQueue([track, ...strictShelfTracks], track);
-    return ordered.length > 0 ? ordered : [track];
+      : seedIsValid
+        ? sanitizeSingleTrackQueue([track, ...strictShelfTracks], track)
+        : sanitizeSingleTrackQueue(strictShelfTracks);
+    return ordered.length > 0 ? ordered : seedIsValid ? [track] : [];
   }
-
-  const seedMatchesSelected =
-    selectedLanguages.length > 0 &&
-    trackMatchesSelectedLanguages(track, selectedLanguages);
 
   const matchesContext = (candidate: Track) => {
     if (!isCleanSingleTrack(candidate)) return false;
-    if (
-      seedMatchesSelected &&
-      candidate.id !== track.id &&
-      !trackMatchesSelectedLanguages(candidate, selectedLanguages)
-    ) {
+    if (!isValidTrackForLanguages(candidate, selectedLanguages)) {
       return false;
     }
     return matchesTrackLanguageContext(candidate, track, selectedLanguages);
@@ -224,16 +226,21 @@ export function buildLanguageScopedQueue({
 
   let queue = trackAlreadyInScopedSource
     ? sanitizeSingleTrackQueue(scopedSource, track)
-    : sanitizeSingleTrackQueue([track, ...scopedSource], track);
+    : seedIsValid
+      ? sanitizeSingleTrackQueue([track, ...scopedSource], track)
+      : sanitizeSingleTrackQueue(scopedSource);
 
   if (queue.length < minTargetLength && catalogPool.length > 0) {
     const matchingCatalog = catalogPool.filter(matchesContext);
     if (matchingCatalog.length > 0) {
-      queue = sanitizeSingleTrackQueue([...queue, ...matchingCatalog], track);
+      queue = sanitizeSingleTrackQueue(
+        [...queue, ...matchingCatalog],
+        seedIsValid ? track : undefined
+      );
     }
   }
 
-  return queue.length > 0 ? queue : [track];
+  return queue.length > 0 ? queue : seedIsValid ? [track] : [];
 }
 
 /**

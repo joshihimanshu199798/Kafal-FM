@@ -7,7 +7,7 @@ import {
   MoreHorizontal,
 } from 'lucide-react';
 import { Track } from '../data/tracks';
-import { getDynamicDisplayYear } from '../utils/freshnessEngine';
+import { getDynamicDisplayYear, isVerified2026Track } from '../utils/freshnessEngine';
 import { canSaveTrackOffline } from '../utils/trackLicensing';
 import { TrackArtwork } from './TrackArtwork';
 import { PulsingHeartIcon } from './PulsingHeartIcon';
@@ -69,10 +69,7 @@ export const EditorialTrackRow: React.FC<EditorialTrackRowProps> = ({
 
   const parsed = parseTrackEntities(track);
   const yearLabel = getDynamicDisplayYear(track);
-  const isNewRelease =
-    Boolean(track.isLatestRelease) ||
-    (typeof track.addedAt === 'number' && track.addedAt > 0) ||
-    Number(yearLabel) >= new Date().getFullYear();
+  const isNewRelease = isVerified2026Track(track);
   const durationLabel = formatTrackDuration(track.durationSeconds);
   const rawAlbum = (track.albumTitle || '').trim();
   const cleanAlbum =

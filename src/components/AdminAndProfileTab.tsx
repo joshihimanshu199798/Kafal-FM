@@ -82,7 +82,7 @@ const INITIAL_SUBMISSIONS: CommunitySubmission[] = [
     devanagariTitle: 'बुराँश की डाली',
     artist: 'Saurabh Maithani',
     region: 'Garhwali',
-    youtubeId: 'cvLb-GmVWpw',
+    youtubeId: 'A4tzOVhGGpc',
     submittedBy: 'dehradun_folk_archivist',
     status: 'pending',
   },
@@ -250,7 +250,7 @@ export const AdminAndProfileTab: React.FC<AdminAndProfileTabProps> = ({
       /\.(mp3|wav|ogg|m4a)(\?|$)/i.test(trackYoutubeOrUrl);
     const ytId = isDirectAudio
       ? ''
-      : extractYouTubeId(trackYoutubeOrUrl) || 'cvLb-GmVWpw';
+      : extractYouTubeId(trackYoutubeOrUrl) || 'A4tzOVhGGpc';
 
     const created: Track = {
       id: `admin-track-${Date.now()}`,
@@ -326,7 +326,7 @@ export const AdminAndProfileTab: React.FC<AdminAndProfileTabProps> = ({
       era: 'Modern Indie',
       region: albumRegion,
       label: 'Kafal FM Archival Label',
-      coverYoutubeId: 'cvLb-GmVWpw',
+      coverYoutubeId: 'A4tzOVhGGpc',
       linerNotes:
         albumNotes.trim() ||
         `Curated ${albumRegion} album celebrating the heritage of Uttarakhand.`,

@@ -26,6 +26,7 @@ import {
 } from '../utils/smartSearch';
 import { generateAndShareArtistInstagramStory } from '../utils/dossierClient';
 import { TrackArtwork } from './TrackArtwork';
+import { ArtistPortraitAvatar } from './ArtistPortraitAvatar';
 import { PulsingHeartIcon } from './PulsingHeartIcon';
 
 interface CircularArtistAvatarProps {
@@ -38,16 +39,14 @@ export const CircularArtistAvatar: React.FC<CircularArtistAvatarProps> = ({
   sizeClass = 'w-16 h-16',
 }) => {
   return (
-    <div
-      className={`relative ${sizeClass} rounded-full overflow-hidden kafal-elevated shrink-0 flex items-center justify-center select-none`}
-    >
-      <TrackArtwork
-        videoId={artist.photoVideoId}
-        alt={artist.name}
-        className="w-full h-full rounded-full"
-        imgClassName="w-full h-full object-cover scale-110"
-      />
-    </div>
+    <ArtistPortraitAvatar
+      artist={artist}
+      name={artist.name}
+      photoVideoId={artist.photoVideoId}
+      sizeClass={sizeClass}
+      roundedClass="rounded-full"
+      ringClass="ring-0"
+    />
   );
 };
 

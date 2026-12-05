@@ -282,6 +282,30 @@ body {
   background-color: var(--bg-elevated);
 }
 
+.bg-surface,
+.kafal-surface {
+  background-color: var(--bg-surface);
+}
+
+.kafal-safe-header {
+  padding-top: max(env(safe-area-inset-top, 0px), 28px);
+}
+
+@media (min-width: 1024px) and (pointer: fine) {
+  .kafal-safe-header {
+    padding-top: env(safe-area-inset-top, 0px);
+  }
+}
+
+.kafal-bottom-dock {
+  background-color: var(--bg-surface);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.kafal-main-clearance {
+  padding-bottom: calc(10.5rem + env(safe-area-inset-bottom, 0px));
+}
+
 .kafal-glass {
   background-color: var(--glass-bg);
   backdrop-filter: blur(18px);

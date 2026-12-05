@@ -156,7 +156,7 @@ export const CURATED_PLAYLISTS: CuratedPlaylist[] = [
     category: 'Trending',
     region: 'All',
     description: 'The most streamed Garhwali, Kumaoni & Jaunsari hits across Dehradun, Haldwani, Almora and Pauri.',
-    coverVideoId: 'cvLb-GmVWpw',
+    coverVideoId: 'A4tzOVhGGpc',
     trackIds: [
       'hey-darji-dida',
       'dil-wali-dulhaniya',
@@ -749,7 +749,7 @@ Chapters:
 Chapters:
 00:00 Hanol Temple & Sacred Traditions of Mahasu Devta
 14:00 Ransingha Fanfare, Harul & Nati Line Dances of Bissu Mela`,
-    youtubeId: 'cvLb-GmVWpw',
+    youtubeId: 'A4tzOVhGGpc',
     searchQuery: 'Jaunsari culture Harul dance Bissu Mela Chakrata',
     publishedDate: 'Oct 2026',
     chapters: [

@@ -203,7 +203,7 @@ export const ARTISTS: ArtistProfile[] = [
     region: 'Garhwali',
     roleTitle: 'Mukesh Rawat, Meghna Chandra, Anurag Kant, Pammy Nawal & Suri Sajwan',
     bio: 'Rising creators shaping the 2025–2026 soundscape of Uttarakhand across Dehradun, Almora, Pauri, and Haldwani.',
-    photoVideoId: 'cvLb-GmVWpw',
+    photoVideoId: 'A4tzOVhGGpc',
     monogram: '26',
     searchKeywords: [
       'Mukesh Rawat',
@@ -272,6 +272,17 @@ export const ARTISTS: ArtistProfile[] = [
     photoVideoId: '4cw3x0tU-pk',
     monogram: 'AR',
     searchKeywords: ['Anisha Ranghar'],
+  },
+  {
+    id: 'pawandeep-rajan',
+    name: 'Pawandeep Rajan',
+    devanagariName: 'पवनदीप राजन',
+    region: 'Kumaoni',
+    roleTitle: 'Champawat-Born Uttarakhand Cultural Ambassador & Multi-Instrumentalist',
+    bio: 'Celebrated vocalist and multi-instrumentalist from Champawat, Kumaon who brought Uttarakhandi folk melodies, Chholiya rhythms, and Pahadi acoustic sessions to national and global stages.',
+    photoVideoId: 'qJO9LL_KofY',
+    monogram: 'PR',
+    searchKeywords: ['Pawandeep Rajan', 'Pawandeep Rajan Pahadi', 'Champawat'],
   },
 ];
 
@@ -418,7 +429,7 @@ export const ALBUMS: Album[] = [
     era: 'Modern Indie',
     region: 'Garhwali',
     label: 'Contemporary Uttarakhand Collective',
-    coverYoutubeId: 'cvLb-GmVWpw',
+    coverYoutubeId: 'A4tzOVhGGpc',
     linerNotes:
       'The newest wave of Garhwali and Kumaoni releases from 2025–2026, blending authentic Masakbeen, Hurka, and Bansuri with modern indie production.',
     culturalLegacy:
@@ -567,7 +578,7 @@ function createRichTrack(params: {
             {
               word: 'Dagadiya',
               devanagari: 'दगड़िया',
-              dialect: 'Garhwali / Kumaoni',
+              dialect: params.region,
               literal: 'Dear companion / lifelong friend',
               culturalContext: 'Warm term of companionship along mountain trails.',
             },
@@ -614,7 +625,7 @@ export const TRACKS: Track[] = [
     region: 'Garhwali',
     folkForm: 'Festive Dance Folk',
     instruments: ['Dhol-Damau', 'Bansuri', 'Masakbeen', 'Folk Synth'],
-    youtubeId: 'cvLb-GmVWpw',
+    youtubeId: 'A4tzOVhGGpc',
     durationSeconds: 242,
     moods: ['wedding', 'roadtrip'],
     culturalNote:
@@ -2330,5 +2341,40 @@ export const TRACKS: Track[] = [
       ],
     },
     bpm: 120,
+  }),
+  createRichTrack({
+    id: 'pawandeep-rajan-chholiya-dhun',
+    title: 'Champawat Chholiya & Pahadi Folk Session',
+    devanagariTitle: 'चंपावत छोलिया एवं पहाड़ी लोक धुन — पवनदीप राजन',
+    artist: 'Pawandeep Rajan',
+    artistId: 'pawandeep-rajan',
+    albumId: 'album-heritage-legends',
+    albumTitle: 'Pritam Bhartwan, Meena Rana & Heritage',
+    releaseYear: '2024',
+    valley: 'Champawat & Pithoragarh, Kumaon',
+    era: 'Modern Indie',
+    region: 'Kumaoni',
+    folkForm: 'Kumaoni Acoustic Folk & Chholiya',
+    instruments: ['Dhol-Damau', 'Acoustic Guitar', 'Bansuri', 'Hurka'],
+    youtubeId: 'qJO9LL_KofY',
+    durationSeconds: 248,
+    moods: ['roadtrip', 'wedding'],
+    culturalNote:
+      'Soulful Kumaoni folk session by Champawat-born vocalist and multi-instrumentalist Pawandeep Rajan honoring the mountain melodies of Uttarakhand.',
+    lyrics: {
+      devanagari: [
+        'ऊँची डांडी काँठी मा, गूंजे पहाड़ी तान',
+        'चंपावत की माटी को, अपणो प्यारो मान',
+      ],
+      romanized: [
+        'Oonchi dandi kanthi ma, goonje pahadi taan',
+        'Champawat ki maati ko, apno pyaro maan',
+      ],
+      meaning: [
+        'Across the high ridges and mountain passes echoes the Pahadi melody,',
+        'Honoring the beloved soil and heritage of Champawat.',
+      ],
+    },
+    bpm: 108,
   }),
 ];

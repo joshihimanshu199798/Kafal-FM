@@ -25,6 +25,7 @@ import {
   searchLiveYouTubeMatches,
 } from '../utils/smartSearch';
 import { TrackArtwork } from './TrackArtwork';
+import { SafeCoverImage } from './SafeCoverImage';
 
 type SearchSourceFilter = 'all' | 'copyright-free' | 'youtube';
 
@@ -365,11 +366,15 @@ export const SpotlightSearch: React.FC<SpotlightSearchProps> = ({
                       >
                         <div className="relative w-14 h-14 rounded-lg overflow-hidden bg-zinc-900 shrink-0 flex items-center justify-center">
                           {item.thumbnail ? (
-                            <img
+                            <SafeCoverImage
+                              trackId={item.id}
                               src={item.thumbnail}
+                              title={item.title}
+                              artist={item.artist}
                               alt={item.title}
-                              className="w-full h-full object-cover"
-                              loading="lazy"
+                              variant="tile"
+                              className="w-full h-full rounded-lg"
+                              imgClassName="w-full h-full object-cover object-center"
                             />
                           ) : (
                             <Music className="w-6 h-6 text-emerald-400" />

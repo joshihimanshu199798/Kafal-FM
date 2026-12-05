@@ -1,26 +1,25 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
-  ListMusic,
-  ExternalLink,
-  RefreshCw,
+  Check,
   ChevronDown,
-  Play,
+  ExternalLink,
+  Headphones,
+  ListMusic,
+  MapPin,
+  Music,
   Pause,
-  SkipBack,
-  SkipForward,
+  Play,
+  RefreshCw,
   Repeat,
   Repeat1,
   Shuffle,
-  BookmarkPlus,
-  BookmarkCheck,
-  Wand2,
-  MoreVertical,
-  Video,
-  Headphones,
+  SkipBack,
+  SkipForward,
   User,
-  Music,
-  MapPin,
+  Video,
+  Volume2,
+  X,
 } from 'lucide-react';
 import {
   ARTISTS,
@@ -35,13 +34,14 @@ import { PulsingHeartIcon } from './PulsingHeartIcon';
 import { ARTIST_EXTENDED_META } from '../data/cultureAndMediaData';
 import {
   MULTI_LANGUAGE_ARTIST_META,
+  getLanguageEntry,
   getTrackLanguageLabel,
   isPahadiTrack,
+  isValidTrackForLanguages,
 } from '../data/multiLanguageCatalog';
 import { PlaybackMode, YouTubePlayerEngine } from './YouTubePlayerEngine';
-import { useDynamicTrackTheme } from '../utils/artworkAmbientGlow';
-import { PahadiMixResult, generatePahadiMix } from '../utils/pahadiMix';
-import { TrackArtwork } from './TrackArtwork';
+import { PahadiMixResult } from '../utils/pahadiMix';
+import { SafeCoverImage } from './SafeCoverImage';
 import { ArtistPortraitAvatar } from './ArtistPortraitAvatar';
 import { PlayerSourceContext } from './FullScreenCoverPlayer';
 import {
@@ -150,6 +150,8 @@ interface Dossier360SheetProps {
   onToggleBackgroundPlay?: () => void;
 }
 
+const WAVEFORM_BAR_COUNT = 40;
+
 function cleanMeta(value?: string | null): string {
   if (!value) return '';
   const trimmed = value.trim();
@@ -162,10 +164,48 @@ function cleanMeta(value?: string | null): string {
   return trimmed;
 }
 
+function hashSeed(input: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < input.length; i += 1) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function buildWaveformHeights(seedKey: string, count = WAVEFORM_BAR_COUNT): number[] {
+  let state = hashSeed(seedKey) || 1337;
+  const bars: number[] = [];
+  for (let i = 0; i < count; i += 1) {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    const rand = (state & 0xffff) / 0xffff;
+    // Musical envelope: gentle rise in center with organic rhythmic peaks
+    const pos = i / Math.max(1, count - 1);
+    const envelope = 0.72 + 0.28 * Math.sin(pos * Math.PI);
+    const harmonic = 0.5 + 0.5 * Math.sin(i * 0.72 + (state % 7));
+    const rawHeight = (0.24 + rand * 0.44 + harmonic * 0.24) * envelope;
+    bars.push(Math.round(Math.max(24, Math.min(100, rawHeight * 100))));
+  }
+  return bars;
+}
+
+function lerpRgb(
+  from: [number, number, number],
+  to: [number, number, number],
+  t: number
+): string {
+  const clamped = Math.max(0, Math.min(1, t));
+  const r = Math.round(from[0] + (to[0] - from[0]) * clamped);
+  const g = Math.round(from[1] + (to[1] - from[1]) * clamped);
+  const b = Math.round(from[2] + (to[2] - from[2]) * clamped);
+  return `rgb(${r}, ${g}, ${b})`;
+}
+
 interface VerifiedArtistAvatarProps {
   verifiedArtist: ArtistProfile | null;
   displayName: string;
   extendedCoverUrl?: string;
+  fallbackVideoId?: string;
   sizeClass?: string;
   textClass?: string;
 }
@@ -174,6 +214,7 @@ const VerifiedArtistAvatar: React.FC<VerifiedArtistAvatarProps> = ({
   verifiedArtist,
   displayName,
   extendedCoverUrl,
+  fallbackVideoId,
   sizeClass = 'w-14 h-14',
   textClass = 'text-base',
 }) => {
@@ -182,7 +223,7 @@ const VerifiedArtistAvatar: React.FC<VerifiedArtistAvatarProps> = ({
       artist={verifiedArtist}
       name={displayName}
       coverImageUrl={verifiedArtist ? extendedCoverUrl : undefined}
-      photoVideoId={verifiedArtist?.photoVideoId}
+      photoVideoId={verifiedArtist?.photoVideoId || fallbackVideoId}
       sizeClass={sizeClass}
       roundedClass="rounded-full"
       textClass={textClass}
@@ -226,7 +267,6 @@ export const Dossier360Sheet: React.FC<Dossier360SheetProps> = ({
   onTimeUpdate,
   onTrackEnded,
   onSelectTrack,
-  onSaveToPermanentLibrary,
   selectedRegion,
   selectedEra,
   activeMix,
@@ -266,23 +306,23 @@ export const Dossier360Sheet: React.FC<Dossier360SheetProps> = ({
 }) => {
   const [activeTab, setActiveTab] = useState<DossierTabId>('queue');
   const [isOptionsOpen, setIsOptionsOpen] = useState<boolean>(false);
-  const [savedToVaultIds, setSavedToVaultIds] = useState<Record<string, boolean>>({});
+  const [isAudioOutputOpen, setIsAudioOutputOpen] = useState<boolean>(false);
+  const [isLyricsOpen, setIsLyricsOpen] = useState<boolean>(false);
   const [dragTime, setDragTime] = useState<number | null>(null);
   const [pendingSeekTime, setPendingSeekTime] = useState<number | null>(null);
   const pendingSeekTimerRef = useRef<number | null>(null);
 
-  // Dynamic CORS-safe cover thumbnail color theme with strict WCAG contrast clamping
-  const dynamicTheme = useDynamicTrackTheme(track, isDark);
   const prefersReducedMotion = useReducedMotion();
 
   // Interactive vertical drag-to-dismiss state for full-screen sheet
   const [sheetDragY, setSheetDragY] = useState<number>(0);
   const [isDraggingSheet, setIsDraggingSheet] = useState<boolean>(false);
   const sheetDragStartYRef = useRef<number | null>(null);
-  const tabsAnchorRef = useRef<HTMLDivElement | null>(null);
   const videoSlotRef = useRef<HTMLDivElement | null>(null);
   const sheetHeaderRef = useRef<HTMLElement | null>(null);
   const sheetScrollRef = useRef<HTMLDivElement | null>(null);
+  const waveformRef = useRef<HTMLDivElement | null>(null);
+  const isScrubbingRef = useRef<boolean>(false);
   const [videoSlotRect, setVideoSlotRect] = useState<{
     top: number;
     left: number;
@@ -290,6 +330,65 @@ export const Dossier360Sheet: React.FC<Dossier360SheetProps> = ({
     height: number;
     clipTop?: number;
   } | null>(null);
+
+  // Nanda Devi Glacier & Copper Palette (Alpine Snow Light / Midnight Ridge Dark)
+  const palette = useMemo(
+    () =>
+      isDark
+        ? {
+            canvasBg: '#0D1318',
+            sheetBg: '#131C24',
+            sheetBorder: 'rgba(242, 247, 250, 0.09)',
+            cardBg: '#19242E',
+            elevatedBg: '#1D2833',
+            primaryText: '#F2F7FA',
+            secondaryText: '#94A3B8',
+            mutedText: '#64748B',
+            glacier: '#2DD4BF',
+            glacierOnSolid: '#0D1318',
+            glacierSoftBg: '#132A2E',
+            glacierSoftBorder: 'rgba(45, 212, 191, 0.30)',
+            glacierRgb: [45, 212, 191] as [number, number, number],
+            copper: '#EA580C',
+            copperOnSolid: '#FFFFFF',
+            copperSoftBg: 'rgba(234, 88, 12, 0.16)',
+            copperRgb: [234, 88, 12] as [number, number, number],
+            unplayedBar: '#334155',
+            controlBg: 'rgba(255, 255, 255, 0.06)',
+            controlBorder: 'rgba(242, 247, 250, 0.10)',
+            tabTrackBg: '#0D1318',
+            haloGradient:
+              'radial-gradient(circle at 38% 36%, rgba(45, 212, 191, 0.28) 0%, rgba(234, 88, 12, 0.24) 56%, rgba(13, 19, 24, 0) 78%)',
+            playShadow: '0 14px 30px -8px rgba(234, 88, 12, 0.50)',
+          }
+        : {
+            canvasBg: '#F8FAFC',
+            sheetBg: '#FFFFFF',
+            sheetBorder: 'rgba(15, 23, 42, 0.08)',
+            cardBg: '#F8FAFC',
+            elevatedBg: '#EFF4F8',
+            primaryText: '#0F172A',
+            secondaryText: '#475569',
+            mutedText: '#64748B',
+            glacier: '#0F766E',
+            glacierOnSolid: '#FFFFFF',
+            glacierSoftBg: '#E6F4F1',
+            glacierSoftBorder: 'rgba(15, 118, 110, 0.26)',
+            glacierRgb: [15, 118, 110] as [number, number, number],
+            copper: '#C2410C',
+            copperOnSolid: '#FFFFFF',
+            copperSoftBg: 'rgba(194, 65, 12, 0.11)',
+            copperRgb: [194, 65, 12] as [number, number, number],
+            unplayedBar: '#CBD5E1',
+            controlBg: 'rgba(15, 23, 42, 0.04)',
+            controlBorder: 'rgba(15, 23, 42, 0.08)',
+            tabTrackBg: '#F1F5F9',
+            haloGradient:
+              'radial-gradient(circle at 38% 36%, rgba(15, 118, 110, 0.28) 0%, rgba(194, 65, 12, 0.22) 56%, rgba(248, 250, 252, 0) 78%)',
+            playShadow: '0 14px 28px -8px rgba(194, 65, 12, 0.44)',
+          },
+    [isDark]
+  );
 
   const effectiveRepeatMode: RepeatMode =
     propRepeatMode ?? (isLoop ? 'one' : 'off');
@@ -302,17 +401,32 @@ export const Dossier360Sheet: React.FC<Dossier360SheetProps> = ({
     }
   };
 
-  // Escape key closes full-screen sheet when options modal isn't open
+  // Escape key closes modals / lyrics / full-screen sheet cleanly
   useEffect(() => {
     if (!isFullScreenOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !isOptionsOpen) {
+      if (e.key === 'Escape') {
+        if (isOptionsOpen) return;
+        if (isLyricsOpen) {
+          setIsLyricsOpen(false);
+          return;
+        }
+        if (isAudioOutputOpen) {
+          setIsAudioOutputOpen(false);
+          return;
+        }
         onCloseFullScreen();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isFullScreenOpen, isOptionsOpen, onCloseFullScreen]);
+  }, [
+    isFullScreenOpen,
+    isOptionsOpen,
+    isLyricsOpen,
+    isAudioOutputOpen,
+    onCloseFullScreen,
+  ]);
 
   useEffect(() => {
     if (requestedTab?.tab === 'queue' || requestedTab?.tab === 'biography') {
@@ -323,6 +437,8 @@ export const Dossier360Sheet: React.FC<Dossier360SheetProps> = ({
   useEffect(() => {
     setDragTime(null);
     setPendingSeekTime(null);
+    setIsLyricsOpen(false);
+    setIsAudioOutputOpen(false);
     if (pendingSeekTimerRef.current) {
       window.clearTimeout(pendingSeekTimerRef.current);
       pendingSeekTimerRef.current = null;
@@ -350,8 +466,7 @@ export const Dossier360Sheet: React.FC<Dossier360SheetProps> = ({
   }, []);
 
   // Track the 16:9 Video stage slot rect so the single persistent YouTubePlayerEngine
-  // (mounted OUTSIDE motion.aside so it is never trapped offscreen by transform: translateY(104%))
-  // aligns seamlessly over the Video stage when expanded and stays viewport-anchored when minimized.
+  // (mounted OUTSIDE motion.aside) aligns seamlessly when clean-embed Video mode is selected.
   useEffect(() => {
     if (!track || !isFullScreenOpen || playbackMode !== 'clean-embed') {
       setVideoSlotRect(null);
@@ -418,6 +533,14 @@ export const Dossier360Sheet: React.FC<Dossier360SheetProps> = ({
     };
   }, [track, isFullScreenOpen, playbackMode, sheetDragY]);
 
+  const waveformHeights = useMemo(
+    () =>
+      buildWaveformHeights(
+        track ? `${track.id}|${track.title}|${track.artist}` : 'kafal-wave'
+      ),
+    [track]
+  );
+
   // Do not mount anything when no track is selected on initial launch
   if (!track) return null;
 
@@ -429,19 +552,34 @@ export const Dossier360Sheet: React.FC<Dossier360SheetProps> = ({
   const parsedEntities = parseTrackEntities(track);
   const displayTrackTitle = parsedEntities.cleanTitle || track.title;
   const displayArtistSubtitle = parsedEntities.displayArtistLine || track.artist;
-
   const displayYear =
     cleanMeta(track.releaseYear) || getDynamicDisplayYear(track);
 
-  // Clean subtitle line: Language · Year (never forces "Garhwali" on unmapped/other-language tracks)
-  const languageYearLine = [
-    !isUnmappedLanguage ? trackLangLabel : '',
+  const headerSubtitle = !isUnmappedLanguage
+    ? `${trackLangLabel} · ${displayTrackTitle} - Single`
+    : `${displayTrackTitle} - Single`;
+
+  const vinylTopLabel = [
+    (!isUnmappedLanguage ? trackLangLabel : 'AUDIO').toUpperCase(),
     displayYear,
   ]
     .filter(Boolean)
     .join(' · ');
+  const vinylBottomLabel = (parsedEntities.primaryArtist || track.artist).toUpperCase();
 
-  // Strictly resolve primary & featured artist profiles (never loose substring matching or unrelated portraits)
+  const activeLanguageLabel = (() => {
+    if (selectedLanguages && selectedLanguages.length === 1) {
+      const entry = getLanguageEntry(selectedLanguages[0]);
+      const name = entry?.shortLabel || entry?.name || trackLangLabel;
+      return `${name} Only`;
+    }
+    if (!isUnmappedLanguage) {
+      return `${trackLangLabel} Only`;
+    }
+    return 'Strict Only';
+  })();
+
+  // Strictly resolve primary & featured artist profiles
   const artistData = (() => {
     const artistPool = artists && artists.length > 0 ? artists : ARTISTS;
     const resolvedKnownArtist = matchVerifiedCatalogArtist(
@@ -453,7 +591,6 @@ export const Dossier360Sheet: React.FC<Dossier360SheetProps> = ({
     const primaryName =
       resolvedKnownArtist?.name || parsedEntities.primaryArtist;
     const rawFolkForm = cleanGenuineText(track.folkForm);
-    // Avoid showing "Lok Geet" or repeating the language name as primary style
     const distinctPrimaryStyle =
       rawFolkForm &&
       rawFolkForm.toLowerCase() !== trackLangLabel.toLowerCase() &&
@@ -499,7 +636,6 @@ export const Dossier360Sheet: React.FC<Dossier360SheetProps> = ({
         null
       : null;
 
-    // Resolve featured collaborators cleanly from parsedEntities.featuredArtists
     const featuredCollaborators = parsedEntities.featuredArtists.map((featName) => {
       const matched = matchVerifiedCatalogArtist(featName, undefined, artistPool);
       const matchedMeta = matched
@@ -509,8 +645,7 @@ export const Dossier360Sheet: React.FC<Dossier360SheetProps> = ({
         : null;
       return {
         name: matched?.name || featName,
-        role:
-          cleanGenuineText(matched?.roleTitle) || 'Featured Artist',
+        role: cleanGenuineText(matched?.roleTitle) || 'Featured Artist',
         verifiedArtist: matched,
         extendedCoverUrl: matchedMeta?.coverImageUrl,
       };
@@ -518,6 +653,13 @@ export const Dossier360Sheet: React.FC<Dossier360SheetProps> = ({
 
     const primaryLower = primary.name.toLowerCase();
     const catalog = allTracks.filter((t) => {
+      if (
+        selectedLanguages &&
+        selectedLanguages.length > 0 &&
+        !isValidTrackForLanguages(t, selectedLanguages)
+      ) {
+        return false;
+      }
       if (resolvedKnownArtist && t.artistId === resolvedKnownArtist.id) {
         return true;
       }
@@ -565,9 +707,9 @@ export const Dossier360Sheet: React.FC<Dossier360SheetProps> = ({
     effectiveDuration,
     Math.max(0, activeScrubPosition)
   );
-  const progressPct = Math.min(
-    100,
-    Math.max(0, (displayTime / effectiveDuration) * 100)
+  const progressRatio = Math.min(
+    1,
+    Math.max(0, displayTime / effectiveDuration)
   );
 
   const commitSeekPosition = (targetSec: number) => {
@@ -583,20 +725,61 @@ export const Dossier360Sheet: React.FC<Dossier360SheetProps> = ({
     }, 900);
   };
 
-  // Only honor activeMix if it belongs to the same language group as the current track
-  const matchingActiveMix =
-    activeMix && activeMix.isPahadiMix === trackIsPahadi ? activeMix : null;
+  const computeTimeFromClientX = (clientX: number): number => {
+    const el = waveformRef.current;
+    if (!el) return displayTime;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0) return displayTime;
+    const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+    return ratio * effectiveDuration;
+  };
 
-  const suggestedMixPreview =
-    matchingActiveMix ||
-    generatePahadiMix({
-      allTracks: activeQueue.length > 0 ? activeQueue : allTracks,
-      selectedLanguages,
-      selectedRegion,
-      selectedEra,
-      seedTrack: track,
-      maxItems: 15,
-    });
+  const handleWaveformPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    isScrubbingRef.current = true;
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore if capture unsupported
+    }
+    const nextSec = computeTimeFromClientX(e.clientX);
+    setDragTime(nextSec);
+  };
+
+  const handleWaveformPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!isScrubbingRef.current) return;
+    const nextSec = computeTimeFromClientX(e.clientX);
+    setDragTime(nextSec);
+  };
+
+  const handleWaveformPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!isScrubbingRef.current) return;
+    isScrubbingRef.current = false;
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+    const nextSec = computeTimeFromClientX(e.clientX);
+    commitSeekPosition(nextSec);
+  };
+
+  const handleWaveformKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const step = 5;
+    if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      commitSeekPosition(displayTime + step);
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      commitSeekPosition(displayTime - step);
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      commitSeekPosition(0);
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      commitSeekPosition(effectiveDuration);
+    }
+  };
 
   // Single Source of Truth for Up Next: strictly derived from activeQueue & currentIndex
   const safeQueueIndex =
@@ -613,8 +796,6 @@ export const Dossier360Sheet: React.FC<Dossier360SheetProps> = ({
           .map((qt, idx) => ({ track: qt, queueIndex: idx }))
           .filter((entry) => entry.track.id !== track.id);
 
-  // When on the last track in activeQueue, show the wrapped start of activeQueue
-  // so Up Next matches exact `(currentIndex + 1) % activeQueue.length` behavior
   const isWrappingToStart =
     upcomingQueueEntries.length === 0 && safeQueueIndex > 0 && activeQueue.length > 1;
   const displayedUpNextEntries = isWrappingToStart
@@ -622,10 +803,6 @@ export const Dossier360Sheet: React.FC<Dossier360SheetProps> = ({
     : upcomingQueueEntries;
 
   const cleanCredits = buildStructuredCredits(track, parsedEntities);
-
-  const isSavedInVault = Boolean(
-    isCurrentTrackCached || savedToVaultIds[track.id]
-  );
 
   const formatTime = (sec: number) => {
     if (!Number.isFinite(sec) || sec < 0) return '0:00';
@@ -663,36 +840,28 @@ export const Dossier360Sheet: React.FC<Dossier360SheetProps> = ({
     onToggleFavorite(track.id, e);
   };
 
-  const handleVaultSaveClick = () => {
-    setSavedToVaultIds((prev) => ({ ...prev, [track.id]: true }));
-    onSaveToPermanentLibrary(track);
-  };
+  const isVideoMode = playbackMode === 'clean-embed';
 
-  const handleSelectTab = (nextTab: DossierTabId) => {
-    setActiveTab(nextTab);
-  };
+  // Suppress unused-prop warnings while keeping prop signature identical to App.tsx
+  void selectedRegion;
+  void selectedEra;
+  void activeMix;
+  void onClearPahadiMix;
 
-  const TAB_ITEMS: Array<{
-    id: DossierTabId;
-    label: string;
-    icon: React.ComponentType<{ className?: string }>;
-  }> = [
-    { id: 'queue', label: 'Up Next', icon: ListMusic },
-    { id: 'biography', label: 'Artist', icon: User },
-  ];
-
-  const activeTabIndex = Math.max(
+  const playedBarCount = Math.max(
     0,
-    TAB_ITEMS.findIndex((t) => t.id === activeTab)
+    Math.round(progressRatio * waveformHeights.length)
   );
 
-  const isVideoMode = playbackMode === 'clean-embed';
+  const hasLyricsLines =
+    (track.lyrics?.devanagari && track.lyrics.devanagari.length > 0) ||
+    (track.lyrics?.romanized && track.lyrics.romanized.length > 0) ||
+    (track.lyrics?.meaning && track.lyrics.meaning.length > 0);
 
   return (
     <>
       {/* SINGLE PERSISTENT MEDIA ENGINE HOST:
-          Mounted OUTSIDE motion.aside so CSS transform: translateY(104%) / aria-hidden when minimized
-          NEVER shoves the YouTube iframe off-screen or causes browsers to throttle background playback. */}
+          Mounted OUTSIDE motion.aside so CSS transform when minimized never throttles playback. */}
       <YouTubePlayerEngine
         currentTrack={track}
         isPlaying={isPlaying}
@@ -736,7 +905,7 @@ export const Dossier360Sheet: React.FC<Dossier360SheetProps> = ({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+            transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
             className="fixed inset-0 z-[52] bg-black/55 backdrop-blur-xs"
           />
         )}
@@ -771,26 +940,27 @@ export const Dossier360Sheet: React.FC<Dossier360SheetProps> = ({
                 mass: 0.9,
               }
         }
-        className={`fixed inset-0 z-[55] kafal-canvas flex flex-col overflow-hidden will-change-transform h-[100dvh] ${
+        style={{ backgroundColor: palette.canvasBg, color: palette.primaryText }}
+        className={`fixed inset-0 z-[55] flex flex-col overflow-hidden will-change-transform h-[100dvh] ${
           isFullScreenOpen
             ? 'shadow-2xl pointer-events-auto'
             : 'pointer-events-none'
         }`}
       >
-        {/* Soft Dynamic Cover-Derived Atmospheric Color Wash (Clamped for High Legibility) */}
+        {/* Subtle Nanda Devi Glacier-to-Copper Atmospheric Ambient Wash */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 transition-all duration-700"
-          style={{ backgroundImage: dynamicTheme.ambientWash }}
-        />
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -top-24 left-1/2 -translate-x-1/2 w-[420px] h-[420px] rounded-full blur-3xl transition-colors duration-700"
-          style={{ backgroundColor: dynamicTheme.ambientHalo }}
+          className="pointer-events-none absolute inset-0"
+          style={{
+            backgroundImage: isDark
+              ? 'radial-gradient(95% 52% at 50% 18%, rgba(45, 212, 191, 0.10) 0%, rgba(234, 88, 12, 0.07) 48%, rgba(13, 19, 24, 0) 80%)'
+              : 'radial-gradient(95% 52% at 50% 18%, rgba(15, 118, 110, 0.08) 0%, rgba(194, 65, 12, 0.05) 48%, rgba(248, 250, 252, 0) 80%)',
+          }}
         />
 
         {/* ================================================================= */}
-        {/* 1. CLEAN TOP HEADER: ChevronDown | Audio/Video Pill | MoreVertical */}
+        {/* 1. TOP PLAYER HEADER (safe-area top >= 24px)                      */}
+        {/*    Left: Collapse (v) | Center: Eyebrow + Subtitle | Right: Audio + Queue */}
         {/* ================================================================= */}
         <header
           ref={sheetHeaderRef}
@@ -799,672 +969,842 @@ export const Dossier360Sheet: React.FC<Dossier360SheetProps> = ({
           onTouchEnd={handleHeaderTouchEnd}
           onTouchCancel={handleHeaderTouchEnd}
           style={{
-            paddingTop:
-              'max(0.75rem, calc(env(safe-area-inset-top, 0px) + 0.5rem))',
+            paddingTop: 'max(env(safe-area-inset-top, 0px), 24px)',
           }}
-          className="relative z-20 w-full max-w-xl mx-auto px-4 pb-2 shrink-0 touch-none select-none"
+          className="relative z-30 w-full max-w-2xl mx-auto px-4 pb-2 shrink-0 touch-none select-none"
         >
-          {/* Subtle Drag Handle */}
-          <div className="flex justify-center pb-2">
-            <span className="w-9 h-1 rounded-full bg-[var(--text-muted)]/30" />
-          </div>
-
-          <div className="flex items-center justify-between gap-3">
-            {/* Left: Downward Collapse Button (ChevronDown) */}
+          <div className="flex items-center justify-between gap-2">
+            {/* Left: Collapse ChevronDown Button */}
             <button
               type="button"
               onClick={onCloseFullScreen}
               aria-label="Minimize to Mini Player"
               title="Minimize to Mini Player"
-              className="w-11 h-11 rounded-full kafal-elevated border border-[var(--border-hairline)] flex items-center justify-center shrink-0 cursor-pointer kafal-press"
-              style={{ color: dynamicTheme.primaryText }}
+              style={{
+                backgroundColor: palette.controlBg,
+                borderColor: palette.controlBorder,
+                color: palette.primaryText,
+              }}
+              className="w-11 h-11 rounded-full border flex items-center justify-center shrink-0 cursor-pointer kafal-press"
             >
               <ChevronDown className="w-5 h-5" />
             </button>
 
-            {/* Center: Segmented Pill Toggle switching cleanly between Audio (Default) and Video */}
-            <div
-              role="tablist"
-              aria-label="Audio or Video mode"
-              className="relative grid grid-cols-2 p-1 rounded-full border w-48 shrink-0 transition-colors duration-500"
-              style={{
-                backgroundColor: dynamicTheme.tabTrackBg,
-                borderColor: dynamicTheme.tabTrackBorder,
-              }}
-            >
-              <div
-                aria-hidden="true"
-                className={`absolute top-1 bottom-1 left-1 w-[calc(50%-4px)] rounded-full shadow-xs transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-                  !isVideoMode ? 'translate-x-0' : 'translate-x-full'
-                }`}
-                style={{
-                  backgroundColor: dynamicTheme.tabActiveBg,
-                  border: `1px solid ${dynamicTheme.tabActiveBorder}`,
-                }}
-              />
-              {(
-                [
-                  {
-                    mode: 'direct-audio' as const,
-                    label: 'Audio',
-                    icon: Headphones,
-                  },
-                  { mode: 'clean-embed' as const, label: 'Video', icon: Video },
-                ] as const
-              ).map(({ mode, label, icon: ModeIcon }) => {
-                const active = playbackMode === mode;
-                return (
-                  <button
-                    key={mode}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => onPlaybackModeChange(mode)}
-                    style={{
-                      color: active
-                        ? dynamicTheme.accentText
-                        : dynamicTheme.secondaryText,
-                    }}
-                    className="relative z-10 h-8 px-3 rounded-full text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer kafal-press"
-                  >
-                    <ModeIcon className="w-3.5 h-3.5 shrink-0" />
-                    <span>{label}</span>
-                  </button>
-                );
-              })}
+            {/* Center: Uppercase Glacier Eyebrow + Track Language & Single Subtitle */}
+            <div className="min-w-0 flex-1 text-center px-1">
+              <p
+                style={{ color: palette.glacier }}
+                className="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-[0.14em] leading-tight truncate"
+              >
+                KAFAL FM · STRICT LOCK
+              </p>
+              <p
+                style={{ color: palette.secondaryText }}
+                className="text-xs font-medium leading-snug truncate mt-0.5"
+              >
+                {headerSubtitle}
+              </p>
             </div>
 
-            {/* Right: Overflow Menu (MoreVertical) */}
-            <button
-              type="button"
-              onClick={() => setIsOptionsOpen(true)}
-              aria-label="More track options"
-              title="Sleep Timer, Share, Credits & Source"
-              style={{ color: dynamicTheme.primaryText }}
-              className="w-11 h-11 rounded-full kafal-elevated border border-[var(--border-hairline)] flex items-center justify-center shrink-0 cursor-pointer kafal-press"
-            >
-              <MoreVertical className="w-5 h-5" />
-            </button>
+            {/* Right: Audio Output / Speaker Icon & Queue / Menu Icon */}
+            <div className="relative flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setIsAudioOutputOpen((prev) => !prev)}
+                aria-label="Audio output and playback mode"
+                aria-expanded={isAudioOutputOpen}
+                title="Audio output & quality"
+                style={{
+                  backgroundColor:
+                    isAudioOutputOpen || isVideoMode
+                      ? palette.glacierSoftBg
+                      : palette.controlBg,
+                  borderColor:
+                    isAudioOutputOpen || isVideoMode
+                      ? palette.glacierSoftBorder
+                      : palette.controlBorder,
+                  color:
+                    isAudioOutputOpen || isVideoMode
+                      ? palette.glacier
+                      : palette.primaryText,
+                }}
+                className="w-11 h-11 rounded-full border flex items-center justify-center shrink-0 cursor-pointer kafal-press"
+              >
+                <Volume2 className="w-[18px] h-[18px]" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setIsAudioOutputOpen(false);
+                  setIsOptionsOpen(true);
+                }}
+                aria-label="Queue and track menu"
+                title="Queue & track options"
+                style={{
+                  backgroundColor: palette.controlBg,
+                  borderColor: palette.controlBorder,
+                  color: palette.primaryText,
+                }}
+                className="w-11 h-11 rounded-full border flex items-center justify-center shrink-0 cursor-pointer kafal-press"
+              >
+                <ListMusic className="w-[18px] h-[18px]" />
+              </button>
+
+              {/* Quick Audio Output Popover (Audio Disc / Video Mode / Lossless Quality) */}
+              <AnimatePresence>
+                {isAudioOutputOpen && (
+                  <motion.div
+                    initial={{ opacity: 0, y: -6, scale: 0.96 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: -6, scale: 0.96 }}
+                    transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+                    style={{
+                      backgroundColor: palette.sheetBg,
+                      borderColor: palette.sheetBorder,
+                      color: palette.primaryText,
+                    }}
+                    className="absolute right-0 top-13 w-64 rounded-2xl border p-3 shadow-2xl space-y-2.5 z-40"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span
+                        style={{ color: palette.glacier }}
+                        className="text-[11px] font-bold uppercase tracking-wider"
+                      >
+                        Audio Output
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setIsAudioOutputOpen(false)}
+                        aria-label="Close audio output menu"
+                        className="w-7 h-7 rounded-full flex items-center justify-center cursor-pointer"
+                        style={{ color: palette.secondaryText }}
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {(
+                        [
+                          {
+                            mode: 'direct-audio' as const,
+                            label: 'Vinyl Audio',
+                            icon: Headphones,
+                          },
+                          {
+                            mode: 'clean-embed' as const,
+                            label: 'Video',
+                            icon: Video,
+                          },
+                        ] as const
+                      ).map(({ mode, label, icon: ModeIcon }) => {
+                        const active = playbackMode === mode;
+                        return (
+                          <button
+                            key={mode}
+                            type="button"
+                            onClick={() => {
+                              onPlaybackModeChange(mode);
+                              setIsAudioOutputOpen(false);
+                            }}
+                            style={
+                              active
+                                ? {
+                                    backgroundColor: palette.glacier,
+                                    color: palette.glacierOnSolid,
+                                  }
+                                : {
+                                    backgroundColor: palette.controlBg,
+                                    color: palette.secondaryText,
+                                  }
+                            }
+                            className="min-h-[38px] px-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                          >
+                            <ModeIcon className="w-3.5 h-3.5 shrink-0" />
+                            <span>{label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div
+                      className="pt-2 border-t flex items-center justify-between gap-2"
+                      style={{ borderColor: palette.controlBorder }}
+                    >
+                      <span
+                        style={{ color: palette.secondaryText }}
+                        className="text-[11px] font-semibold"
+                      >
+                        Quality
+                      </span>
+                      <div className="flex items-center gap-1">
+                        {(['192kbps', '320kbps'] as const).map((q) => {
+                          const active = audioQuality === q;
+                          return (
+                            <button
+                              key={q}
+                              type="button"
+                              onClick={() => onSelectAudioQuality(q)}
+                              style={
+                                active
+                                  ? {
+                                      backgroundColor: palette.glacierSoftBg,
+                                      color: palette.glacier,
+                                      borderColor: palette.glacierSoftBorder,
+                                    }
+                                  : {
+                                      backgroundColor: palette.controlBg,
+                                      color: palette.secondaryText,
+                                      borderColor: 'transparent',
+                                    }
+                              }
+                              className="px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer"
+                            >
+                              {q === '320kbps' ? 'Lossless' : 'Standard'}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
           </div>
         </header>
 
         {/* ================================================================= */}
-        {/* SCROLLABLE BORDERLESS NOW PLAYING CANVAS                          */}
+        {/* MAIN SCROLLABLE EXPANDED NOW PLAYING STAGE + DOCKED QUEUE SHEET   */}
         {/* ================================================================= */}
         <div
           ref={sheetScrollRef}
-          className="relative z-10 flex-1 overflow-y-auto w-full max-w-xl mx-auto px-5 pt-2 space-y-6"
-          style={{
-            paddingBottom:
-              'max(8.5rem, calc(env(safe-area-inset-bottom, 0px) + 6.5rem))',
+          onClick={() => {
+            if (isAudioOutputOpen) setIsAudioOutputOpen(false);
           }}
+          className="relative z-10 flex-1 overflow-y-auto flex flex-col w-full max-w-2xl mx-auto"
         >
-          {/* =============================================================== */}
-          {/* 2. BORDERLESS HERO ARTWORK / VIDEO STAGE (No Boxy Outer Card)   */}
-          {/* =============================================================== */}
-          <div className="w-full flex flex-col items-center justify-center pt-1">
-            {/* In Video Mode: reserve the exact 16:9 slot aligned with the lifted single YouTube iframe */}
-            {isVideoMode && (
-              <div
-                ref={videoSlotRef}
-                aria-hidden="true"
-                className="w-full aspect-video rounded-[20px] bg-black/95 shadow-2xl overflow-hidden"
-              />
-            )}
-
-            {/* In Audio Mode (Default): Large, Crisp, Borderless 1:1 Rounded-Square (24px radius) Album Cover Artwork with Subtle Ken Burns Motion */}
-            {!isVideoMode && (
-              <div className="relative w-full max-w-[320px] sm:max-w-[350px] aspect-square mx-auto">
-                {/* Ambient Colored Glow Behind Artwork */}
-                <motion.div
+          {/* UPPER PLAYER HERO & CONTROLS */}
+          <div className="px-5 pt-2 pb-5 space-y-5 shrink-0">
+            {/* ============================================================= */}
+            {/* 2. SPINNING VINYL DISC ARTWORK (<SafeCoverImage>)              */}
+            {/* ============================================================= */}
+            <div className="w-full flex flex-col items-center justify-center py-1">
+              {isVideoMode ? (
+                <div
+                  ref={videoSlotRef}
                   aria-hidden="true"
-                  animate={
-                    isFullScreenOpen && isPlaying && !prefersReducedMotion
-                      ? {
-                          scale: [1, 1.07, 1],
-                          opacity: [0.82, 1, 0.82],
-                        }
-                      : { scale: 0.96, opacity: 0.65 }
-                  }
-                  transition={
-                    isFullScreenOpen && isPlaying && !prefersReducedMotion
-                      ? {
-                          duration: 14,
-                          ease: 'easeInOut',
-                          repeat: Infinity,
-                          repeatType: 'mirror',
-                        }
-                      : { duration: 0.7, ease: 'easeOut' }
-                  }
-                  className="pointer-events-none absolute -inset-3 rounded-[32px] blur-2xl transition-colors duration-700 will-change-transform"
-                  style={{ backgroundColor: dynamicTheme.artworkGlow }}
+                  className="w-full aspect-video rounded-[20px] bg-black/95 shadow-2xl overflow-hidden"
                 />
-                <motion.div
-                  animate={{
-                    scale: isPlaying ? 1 : 0.965,
-                  }}
-                  transition={{
-                    type: 'spring',
-                    stiffness: 240,
-                    damping: 26,
-                  }}
-                  className="relative w-full h-full rounded-[24px] overflow-hidden shadow-[0_24px_60px_-15px_rgba(0,0,0,0.45)] will-change-transform"
-                >
-                  <motion.div
-                    key={track.id}
-                    initial={{ scale: 1, x: '0%', y: '0%' }}
-                    animate={
-                      isFullScreenOpen && isPlaying && !prefersReducedMotion
-                        ? {
-                            scale: [1, 1.09, 1.045, 1.11, 1],
-                            x: ['0%', '-1.6%', '1.3%', '-0.9%', '0%'],
-                            y: ['0%', '-1.1%', '1.1%', '-1.4%', '0%'],
-                          }
-                        : {
-                            scale: 1,
-                            x: '0%',
-                            y: '0%',
-                          }
-                    }
-                    transition={
-                      isFullScreenOpen && isPlaying && !prefersReducedMotion
-                        ? {
-                            duration: 28,
-                            ease: 'easeInOut',
-                            repeat: Infinity,
-                            repeatType: 'mirror',
-                          }
-                        : {
-                            duration: 0.9,
-                            ease: [0.22, 1, 0.36, 1],
-                          }
-                    }
-                    className="w-full h-full will-change-transform"
+              ) : (
+                <div className="relative flex items-center justify-center">
+                  {/* Soft Radial Glacier-to-Copper Glow Halo */}
+                  <div
+                    aria-hidden="true"
+                    className={`pointer-events-none absolute -inset-7 rounded-full blur-2xl transition-opacity duration-500 ${
+                      isPlaying ? 'opacity-100 scale-100' : 'opacity-65 scale-95'
+                    }`}
+                    style={{ backgroundImage: palette.haloGradient }}
+                  />
+
+                  {/* Circular Spinning Vinyl Disc (228px-240px) */}
+                  <div
+                    className="relative w-[228px] h-[228px] sm:w-[240px] sm:h-[240px] rounded-full p-[3px] shadow-[0_20px_48px_-14px_rgba(13,27,36,0.5)]"
+                    style={{
+                      background:
+                        'linear-gradient(135deg, rgba(15,118,110,0.45) 0%, rgba(194,65,12,0.42) 100%)',
+                    }}
                   >
-                    <TrackArtwork
-                      trackId={track.id}
-                      videoId={track.youtubeId}
-                      thumbnailUrl={track.thumbnailUrl}
-                      region={track.region}
-                      alt={track.title}
-                      artist={track.artist}
-                      isActive={true}
-                      isPlaying={isPlaying}
-                      showEqualizer={false}
-                      className="w-full h-full rounded-[24px]"
-                      imgClassName="w-full h-full object-cover object-center"
-                    />
-                  </motion.div>
-                </motion.div>
-              </div>
-            )}
-          </div>
+                    <div
+                      className="relative w-full h-full rounded-full overflow-hidden animate-[spin_18s_linear_infinite] will-change-transform"
+                      style={{
+                        animationPlayState:
+                          isFullScreenOpen && isPlaying && !prefersReducedMotion
+                            ? 'running'
+                            : 'paused',
+                      }}
+                    >
+                      <SafeCoverImage
+                        trackId={track.id}
+                        videoId={track.youtubeId}
+                        src={track.thumbnailUrl}
+                        title={displayTrackTitle}
+                        artist={parsedEntities.primaryArtist}
+                        alt={displayTrackTitle}
+                        variant="hero"
+                        loading="eager"
+                        isActive={true}
+                        isPlaying={isPlaying}
+                        showEqualizer={false}
+                        className="w-full h-full rounded-full"
+                        imgClassName="w-full h-full object-cover object-center"
+                      />
 
-          {/* =============================================================== */}
-          {/* 3. TRACK HEADER, SECONDARY ACTION ROW & INTERACTIVE SCRUBBER    */}
-          {/* =============================================================== */}
-          <div className="space-y-4">
-            {/* Full-Width Track Metadata Column: Zero crowding from action buttons */}
-            <div className="min-w-0 w-full space-y-1.5">
-              <h2
-                style={{ color: dynamicTheme.primaryText }}
-                className="font-display text-xl sm:text-2xl font-extrabold tracking-tight leading-snug break-words"
-              >
-                {displayTrackTitle}
-              </h2>
+                      {/* Subtle Concentric Vinyl Grooves & Record Edge Ring */}
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-0 rounded-full ring-2 ring-inset ring-black/40"
+                        style={{
+                          backgroundImage:
+                            'repeating-radial-gradient(circle at center, rgba(13, 19, 24, 0) 0px, rgba(13, 19, 24, 0) 4px, rgba(13, 19, 24, 0.24) 5px, rgba(255, 255, 255, 0.07) 6px)',
+                        }}
+                      />
 
-              <div className="space-y-1">
+                      {/* Subtle Diagonal Vinyl Sheen */}
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-0 rounded-full"
+                        style={{
+                          backgroundImage:
+                            'linear-gradient(135deg, rgba(255,255,255,0.22) 0%, rgba(255,255,255,0) 36%, rgba(255,255,255,0.08) 68%, rgba(255,255,255,0) 100%)',
+                        }}
+                      />
+
+                      {/* Crisp White Center Label Ring with Copper Spindle Dot */}
+                      <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                        <div className="w-[86px] h-[86px] sm:w-[92px] sm:h-[92px] rounded-full bg-white/95 shadow-[0_4px_16px_rgba(0,0,0,0.38)] border-[3px] border-[#F8FAFC] flex flex-col items-center justify-center px-2 text-center select-none">
+                          <span className="text-[7px] font-extrabold uppercase tracking-[0.08em] text-[#0F172A]/80 truncate max-w-[70px] leading-tight">
+                            {vinylTopLabel}
+                          </span>
+
+                          {/* Copper Center Spindle Dot */}
+                          <span
+                            className="w-3.5 h-3.5 rounded-full my-1 shrink-0 flex items-center justify-center shadow-inner"
+                            style={{ backgroundColor: palette.copper }}
+                          >
+                            <span className="w-1 h-1 rounded-full bg-[#0D1318]" />
+                          </span>
+
+                          <span className="text-[7.5px] font-extrabold uppercase tracking-[0.04em] text-[#0F172A] truncate max-w-[70px] leading-tight">
+                            {vinylBottomLabel}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* ============================================================= */}
+            {/* 3. CENTERED TRACK INFO, 4-ICON ACTION ROW & WAVEFORM SCRUBBER */}
+            {/* ============================================================= */}
+            <div className="space-y-4">
+              {/* Centered Bold Track Title & Secondary Artist Name */}
+              <div className="text-center space-y-1 px-2">
+                <h2
+                  style={{ color: palette.primaryText }}
+                  className="font-display text-xl sm:text-2xl font-extrabold tracking-tight leading-snug break-words"
+                >
+                  {displayTrackTitle}
+                </h2>
                 <button
                   type="button"
                   onClick={() => {
                     if (onSelectArtist && primaryArtistInCatalog) {
                       onSelectArtist(primaryArtistProfile.id);
                     } else {
-                      handleSelectTab('biography');
+                      setActiveTab('biography');
                     }
                   }}
-                  style={{ color: dynamicTheme.accentText }}
-                  className="font-display text-sm sm:text-[15px] font-semibold hover:underline text-left leading-snug break-words block max-w-full cursor-pointer transition-colors duration-300"
+                  style={{ color: palette.secondaryText }}
+                  className="text-sm font-semibold hover:underline cursor-pointer leading-snug break-words"
                 >
                   {displayArtistSubtitle}
                 </button>
-
-                {languageYearLine && (
-                  <p
-                    style={{ color: dynamicTheme.secondaryText }}
-                    className="text-xs font-medium kafal-tabular leading-snug break-words"
-                  >
-                    {languageYearLine}
-                  </p>
-                )}
               </div>
-            </div>
 
-            {/* Dedicated Secondary Action Row: Spacious >=44px mobile touch targets (Like + Vault/Save) */}
-            <div className="flex items-center flex-wrap gap-2.5 pt-0.5">
-              <button
-                type="button"
-                onClick={handleHeartToggle}
-                aria-label={
-                  isFavorite
-                    ? 'Remove from Liked Vault'
-                    : 'Save to Liked Vault'
-                }
-                aria-pressed={isFavorite}
-                title={isFavorite ? 'Liked in Vault' : 'Save to Vault'}
-                style={
-                  isFavorite
-                    ? {
-                        backgroundColor: dynamicTheme.accentSoftBg,
-                        borderColor: dynamicTheme.accentSoftBorder,
-                        color: dynamicTheme.accentText,
-                      }
-                    : {
-                        color: dynamicTheme.primaryText,
-                      }
-                }
-                className={`min-h-[44px] px-4 rounded-full border text-xs font-bold inline-flex items-center justify-center gap-2 transition-colors duration-300 cursor-pointer kafal-press ${
-                  isFavorite
-                    ? 'shadow-xs'
-                    : 'kafal-elevated border-[var(--border-hairline)] hover:border-[var(--border-ink)]'
-                }`}
-              >
-                <PulsingHeartIcon
-                  key={track.id}
-                  isLiked={isFavorite}
-                  className="w-[17px] h-[17px]"
-                />
-                <span>{isFavorite ? 'Liked' : 'Like'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleVaultSaveClick}
-                aria-label={
-                  isSavedInVault ? 'Saved in Vault' : 'Save track to Vault'
-                }
-                aria-pressed={isSavedInVault}
-                title={isSavedInVault ? 'Saved in Vault' : 'Save to Vault'}
-                style={
-                  isSavedInVault
-                    ? {
-                        backgroundColor: dynamicTheme.accentSoftBg,
-                        borderColor: dynamicTheme.accentSoftBorder,
-                        color: dynamicTheme.accentText,
-                      }
-                    : {
-                        color: dynamicTheme.primaryText,
-                      }
-                }
-                className={`min-h-[44px] px-4 rounded-full border text-xs font-bold inline-flex items-center justify-center gap-2 transition-colors duration-300 cursor-pointer kafal-press ${
-                  isSavedInVault
-                    ? 'shadow-xs'
-                    : 'kafal-elevated border-[var(--border-hairline)] hover:border-[var(--border-ink)]'
-                }`}
-              >
-                {isSavedInVault ? (
-                  <BookmarkCheck className="w-[17px] h-[17px] shrink-0" />
-                ) : (
-                  <BookmarkPlus className="w-[17px] h-[17px] shrink-0" />
-                )}
-                <span>{isSavedInVault ? 'Saved' : 'Save'}</span>
-              </button>
-            </div>
-
-            {/* Full-Width Interactive Seek Slider (>=44px touch target & high contrast) */}
-            <div className="space-y-1">
-              <div className="relative h-11 flex items-center select-none touch-none">
-                <div
-                  className="w-full h-2 rounded-full ring-1 ring-inset ring-[var(--border-hairline)] overflow-hidden pointer-events-none"
-                  style={{ backgroundColor: dynamicTheme.progressTrackBg }}
-                >
-                  <div
-                    className="h-full rounded-full transition-[width,background-color] duration-150 ease-linear"
-                    style={{
-                      width: `${progressPct}%`,
-                      backgroundColor: dynamicTheme.accentSolid,
-                    }}
-                  />
-                </div>
-                <div
-                  aria-hidden="true"
-                  className={`pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-[18px] h-[18px] rounded-full bg-[var(--bg-card)] shadow-[0_2px_8px_rgba(0,0,0,0.28)] transition-transform ${
-                    dragTime !== null ? 'scale-125' : ''
-                  }`}
+              {/* 4-Icon Secondary Control Row: Copper Heart, Shuffle, Repeat, Music/Lyrics */}
+              <div className="flex items-center justify-center gap-5 sm:gap-7">
+                {/* 1. Solid Copper Liked Heart */}
+                <button
+                  type="button"
+                  onClick={handleHeartToggle}
+                  aria-label={
+                    isFavorite
+                      ? 'Remove from Liked Vault'
+                      : 'Save to Liked Vault'
+                  }
+                  aria-pressed={isFavorite}
+                  title={isFavorite ? 'Liked' : 'Like'}
                   style={{
-                    left: `${progressPct}%`,
-                    border: `3px solid ${dynamicTheme.accentSolid}`,
+                    color: isFavorite ? palette.copper : palette.secondaryText,
+                    backgroundColor: isFavorite
+                      ? palette.copperSoftBg
+                      : 'transparent',
                   }}
-                />
-                <input
-                  type="range"
-                  aria-label="Seek track position"
-                  min={0}
-                  max={effectiveDuration}
-                  step={0.5}
-                  value={displayTime}
-                  onChange={(e) => {
-                    const next = Number(e.target.value);
-                    setDragTime(next);
+                  className="w-11 h-11 rounded-full flex items-center justify-center transition-colors cursor-pointer kafal-press"
+                >
+                  <PulsingHeartIcon
+                    key={track.id}
+                    isLiked={isFavorite}
+                    className="w-5 h-5"
+                  />
+                </button>
+
+                {/* 2. Shuffle */}
+                <button
+                  type="button"
+                  onClick={onToggleShuffle}
+                  aria-label={isShuffle ? 'Disable shuffle' : 'Enable shuffle'}
+                  aria-pressed={isShuffle}
+                  title={isShuffle ? 'Shuffle: On' : 'Shuffle: Off'}
+                  style={{
+                    color: isShuffle ? palette.glacier : palette.secondaryText,
+                    backgroundColor: isShuffle
+                      ? palette.glacierSoftBg
+                      : 'transparent',
                   }}
-                  onPointerUp={(e) => {
-                    const next = Number(e.currentTarget.value);
-                    commitSeekPosition(next);
+                  className="relative w-11 h-11 rounded-full flex items-center justify-center transition-colors cursor-pointer kafal-press"
+                >
+                  <Shuffle className="w-[19px] h-[19px]" />
+                </button>
+
+                {/* 3. Repeat */}
+                <button
+                  type="button"
+                  onClick={handleRepeatButtonClick}
+                  aria-label={`Repeat mode: ${
+                    effectiveRepeatMode === 'off'
+                      ? 'Off'
+                      : effectiveRepeatMode === 'all'
+                        ? 'Repeat All'
+                        : 'Repeat One'
+                  }`}
+                  aria-pressed={effectiveRepeatMode !== 'off'}
+                  title={
+                    effectiveRepeatMode === 'off'
+                      ? 'Repeat: Off'
+                      : effectiveRepeatMode === 'all'
+                        ? 'Repeat: All'
+                        : 'Repeat: One'
+                  }
+                  style={{
+                    color:
+                      effectiveRepeatMode !== 'off'
+                        ? palette.glacier
+                        : palette.secondaryText,
+                    backgroundColor:
+                      effectiveRepeatMode !== 'off'
+                        ? palette.glacierSoftBg
+                        : 'transparent',
                   }}
-                  onKeyUp={(e) => {
-                    if (
-                      e.key === 'ArrowLeft' ||
-                      e.key === 'ArrowRight' ||
-                      e.key === 'Home' ||
-                      e.key === 'End'
-                    ) {
-                      commitSeekPosition(Number(e.currentTarget.value));
-                    }
+                  className="relative w-11 h-11 rounded-full flex items-center justify-center transition-colors cursor-pointer kafal-press"
+                >
+                  {effectiveRepeatMode === 'one' ? (
+                    <Repeat1 className="w-[19px] h-[19px]" />
+                  ) : (
+                    <Repeat className="w-[19px] h-[19px]" />
+                  )}
+                </button>
+
+                {/* 4. Music-Note / Lyrics Icon */}
+                <button
+                  type="button"
+                  onClick={() => setIsLyricsOpen((prev) => !prev)}
+                  aria-label={isLyricsOpen ? 'Hide lyrics and notes' : 'Show lyrics and notes'}
+                  aria-pressed={isLyricsOpen}
+                  title="Lyrics & Cultural Notes"
+                  style={{
+                    color: isLyricsOpen ? palette.glacier : palette.secondaryText,
+                    backgroundColor: isLyricsOpen
+                      ? palette.glacierSoftBg
+                      : 'transparent',
                   }}
-                  onBlur={() => {
-                    if (dragTime !== null) {
-                      commitSeekPosition(dragTime);
-                    }
-                  }}
-                  className="absolute inset-0 w-full h-full opacity-0 cursor-pointer m-0"
-                />
+                  className="w-11 h-11 rounded-full flex items-center justify-center transition-colors cursor-pointer kafal-press"
+                >
+                  <Music className="w-[19px] h-[19px]" />
+                </button>
               </div>
 
-              <div
-                style={{ color: dynamicTheme.secondaryText }}
-                className="flex items-center justify-between text-xs font-semibold kafal-tabular -mt-1.5"
-              >
-                <span>{formatTime(displayTime)}</span>
-                <span>{formatTime(effectiveDuration)}</span>
-              </div>
-            </div>
-          </div>
-
-          {/* =============================================================== */}
-          {/* 4. BALANCED 5-BUTTON TRANSPORT ROW                              */}
-          {/*    (Shuffle | Previous | Play/Pause | Next | Repeat)            */}
-          {/* =============================================================== */}
-          <div className="flex items-center justify-between px-2">
-            {/* 1. Shuffle Toggle (with active indicator dot) */}
-            <button
-              type="button"
-              onClick={onToggleShuffle}
-              aria-label={isShuffle ? 'Disable shuffle' : 'Enable shuffle'}
-              aria-pressed={isShuffle}
-              title={isShuffle ? 'Shuffle: On' : 'Shuffle: Off'}
-              style={
-                isShuffle
-                  ? {
-                      color: dynamicTheme.accentText,
-                      backgroundColor: dynamicTheme.accentSoftBg,
-                    }
-                  : {
-                      color: dynamicTheme.secondaryText,
-                    }
-              }
-              className="relative w-11 h-11 rounded-full flex items-center justify-center transition-colors duration-300 cursor-pointer kafal-press"
-            >
-              <Shuffle className="w-5 h-5" />
-              {isShuffle && (
-                <span
-                  aria-hidden="true"
-                  className="absolute bottom-1.5 w-1.5 h-1.5 rounded-full"
-                  style={{ backgroundColor: dynamicTheme.accentSolid }}
-                />
-              )}
-            </button>
-
-            {/* 2. Previous Track */}
-            <button
-              type="button"
-              onClick={onPrev}
-              aria-label="Previous Track"
-              title="Previous Track"
-              style={{ color: dynamicTheme.primaryText }}
-              className="w-12 h-12 rounded-full kafal-elevated border border-[var(--border-hairline)] flex items-center justify-center cursor-pointer kafal-press"
-            >
-              <SkipBack className="w-5 h-5 fill-current" />
-            </button>
-
-            {/* 3. Primary Play / Pause (Prominent Circular Dynamic Accent Button) */}
-            <button
-              type="button"
-              onClick={onPlayPause}
-              aria-label={isPlaying ? 'Pause' : 'Play'}
-              title={isPlaying ? 'Pause' : 'Play'}
-              style={{
-                backgroundColor: dynamicTheme.accentSolid,
-                color: dynamicTheme.accentOnSolid,
-                boxShadow: dynamicTheme.accentShadow,
-              }}
-              className="w-16 h-16 rounded-full flex items-center justify-center transition-colors duration-500 cursor-pointer kafal-press"
-            >
-              {isPlaying ? (
-                <Pause className="w-7 h-7 fill-current" />
-              ) : (
-                <Play className="w-7 h-7 fill-current ml-0.5" />
-              )}
-            </button>
-
-            {/* 4. Next Track */}
-            <button
-              type="button"
-              onClick={onNext}
-              aria-label="Next Track"
-              title="Next Track"
-              style={{ color: dynamicTheme.primaryText }}
-              className="w-12 h-12 rounded-full kafal-elevated border border-[var(--border-hairline)] flex items-center justify-center cursor-pointer kafal-press"
-            >
-              <SkipForward className="w-5 h-5 fill-current" />
-            </button>
-
-            {/* 5. Repeat Toggle (Off -> Repeat All -> Repeat One) */}
-            <button
-              type="button"
-              onClick={handleRepeatButtonClick}
-              aria-label={`Repeat mode: ${
-                effectiveRepeatMode === 'off'
-                  ? 'Off'
-                  : effectiveRepeatMode === 'all'
-                    ? 'Repeat All'
-                    : 'Repeat One'
-              }`}
-              title={
-                effectiveRepeatMode === 'off'
-                  ? 'Repeat: Off (tap for Repeat All)'
-                  : effectiveRepeatMode === 'all'
-                    ? 'Repeat: All (tap for Repeat One)'
-                    : 'Repeat: One (tap to turn off)'
-              }
-              style={
-                effectiveRepeatMode !== 'off'
-                  ? {
-                      color: dynamicTheme.accentText,
-                      backgroundColor: dynamicTheme.accentSoftBg,
-                    }
-                  : {
-                      color: dynamicTheme.secondaryText,
-                    }
-              }
-              className="relative w-11 h-11 rounded-full flex items-center justify-center transition-colors duration-300 cursor-pointer kafal-press"
-            >
-              {effectiveRepeatMode === 'one' ? (
-                <Repeat1 className="w-5 h-5" />
-              ) : (
-                <Repeat className="w-5 h-5" />
-              )}
-              {effectiveRepeatMode !== 'off' && (
-                <span
-                  aria-hidden="true"
-                  className="absolute bottom-1.5 w-1.5 h-1.5 rounded-full"
-                  style={{ backgroundColor: dynamicTheme.accentSolid }}
-                />
-              )}
-            </button>
-          </div>
-
-          {/* =============================================================== */}
-          {/* 5. EQUAL-WIDTH 2-TAB PILL BAR (Up Next | Artist)                */}
-          {/* =============================================================== */}
-          <div ref={tabsAnchorRef} className="pt-1 space-y-4">
-            <div
-              role="tablist"
-              aria-label="Now Playing sections"
-              style={{
-                backgroundColor: dynamicTheme.tabTrackBg,
-                borderColor: dynamicTheme.tabTrackBorder,
-              }}
-              className="relative grid grid-cols-2 p-1 rounded-full border transition-colors duration-500"
-            >
-              {/* Single uniform elevated active pill across Light & Dark themes */}
-              <div
-                aria-hidden="true"
-                className="absolute top-1 bottom-1 left-1 w-[calc((100%-8px)/2)] rounded-full transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
-                style={{
-                  transform: `translateX(${activeTabIndex * 100}%)`,
-                  backgroundColor: dynamicTheme.tabActiveBg,
-                  border: `1px solid ${dynamicTheme.tabActiveBorder}`,
-                  boxShadow: isDark
-                    ? '0 2px 10px rgba(0, 0, 0, 0.38)'
-                    : '0 2px 8px rgba(12, 27, 36, 0.10)',
-                }}
-              />
-
-              {TAB_ITEMS.map((tab) => {
-                const Icon = tab.icon;
-                const active = activeTab === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    id={`now-playing-tab-${tab.id}`}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    aria-controls={`now-playing-panel-${tab.id}`}
-                    onClick={() => handleSelectTab(tab.id)}
+              {/* Expandable Lyrics & Cultural Story Drawer when Music-Note Icon is Active */}
+              <AnimatePresence>
+                {isLyricsOpen && (
+                  <motion.div
+                    initial={{ opacity: 0, y: -6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -6 }}
+                    transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
                     style={{
-                      color: active
-                        ? dynamicTheme.primaryText
-                        : dynamicTheme.secondaryText,
+                      backgroundColor: palette.sheetBg,
+                      borderColor: palette.glacierSoftBorder,
                     }}
-                    className="relative z-10 min-h-[44px] w-full flex items-center justify-center gap-2 py-2.5 px-3 rounded-full text-xs sm:text-[13px] font-bold whitespace-nowrap transition-colors cursor-pointer kafal-press"
+                    className="rounded-2xl border p-4 space-y-2.5 text-left shadow-sm"
                   >
-                    <span
-                      style={active ? { color: dynamicTheme.accentText } : undefined}
-                      className="inline-flex items-center justify-center shrink-0 transition-colors duration-300"
-                    >
-                      <Icon className="w-4 h-4 shrink-0" />
-                    </span>
-                    <span>{tab.label}</span>
-                  </button>
-                );
-              })}
+                    <div className="flex items-center justify-between">
+                      <span
+                        style={{ color: palette.glacier }}
+                        className="text-[11px] font-bold uppercase tracking-[0.1em]"
+                      >
+                        Lyrics &amp; Notes
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setIsLyricsOpen(false)}
+                        aria-label="Close lyrics"
+                        style={{ color: palette.secondaryText }}
+                        className="w-7 h-7 rounded-full flex items-center justify-center cursor-pointer"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    {hasLyricsLines ? (
+                      <div className="max-h-44 overflow-y-auto space-y-2 pr-1">
+                        {(track.lyrics?.devanagari?.length
+                          ? track.lyrics.devanagari
+                          : track.lyrics?.romanized || []
+                        ).map((line, idx) => (
+                          <div key={`${idx}-${line.slice(0, 12)}`} className="space-y-0.5">
+                            <p
+                              style={{ color: palette.primaryText }}
+                              className="text-xs font-semibold leading-relaxed"
+                            >
+                              {line}
+                            </p>
+                            {track.lyrics?.romanized?.[idx] &&
+                              track.lyrics.devanagari?.length > 0 && (
+                                <p
+                                  style={{ color: palette.secondaryText }}
+                                  className="text-[11px] leading-snug"
+                                >
+                                  {track.lyrics.romanized[idx]}
+                                </p>
+                              )}
+                            {track.lyrics?.meaning?.[idx] && (
+                              <p
+                                style={{ color: palette.mutedText }}
+                                className="text-[11px] italic leading-snug"
+                              >
+                                {track.lyrics.meaning[idx]}
+                              </p>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <p
+                        style={{ color: palette.secondaryText }}
+                        className="text-xs leading-relaxed"
+                      >
+                        {cleanGenuineText(track.culturalNote) ||
+                          `${displayTrackTitle} by ${displayArtistSubtitle}${
+                            !isUnmappedLanguage ? ` (${trackLangLabel})` : ''
+                          }.`}
+                      </p>
+                    )}
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
+              {/* Interactive Vertical-Bar Waveform Scrubber (40 Bars + Flanking Times) */}
+              <div className="flex items-center gap-3 pt-1">
+                <span
+                  style={{ color: palette.secondaryText }}
+                  className="text-xs font-semibold kafal-tabular w-10 text-left shrink-0"
+                >
+                  {formatTime(displayTime)}
+                </span>
+
+                <div
+                  ref={waveformRef}
+                  role="slider"
+                  tabIndex={0}
+                  aria-label="Seek track position"
+                  aria-valuemin={0}
+                  aria-valuemax={Math.round(effectiveDuration)}
+                  aria-valuenow={Math.round(displayTime)}
+                  aria-valuetext={`${formatTime(displayTime)} of ${formatTime(effectiveDuration)}`}
+                  onPointerDown={handleWaveformPointerDown}
+                  onPointerMove={handleWaveformPointerMove}
+                  onPointerUp={handleWaveformPointerUp}
+                  onPointerCancel={handleWaveformPointerUp}
+                  onKeyDown={handleWaveformKeyDown}
+                  className="flex-1 min-h-[44px] flex items-center justify-between gap-[3px] select-none touch-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F766E] rounded-lg px-0.5"
+                >
+                  {waveformHeights.map((heightPct, idx) => {
+                    const isPlayed = idx < playedBarCount;
+                    const playedGradientPosition =
+                      playedBarCount <= 1
+                        ? 0
+                        : idx / Math.max(1, playedBarCount - 1);
+                    const barColor = isPlayed
+                      ? lerpRgb(
+                          palette.glacierRgb,
+                          palette.copperRgb,
+                          playedGradientPosition
+                        )
+                      : palette.unplayedBar;
+
+                    return (
+                      <span
+                        key={idx}
+                        aria-hidden="true"
+                        className="flex-1 max-w-[4px] rounded-full transition-colors duration-150"
+                        style={{
+                          height: `${Math.round((heightPct / 100) * 34)}px`,
+                          backgroundColor: barColor,
+                        }}
+                      />
+                    );
+                  })}
+                </div>
+
+                <span
+                  style={{ color: palette.secondaryText }}
+                  className="text-xs font-semibold kafal-tabular w-10 text-right shrink-0"
+                >
+                  {formatTime(effectiveDuration)}
+                </span>
+              </div>
             </div>
 
             {/* ============================================================= */}
-            {/* TAB 1: UP NEXT QUEUE & MIX                                    */}
+            {/* 4A. CENTERED PRIMARY TRANSPORT CONTROLS (Prev | 64px Copper Play | Next) */}
             {/* ============================================================= */}
+            <div className="flex items-center justify-center gap-7 pt-1">
+              <button
+                type="button"
+                onClick={onPrev}
+                aria-label="Previous Track"
+                title="Previous Track"
+                style={{
+                  backgroundColor: palette.controlBg,
+                  borderColor: palette.controlBorder,
+                  color: palette.primaryText,
+                }}
+                className="w-12 h-12 rounded-full border flex items-center justify-center cursor-pointer kafal-press"
+              >
+                <SkipBack className="w-5 h-5 fill-current" />
+              </button>
+
+              <button
+                type="button"
+                onClick={onPlayPause}
+                aria-label={isPlaying ? 'Pause' : 'Play'}
+                title={isPlaying ? 'Pause' : 'Play'}
+                style={{
+                  backgroundColor: palette.copper,
+                  color: palette.copperOnSolid,
+                  boxShadow: palette.playShadow,
+                }}
+                className="w-16 h-16 rounded-full flex items-center justify-center transition-transform cursor-pointer kafal-press"
+              >
+                {isPlaying ? (
+                  <Pause className="w-7 h-7 fill-current" />
+                ) : (
+                  <Play className="w-7 h-7 fill-current ml-0.5" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={onNext}
+                aria-label="Next Track"
+                title="Next Track"
+                style={{
+                  backgroundColor: palette.controlBg,
+                  borderColor: palette.controlBorder,
+                  color: palette.primaryText,
+                }}
+                className="w-12 h-12 rounded-full border flex items-center justify-center cursor-pointer kafal-press"
+              >
+                <SkipForward className="w-5 h-5 fill-current" />
+              </button>
+            </div>
+          </div>
+
+          {/* =============================================================== */}
+          {/* 4B. BOTTOM DOCKED TWO-TAB STRICT QUEUE SHEET                    */}
+          {/*     Tabs: Up Next (Strict Queue) | Artist + [Language] Only     */}
+          {/* =============================================================== */}
+          <section
+            aria-label="Playback queue and artist details"
+            style={{
+              backgroundColor: palette.sheetBg,
+              borderColor: palette.sheetBorder,
+              paddingBottom:
+                'max(1.25rem, calc(env(safe-area-inset-bottom, 0px) + 0.75rem))',
+            }}
+            className="flex-1 rounded-t-[28px] border-t px-4 pt-4 space-y-3.5 shadow-[0_-10px_32px_-14px_rgba(13,27,36,0.14)]"
+          >
+            {/* Top Sheet Header: Pill Tabs + Right-Aligned [Active Language] Only */}
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div
+                role="tablist"
+                aria-label="Now Playing sheet tabs"
+                className="flex items-center gap-1.5"
+              >
+                <button
+                  id="now-playing-tab-queue"
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'queue'}
+                  aria-controls="now-playing-panel-queue"
+                  onClick={() => setActiveTab('queue')}
+                  style={
+                    activeTab === 'queue'
+                      ? {
+                          backgroundColor: palette.glacier,
+                          color: palette.glacierOnSolid,
+                        }
+                      : {
+                          backgroundColor: palette.tabTrackBg,
+                          color: palette.secondaryText,
+                        }
+                  }
+                  className="min-h-[38px] px-3.5 rounded-full text-xs font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer kafal-press"
+                >
+                  Up Next (Strict Queue)
+                </button>
+
+                <button
+                  id="now-playing-tab-biography"
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'biography'}
+                  aria-controls="now-playing-panel-biography"
+                  onClick={() => setActiveTab('biography')}
+                  style={
+                    activeTab === 'biography'
+                      ? {
+                          backgroundColor: palette.glacier,
+                          color: palette.glacierOnSolid,
+                        }
+                      : {
+                          backgroundColor: palette.tabTrackBg,
+                          color: palette.secondaryText,
+                        }
+                  }
+                  className="min-h-[38px] px-3.5 rounded-full text-xs font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer kafal-press"
+                >
+                  Artist
+                </button>
+              </div>
+
+              <span
+                style={{ color: palette.glacier }}
+                className="text-xs font-bold whitespace-nowrap shrink-0"
+              >
+                {activeLanguageLabel}
+              </span>
+            </div>
+
+            {/* TAB 1: UP NEXT (STRICT QUEUE) */}
             {activeTab === 'queue' && (
               <div
                 key="queue"
                 role="tabpanel"
                 id="now-playing-panel-queue"
                 aria-labelledby="now-playing-tab-queue"
-                className="space-y-3.5 animate-fade-in-up pb-6"
+                className="space-y-2.5 animate-fade-in-up"
               >
-                {/* Track Radio / Mix Card */}
-                <div className="p-4 rounded-2xl kafal-card space-y-3">
-                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <div
-                        style={{ color: dynamicTheme.accentText }}
-                        className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.09em] transition-colors duration-300"
+                {/* Currently Playing Track Card (Glacier Tint + Circular Badge + Playing Status) */}
+                <button
+                  type="button"
+                  onClick={onPlayPause}
+                  style={{
+                    backgroundColor: palette.glacierSoftBg,
+                    borderColor: palette.glacierSoftBorder,
+                  }}
+                  className="w-full min-h-[64px] rounded-2xl border px-3 py-2.5 flex items-center justify-between gap-3 text-left cursor-pointer kafal-press"
+                >
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
+                    <SafeCoverImage
+                      trackId={track.id}
+                      videoId={track.youtubeId}
+                      src={track.thumbnailUrl}
+                      title={displayTrackTitle}
+                      artist={parsedEntities.primaryArtist}
+                      alt={displayTrackTitle}
+                      variant="tile"
+                      isActive={true}
+                      isPlaying={isPlaying}
+                      showEqualizer={false}
+                      className="w-11 h-11 rounded-full shrink-0 border border-white/25"
+                      imgClassName="w-full h-full object-cover object-center"
+                    />
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <p
+                        style={{ color: palette.primaryText }}
+                        className="font-display text-[13.5px] font-bold leading-snug truncate"
                       >
-                        <Wand2 className="w-3.5 h-3.5 shrink-0" />
-                        <span className="break-words">
-                          {matchingActiveMix
-                            ? suggestedMixPreview.isPahadiMix
-                              ? 'Active Pahadi Mix'
-                              : 'Active Track Radio Mix'
-                            : suggestedMixPreview.badgeLabel}
-                        </span>
-                      </div>
-                      <p className="font-display text-sm font-extrabold kafal-text-primary leading-snug break-words">
-                        {suggestedMixPreview.title}
+                        {displayTrackTitle}
                       </p>
-                      <p className="text-xs kafal-text-secondary leading-snug break-words">
-                        {suggestedMixPreview.subtitle}
-                      </p>
-                    </div>
-
-                    <div className="flex items-center gap-2 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => onGeneratePahadiMix(true)}
-                        style={{
-                          backgroundColor: dynamicTheme.accentSolid,
-                          color: dynamicTheme.accentOnSolid,
-                        }}
-                        className="min-h-[40px] px-3.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer kafal-press whitespace-nowrap transition-colors duration-300 shadow-xs"
+                      <p
+                        style={{ color: palette.secondaryText }}
+                        className="text-xs leading-snug truncate"
                       >
-                        {matchingActiveMix ? (
-                          <RefreshCw className="w-3.5 h-3.5" />
-                        ) : (
-                          <Play className="w-3.5 h-3.5 fill-current" />
-                        )}
-                        <span>{matchingActiveMix ? 'Refresh' : 'Play Mix'}</span>
-                      </button>
-                      {matchingActiveMix && (
-                        <button
-                          type="button"
-                          onClick={onClearPahadiMix}
-                          className="min-h-[40px] px-3 rounded-xl kafal-elevated border border-[var(--border-hairline)] text-xs font-semibold kafal-text-secondary hover:kafal-text-primary cursor-pointer kafal-press"
-                        >
-                          Clear
-                        </button>
-                      )}
+                        {displayArtistSubtitle}
+                      </p>
                     </div>
                   </div>
-                </div>
 
-                <div className="flex items-center justify-between px-1">
-                  <h4 className="font-display text-[11px] font-bold uppercase tracking-[0.09em] kafal-text-secondary kafal-tabular">
-                    {isWrappingToStart
-                      ? `Up Next · Wraps to Start (${displayedUpNextEntries.length})`
-                      : `Up Next · ${trackLangLabel} Queue (${displayedUpNextEntries.length})`}
-                  </h4>
-                  {activeQueue.length > 0 && safeQueueIndex >= 0 && (
-                    <span className="text-[11px] font-semibold kafal-text-secondary kafal-tabular">
-                      {safeQueueIndex + 1} / {activeQueue.length}
-                    </span>
-                  )}
-                </div>
+                  <span
+                    style={{ color: palette.glacier }}
+                    className="inline-flex items-center gap-1.5 text-xs font-bold whitespace-nowrap shrink-0"
+                  >
+                    {isPlaying && (
+                      <span className="flex items-end gap-[2px] h-3" aria-hidden="true">
+                        <span
+                          className="w-[2.5px] h-full rounded-full animate-eq-1"
+                          style={{ backgroundColor: palette.glacier }}
+                        />
+                        <span
+                          className="w-[2.5px] h-full rounded-full animate-eq-2"
+                          style={{ backgroundColor: palette.glacier }}
+                        />
+                        <span
+                          className="w-[2.5px] h-full rounded-full animate-eq-3"
+                          style={{ backgroundColor: palette.glacier }}
+                        />
+                      </span>
+                    )}
+                    <span>{isPlaying ? 'Playing' : 'Paused'}</span>
+                  </span>
+                </button>
 
+                {/* Upcoming Tracks in activeQueue */}
                 {displayedUpNextEntries.length === 0 ? (
-                  <div className="kafal-card rounded-2xl p-5 text-center space-y-1.5">
-                    <p className="text-xs font-bold kafal-text-primary">
-                      Playing in {trackLangLabel} queue
-                    </p>
-                    <p className="text-xs kafal-text-secondary">
-                      Tap Play Mix above or browse Explore to add more {trackLangLabel} tracks.
-                    </p>
+                  <div
+                    style={{
+                      backgroundColor: palette.cardBg,
+                      borderColor: palette.sheetBorder,
+                    }}
+                    className="rounded-2xl border p-4 flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <p
+                        style={{ color: palette.primaryText }}
+                        className="text-xs font-bold"
+                      >
+                        Single track in {activeLanguageLabel}
+                      </p>
+                      <p
+                        style={{ color: palette.secondaryText }}
+                        className="text-[11px]"
+                      >
+                        Generate a strict {trackLangLabel} mix or pick more songs from Explore.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onGeneratePahadiMix(true)}
+                      style={{
+                        backgroundColor: palette.glacier,
+                        color: palette.glacierOnSolid,
+                      }}
+                      className="min-h-[38px] px-3.5 rounded-xl text-xs font-bold flex items-center gap-1.5 shrink-0 cursor-pointer kafal-press"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>Play Mix</span>
+                    </button>
                   </div>
                 ) : (
-                  <div className="kafal-card rounded-2xl overflow-hidden divide-y divide-[var(--border-hairline)]">
-                    {displayedUpNextEntries.map(({ track: qt, queueIndex }, i) => {
+                  <div className="space-y-1.5">
+                    {displayedUpNextEntries.map(({ track: qt, queueIndex }) => {
                       const qtParsed = parseTrackEntities(qt);
-                      const qtLang = getTrackLanguageLabel(qt);
-                      const qtYear = cleanMeta(qt.releaseYear);
-                      const showLang =
-                        qtLang &&
-                        !/^(independent|unknown|unmapped|global)$/i.test(qtLang);
-                      const qtMetaLine = [
-                        qtParsed.displayArtistLine,
-                        showLang ? qtLang : '',
-                        qtYear,
-                      ]
-                        .filter(Boolean)
-                        .join(' · ');
+                      const qtDuration = formatTime(qt.durationSeconds || 210);
                       return (
                         <button
                           key={`${qt.id}-${queueIndex}`}
@@ -1476,33 +1816,45 @@ export const Dossier360Sheet: React.FC<Dossier360SheetProps> = ({
                               onSelectTrack(qt);
                             }
                           }}
-                          className="w-full min-h-[60px] flex items-center gap-3 p-3 text-left hover:bg-[var(--bg-elevated)]/70 transition-colors cursor-pointer kafal-press"
+                          style={{
+                            borderColor: palette.sheetBorder,
+                          }}
+                          className="w-full min-h-[58px] rounded-2xl px-3 py-2 flex items-center justify-between gap-3 text-left hover:bg-[var(--bg-elevated)]/60 transition-colors cursor-pointer kafal-press"
                         >
-                          <div className="flex items-center gap-2 shrink-0">
-                            <span className="w-5 text-[11px] font-semibold kafal-text-secondary text-right kafal-tabular">
-                              {i + 1}
-                            </span>
-                            <TrackArtwork
+                          <div className="flex items-center gap-3 min-w-0 flex-1">
+                            <SafeCoverImage
                               trackId={qt.id}
                               videoId={qt.youtubeId}
-                              thumbnailUrl={qt.thumbnailUrl}
-                              region={qt.region}
-                              alt={qtParsed.cleanTitle}
+                              src={qt.thumbnailUrl}
+                              title={qtParsed.cleanTitle}
                               artist={qtParsed.primaryArtist}
-                              className="w-11 h-11 rounded-xl shrink-0 border border-[var(--border-hairline)]"
+                              alt={qtParsed.cleanTitle}
+                              variant="tile"
+                              className="w-10 h-10 rounded-full shrink-0 border border-[var(--border-hairline)]"
+                              imgClassName="w-full h-full object-cover object-center"
                             />
+                            <div className="min-w-0 flex-1 space-y-0.5">
+                              <p
+                                style={{ color: palette.primaryText }}
+                                className="font-display text-[13px] font-bold leading-snug truncate"
+                              >
+                                {qtParsed.cleanTitle}
+                              </p>
+                              <p
+                                style={{ color: palette.secondaryText }}
+                                className="text-xs leading-snug truncate"
+                              >
+                                {qtParsed.displayArtistLine}
+                              </p>
+                            </div>
                           </div>
 
-                          <div className="min-w-0 flex-1 space-y-0.5">
-                            <p className="font-display text-[13px] font-bold kafal-text-primary leading-snug truncate">
-                              {qtParsed.cleanTitle}
-                            </p>
-                            {qtMetaLine && (
-                              <p className="text-xs kafal-text-secondary leading-snug truncate kafal-tabular">
-                                {qtMetaLine}
-                              </p>
-                            )}
-                          </div>
+                          <span
+                            style={{ color: palette.secondaryText }}
+                            className="text-xs font-semibold kafal-tabular shrink-0"
+                          >
+                            {qtDuration}
+                          </span>
                         </button>
                       );
                     })}
@@ -1511,409 +1863,466 @@ export const Dossier360Sheet: React.FC<Dossier360SheetProps> = ({
               </div>
             )}
 
-            {/* ============================================================= */}
-            {/* TAB 3: ARTIST BIO, HIGHLIGHTS & QUICK-PLAY TOP TRACKS         */}
-            {/* ============================================================= */}
-            {activeTab === 'biography' && (() => {
-              // Build strictly genuine, non-duplicated artist stat items (omit empty/placeholder metrics)
-              const genuineStats: Array<{ label: string; value: string }> = [];
-              if (primaryExtendedMeta?.monthlyListeners) {
-                genuineStats.push({
-                  label: 'Monthly Listeners',
-                  value: primaryExtendedMeta.monthlyListeners,
-                });
-              }
-              if (artistCatalogTracks.length > 0) {
-                genuineStats.push({
-                  label: 'In Catalog',
-                  value: `${artistCatalogTracks.length} ${
-                    artistCatalogTracks.length === 1 ? 'Track' : 'Tracks'
-                  }`,
-                });
-              }
-              if (distinctPrimaryStyle) {
-                genuineStats.push({
-                  label: 'Primary Style',
-                  value: distinctPrimaryStyle,
-                });
-              } else if (!isUnmappedLanguage) {
-                genuineStats.push({
-                  label: 'Language',
-                  value: trackLangLabel,
-                });
-              }
+            {/* TAB 2: ARTIST BIOGRAPHY, CREDITS & CATALOG */}
+            {activeTab === 'biography' &&
+              (() => {
+                const genuineStats: Array<{ label: string; value: string }> = [];
+                if (primaryExtendedMeta?.monthlyListeners) {
+                  genuineStats.push({
+                    label: 'Monthly Listeners',
+                    value: primaryExtendedMeta.monthlyListeners,
+                  });
+                }
+                if (artistCatalogTracks.length > 0) {
+                  genuineStats.push({
+                    label: 'In Catalog',
+                    value: `${artistCatalogTracks.length} ${
+                      artistCatalogTracks.length === 1 ? 'Track' : 'Tracks'
+                    }`,
+                  });
+                }
+                if (distinctPrimaryStyle) {
+                  genuineStats.push({
+                    label: 'Primary Style',
+                    value: distinctPrimaryStyle,
+                  });
+                } else if (!isUnmappedLanguage) {
+                  genuineStats.push({
+                    label: 'Language',
+                    value: trackLangLabel,
+                  });
+                }
 
-              const originLocation =
-                cleanGenuineText(primaryExtendedMeta?.originDistrict) ||
-                cleanGenuineText(verifiedPrimaryArtist?.origin);
-              const genuineBio =
-                verifiedPrimaryArtist && !isBoilerplateText(primaryArtistProfile.bio)
-                  ? primaryArtistProfile.bio
-                  : '';
+                const originLocation =
+                  cleanGenuineText(primaryExtendedMeta?.originDistrict) ||
+                  cleanGenuineText(verifiedPrimaryArtist?.origin);
+                const genuineBio =
+                  verifiedPrimaryArtist &&
+                  !isBoilerplateText(primaryArtistProfile.bio)
+                    ? primaryArtistProfile.bio
+                    : '';
 
-              return (
-                <div
-                  key="biography"
-                  role="tabpanel"
-                  id="now-playing-panel-biography"
-                  aria-labelledby="now-playing-tab-biography"
-                  className="space-y-3.5 animate-fade-in-up pb-6"
-                >
-                  <div className="p-4 rounded-2xl kafal-card space-y-3.5">
-                    <div className="flex items-start justify-between flex-wrap gap-3">
-                      <div className="flex items-center gap-3 min-w-0 flex-1">
-                        <VerifiedArtistAvatar
-                          verifiedArtist={verifiedPrimaryArtist}
-                          displayName={primaryArtistProfile.name}
-                          extendedCoverUrl={primaryExtendedMeta?.coverImageUrl}
-                          sizeClass="w-14 h-14"
-                          textClass="text-base"
-                        />
-                        <div className="min-w-0 flex-1 space-y-0.5">
-                          <p
-                            style={{ color: dynamicTheme.accentText }}
-                            className="text-[11px] font-bold uppercase tracking-[0.09em] transition-colors duration-300"
+                return (
+                  <div
+                    key="biography"
+                    role="tabpanel"
+                    id="now-playing-panel-biography"
+                    aria-labelledby="now-playing-tab-biography"
+                    className="space-y-3.5 animate-fade-in-up"
+                  >
+                    <div
+                      style={{
+                        backgroundColor: palette.cardBg,
+                        borderColor: palette.sheetBorder,
+                      }}
+                      className="p-4 rounded-2xl border space-y-3.5"
+                    >
+                      <div className="flex items-start justify-between flex-wrap gap-3">
+                        <div className="flex items-center gap-3 min-w-0 flex-1">
+                          <VerifiedArtistAvatar
+                            verifiedArtist={verifiedPrimaryArtist}
+                            displayName={primaryArtistProfile.name}
+                            extendedCoverUrl={primaryExtendedMeta?.coverImageUrl}
+                            fallbackVideoId={track.youtubeId}
+                            sizeClass="w-14 h-14"
+                            textClass="text-base"
+                          />
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <p
+                              style={{ color: palette.glacier }}
+                              className="text-[11px] font-bold uppercase tracking-[0.09em]"
+                            >
+                              {!isUnmappedLanguage
+                                ? `${trackLangLabel} Artist`
+                                : 'Artist'}
+                            </p>
+                            <h4
+                              style={{ color: palette.primaryText }}
+                              className="font-display text-base font-extrabold leading-snug break-words"
+                            >
+                              {primaryArtistProfile.name}
+                            </h4>
+                            {primaryArtistProfile.roleTitle &&
+                              primaryArtistProfile.roleTitle.toLowerCase() !==
+                                `${trackLangLabel} artist`.toLowerCase() && (
+                                <p
+                                  style={{ color: palette.secondaryText }}
+                                  className="text-xs font-medium leading-snug break-words"
+                                >
+                                  {primaryArtistProfile.roleTitle}
+                                </p>
+                              )}
+                          </div>
+                        </div>
+
+                        {onSelectArtist && primaryArtistInCatalog && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onSelectArtist(primaryArtistProfile.id);
+                              onCloseFullScreen();
+                            }}
+                            style={{
+                              backgroundColor: palette.glacierSoftBg,
+                              borderColor: palette.glacierSoftBorder,
+                              color: palette.glacier,
+                            }}
+                            className="min-h-[40px] px-3.5 rounded-xl border text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer kafal-press"
                           >
-                            {!isUnmappedLanguage
-                              ? `${trackLangLabel} Artist`
-                              : 'Artist'}
-                          </p>
-                          <h4 className="font-display text-base font-extrabold kafal-text-primary leading-snug break-words">
-                            {primaryArtistProfile.name}
-                          </h4>
-                          {primaryArtistProfile.roleTitle &&
-                            primaryArtistProfile.roleTitle.toLowerCase() !==
-                              `${trackLangLabel} artist`.toLowerCase() && (
-                              <p className="text-xs font-medium kafal-text-secondary leading-snug break-words">
-                                {primaryArtistProfile.roleTitle}
+                            Full Profile
+                          </button>
+                        )}
+                      </div>
+
+                      {genuineStats.length > 0 && (
+                        <div
+                          className={`grid gap-2 ${
+                            genuineStats.length === 1
+                              ? 'grid-cols-1'
+                              : genuineStats.length === 2
+                                ? 'grid-cols-2'
+                                : 'grid-cols-3'
+                          }`}
+                        >
+                          {genuineStats.map((stat) => (
+                            <div
+                              key={stat.label}
+                              style={{ backgroundColor: palette.elevatedBg }}
+                              className="p-3 rounded-xl text-center"
+                            >
+                              <p
+                                style={{ color: palette.secondaryText }}
+                                className="text-[10.5px] font-semibold uppercase tracking-[0.08em]"
+                              >
+                                {stat.label}
                               </p>
-                            )}
+                              <p
+                                style={{ color: palette.primaryText }}
+                                className="text-xs font-bold mt-1 kafal-tabular leading-snug break-words"
+                              >
+                                {stat.value}
+                              </p>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      {genuineBio && (
+                        <p
+                          style={{ color: palette.primaryText }}
+                          className="text-xs sm:text-[13px] leading-relaxed break-words"
+                        >
+                          {genuineBio}
+                        </p>
+                      )}
+
+                      <div
+                        style={{ borderColor: palette.sheetBorder }}
+                        className="pt-2.5 border-t flex items-center justify-between gap-2 flex-wrap text-xs"
+                      >
+                        {originLocation ? (
+                          <span
+                            style={{ color: palette.secondaryText }}
+                            className="inline-flex items-center gap-1.5"
+                          >
+                            <MapPin
+                              style={{ color: palette.glacier }}
+                              className="w-3.5 h-3.5 shrink-0"
+                            />
+                            <span className="break-words">{originLocation}</span>
+                          </span>
+                        ) : parsedEntities.labelOrChannel ? (
+                          <span
+                            style={{ color: palette.secondaryText }}
+                            className="break-words"
+                          >
+                            Released via{' '}
+                            <span
+                              style={{ color: palette.primaryText }}
+                              className="font-semibold"
+                            >
+                              {parsedEntities.labelOrChannel}
+                            </span>
+                          </span>
+                        ) : (
+                          <span />
+                        )}
+
+                        <a
+                          href={channelLink.url}
+                          target="_blank"
+                          rel="noopener"
+                          style={{ color: palette.glacier }}
+                          className="inline-flex items-center gap-1 font-semibold hover:underline shrink-0"
+                        >
+                          <span>Original Channel</span>
+                          <ExternalLink className="w-3 h-3 shrink-0" />
+                        </a>
+                      </div>
+                    </div>
+
+                    {featuredCollaborators.length > 0 && (
+                      <div
+                        style={{
+                          backgroundColor: palette.cardBg,
+                          borderColor: palette.sheetBorder,
+                        }}
+                        className="p-4 rounded-2xl border space-y-2.5"
+                      >
+                        <h4
+                          style={{ color: palette.glacier }}
+                          className="font-display text-[11px] font-bold uppercase tracking-[0.09em]"
+                        >
+                          Featured Artists
+                        </h4>
+                        <div className="space-y-2">
+                          {featuredCollaborators.map((coArtist) => (
+                            <div
+                              key={coArtist.name}
+                              style={{ backgroundColor: palette.elevatedBg }}
+                              className="p-3 rounded-xl flex items-center justify-between gap-3"
+                            >
+                              <div className="flex items-center gap-3 min-w-0 flex-1">
+                                <VerifiedArtistAvatar
+                                  verifiedArtist={coArtist.verifiedArtist}
+                                  displayName={coArtist.name}
+                                  extendedCoverUrl={coArtist.extendedCoverUrl}
+                                  sizeClass="w-10 h-10"
+                                  textClass="text-xs"
+                                />
+                                <div className="min-w-0 flex-1 space-y-0.5">
+                                  <p
+                                    style={{ color: palette.primaryText }}
+                                    className="text-xs sm:text-[13px] font-bold break-words leading-snug"
+                                  >
+                                    {coArtist.name}
+                                  </p>
+                                  <p
+                                    style={{ color: palette.secondaryText }}
+                                    className="text-[11px] font-medium break-words leading-snug"
+                                  >
+                                    {coArtist.role}
+                                  </p>
+                                </div>
+                              </div>
+                              {onSelectArtist && coArtist.verifiedArtist && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    onSelectArtist(coArtist.verifiedArtist!.id);
+                                    onCloseFullScreen();
+                                  }}
+                                  style={{
+                                    backgroundColor: palette.sheetBg,
+                                    borderColor: palette.sheetBorder,
+                                    color: palette.primaryText,
+                                  }}
+                                  className="min-h-[36px] px-3 rounded-lg border text-xs font-semibold cursor-pointer shrink-0 kafal-press"
+                                >
+                                  View
+                                </button>
+                              )}
+                            </div>
+                          ))}
                         </div>
                       </div>
+                    )}
 
-                      {onSelectArtist && primaryArtistInCatalog && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onSelectArtist(primaryArtistProfile.id);
-                            onCloseFullScreen();
-                          }}
-                          style={{
-                            backgroundColor: dynamicTheme.accentSoftBg,
-                            borderColor: dynamicTheme.accentSoftBorder,
-                            color: dynamicTheme.accentText,
-                          }}
-                          className="min-h-[40px] px-3.5 rounded-xl border text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors duration-300 kafal-press"
-                        >
-                          Full Profile
-                        </button>
-                      )}
-                    </div>
-
-                    {genuineStats.length > 0 && (
+                    {cleanCredits.length > 0 && (
                       <div
-                        className={`grid gap-2 ${
-                          genuineStats.length === 1
-                            ? 'grid-cols-1'
-                            : genuineStats.length === 2
-                              ? 'grid-cols-2'
-                              : 'grid-cols-3'
-                        }`}
+                        style={{
+                          backgroundColor: palette.cardBg,
+                          borderColor: palette.sheetBorder,
+                        }}
+                        className="p-4 rounded-2xl border space-y-2.5"
                       >
-                        {genuineStats.map((stat) => (
-                          <div
-                            key={stat.label}
-                            className="p-3 rounded-xl kafal-elevated text-center"
-                          >
-                            <p className="text-[10.5px] font-semibold uppercase tracking-[0.08em] kafal-text-secondary">
-                              {stat.label}
-                            </p>
-                            <p className="text-xs font-bold kafal-text-primary mt-1 kafal-tabular leading-snug break-words">
-                              {stat.value}
-                            </p>
-                          </div>
-                        ))}
+                        <h4
+                          style={{ color: palette.glacier }}
+                          className="font-display text-[11px] font-bold uppercase tracking-[0.09em]"
+                        >
+                          Track Credits
+                        </h4>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          {cleanCredits.map((credit) => (
+                            <div
+                              key={credit.label}
+                              style={{ backgroundColor: palette.elevatedBg }}
+                              className="p-3 rounded-xl space-y-1 min-w-0"
+                            >
+                              <p
+                                style={{ color: palette.secondaryText }}
+                                className="text-[10.5px] font-semibold uppercase tracking-[0.08em]"
+                              >
+                                {credit.label}
+                              </p>
+                              <p
+                                style={{ color: palette.primaryText }}
+                                className="text-xs sm:text-[13px] font-semibold break-words leading-snug"
+                              >
+                                {credit.value}
+                              </p>
+                            </div>
+                          ))}
+                        </div>
                       </div>
                     )}
 
-                    {genuineBio && (
-                      <p className="text-xs sm:text-[13px] kafal-text-primary leading-relaxed break-words">
-                        {genuineBio}
-                      </p>
-                    )}
-
-                    <div className="pt-2.5 border-t border-[var(--border-hairline)] flex items-center justify-between gap-2 flex-wrap text-xs">
-                      {originLocation ? (
-                        <span className="inline-flex items-center gap-1.5 kafal-text-secondary">
-                          <MapPin
-                            style={{ color: dynamicTheme.accentText }}
+                    <div
+                      style={{
+                        backgroundColor: palette.cardBg,
+                        borderColor: palette.sheetBorder,
+                      }}
+                      className="p-4 rounded-2xl border space-y-3"
+                    >
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <span
+                          style={{ color: palette.primaryText }}
+                          className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.09em]"
+                        >
+                          <User
+                            style={{ color: palette.glacier }}
                             className="w-3.5 h-3.5 shrink-0"
                           />
-                          <span className="break-words">{originLocation}</span>
-                        </span>
-                      ) : parsedEntities.labelOrChannel ? (
-                        <span className="kafal-text-secondary break-words">
-                          Released via{' '}
-                          <span className="font-semibold kafal-text-primary">
-                            {parsedEntities.labelOrChannel}
+                          <span className="kafal-tabular break-words">
+                            Songs by {primaryArtistProfile.name} (
+                            {artistCatalogTracks.length})
                           </span>
                         </span>
-                      ) : (
-                        <span />
-                      )}
-
-                      <a
-                        href={channelLink.url}
-                        target="_blank"
-                        rel="noopener"
-                        style={{ color: dynamicTheme.accentText }}
-                        className="inline-flex items-center gap-1 font-semibold hover:underline shrink-0"
-                      >
-                        <span>Original Channel</span>
-                        <ExternalLink className="w-3 h-3 shrink-0" />
-                      </a>
-                    </div>
-                  </div>
-
-                  {featuredCollaborators.length > 0 && (
-                    <div className="p-4 rounded-2xl kafal-card space-y-2.5">
-                      <h4
-                        style={{ color: dynamicTheme.accentText }}
-                        className="font-display text-[11px] font-bold uppercase tracking-[0.09em]"
-                      >
-                        Featured Artists
-                      </h4>
-                      <div className="space-y-2">
-                        {featuredCollaborators.map((coArtist) => (
-                          <div
-                            key={coArtist.name}
-                            className="p-3 rounded-xl kafal-elevated flex items-center justify-between gap-3"
+                        {onSelectArtist && primaryArtistInCatalog && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onSelectArtist(primaryArtistProfile.id);
+                              onCloseFullScreen();
+                            }}
+                            style={{ color: palette.glacier }}
+                            className="text-xs font-semibold hover:underline cursor-pointer shrink-0"
                           >
-                            <div className="flex items-center gap-3 min-w-0 flex-1">
-                              <VerifiedArtistAvatar
-                                verifiedArtist={coArtist.verifiedArtist}
-                                displayName={coArtist.name}
-                                extendedCoverUrl={coArtist.extendedCoverUrl}
-                                sizeClass="w-10 h-10"
-                                textClass="text-xs"
-                              />
-                              <div className="min-w-0 flex-1 space-y-0.5">
-                                <p className="text-xs sm:text-[13px] font-bold kafal-text-primary break-words leading-snug">
-                                  {coArtist.name}
-                                </p>
-                                <p className="text-[11px] font-medium kafal-text-secondary break-words leading-snug">
-                                  {coArtist.role}
-                                </p>
-                              </div>
-                            </div>
-                            {onSelectArtist && coArtist.verifiedArtist && (
+                            See All
+                          </button>
+                        )}
+                      </div>
+
+                      {artistCatalogTracks.length > 0 ? (
+                        <div className="space-y-2">
+                          {artistCatalogTracks.slice(0, 8).map((at) => {
+                            const isCurrent = at.id === track.id;
+                            const isPlayingThis = isCurrent && isPlaying;
+                            const atParsed = parseTrackEntities(at);
+                            return (
                               <button
+                                key={at.id}
                                 type="button"
                                 onClick={() => {
-                                  onSelectArtist(coArtist.verifiedArtist!.id);
-                                  onCloseFullScreen();
-                                }}
-                                className="min-h-[36px] px-3 rounded-lg kafal-card border border-[var(--border-hairline)] text-xs font-semibold kafal-text-primary cursor-pointer shrink-0 kafal-press"
-                              >
-                                View
-                              </button>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {cleanCredits.length > 0 && (
-                    <div className="p-4 rounded-2xl kafal-card space-y-2.5">
-                      <h4
-                        style={{ color: dynamicTheme.accentText }}
-                        className="font-display text-[11px] font-bold uppercase tracking-[0.09em]"
-                      >
-                        Track Credits
-                      </h4>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                        {cleanCredits.map((credit) => (
-                          <div
-                            key={credit.label}
-                            className="p-3 rounded-xl kafal-elevated space-y-1 min-w-0"
-                          >
-                            <p className="text-[10.5px] font-semibold uppercase tracking-[0.08em] kafal-text-secondary">
-                              {credit.label}
-                            </p>
-                            <p className="text-xs sm:text-[13px] font-semibold kafal-text-primary break-words leading-snug">
-                              {credit.value}
-                            </p>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="p-4 rounded-2xl kafal-card space-y-3">
-                    <div className="flex items-center justify-between gap-2 flex-wrap">
-                      <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.09em] kafal-text-primary">
-                        <Music
-                          style={{ color: dynamicTheme.accentText }}
-                          className="w-3.5 h-3.5 shrink-0"
-                        />
-                        <span className="kafal-tabular break-words">
-                          Top Tracks by {primaryArtistProfile.name} (
-                          {artistCatalogTracks.length})
-                        </span>
-                      </span>
-                      {onSelectArtist && primaryArtistInCatalog && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onSelectArtist(primaryArtistProfile.id);
-                            onCloseFullScreen();
-                          }}
-                          style={{ color: dynamicTheme.accentText }}
-                          className="text-xs font-semibold hover:underline cursor-pointer shrink-0"
-                        >
-                          See All
-                        </button>
-                      )}
-                    </div>
-
-                    {artistCatalogTracks.length > 0 ? (
-                      <div className="space-y-2">
-                        {artistCatalogTracks.slice(0, 8).map((at, idx) => {
-                          const isCurrent = at.id === track.id;
-                          const isPlayingThis = isCurrent && isPlaying;
-                          const atParsed = parseTrackEntities(at);
-                          const metaLine = [
-                            cleanMeta(at.albumTitle),
-                            cleanMeta(at.releaseYear),
-                          ]
-                            .filter(Boolean)
-                            .join(' · ');
-                          return (
-                            <div
-                              key={at.id}
-                              onClick={() => {
-                                if (isCurrent) {
-                                  onPlayPause();
-                                } else {
-                                  onSelectTrack(at);
-                                }
-                              }}
-                              role="button"
-                              tabIndex={0}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter' || e.key === ' ') {
-                                  e.preventDefault();
-                                  if (isCurrent) onPlayPause();
-                                  else onSelectTrack(at);
-                                }
-                              }}
-                              style={
-                                isCurrent
-                                  ? {
-                                      backgroundColor: dynamicTheme.accentSoftBg,
-                                      borderColor: dynamicTheme.accentSoftBorder,
-                                    }
-                                  : undefined
-                              }
-                              className={`w-full min-h-[56px] flex items-center gap-2.5 p-2.5 rounded-xl text-left transition-colors cursor-pointer kafal-press border ${
-                                isCurrent
-                                  ? 'shadow-xs'
-                                  : 'kafal-elevated border-transparent hover:opacity-95'
-                              }`}
-                            >
-                              <span className="w-5 text-[11px] font-semibold kafal-text-secondary text-right kafal-tabular shrink-0">
-                                {idx + 1}
-                              </span>
-                              <TrackArtwork
-                                trackId={at.id}
-                                videoId={at.youtubeId}
-                                thumbnailUrl={at.thumbnailUrl}
-                                region={at.region}
-                                alt={atParsed.cleanTitle}
-                                artist={atParsed.primaryArtist}
-                                isActive={isCurrent}
-                                isPlaying={isPlayingThis}
-                                showEqualizer={true}
-                                className="w-10 h-10 rounded-lg shrink-0"
-                              />
-                              <div className="min-w-0 flex-1 space-y-0.5">
-                                <p className="font-display text-xs sm:text-[13px] font-bold kafal-text-primary leading-snug truncate">
-                                  {atParsed.cleanTitle}
-                                </p>
-                                {metaLine && (
-                                  <p className="text-[11px] kafal-text-secondary leading-snug truncate">
-                                    {metaLine}
-                                  </p>
-                                )}
-                              </div>
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
                                   if (isCurrent) {
                                     onPlayPause();
                                   } else {
                                     onSelectTrack(at);
                                   }
                                 }}
-                                aria-label={
-                                  isPlayingThis
-                                    ? `Pause ${atParsed.cleanTitle}`
-                                    : `Play ${atParsed.cleanTitle}`
-                                }
                                 style={
                                   isCurrent
                                     ? {
-                                        backgroundColor: dynamicTheme.accentSolid,
-                                        color: dynamicTheme.accentOnSolid,
+                                        backgroundColor: palette.glacierSoftBg,
+                                        borderColor: palette.glacierSoftBorder,
                                       }
                                     : {
-                                        color: dynamicTheme.accentText,
+                                        backgroundColor: palette.elevatedBg,
+                                        borderColor: 'transparent',
                                       }
                                 }
-                                className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 cursor-pointer transition-colors duration-300 kafal-press ${
-                                  isCurrent ? 'shadow-xs' : 'kafal-card'
-                                }`}
+                                className="w-full min-h-[56px] flex items-center justify-between gap-3 p-2.5 rounded-xl border text-left transition-colors cursor-pointer kafal-press"
                               >
-                                {isPlayingThis ? (
-                                  <Pause className="w-3.5 h-3.5 fill-current" />
-                                ) : (
-                                  <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
-                                )}
+                                <div className="flex items-center gap-3 min-w-0 flex-1">
+                                  <SafeCoverImage
+                                    trackId={at.id}
+                                    videoId={at.youtubeId}
+                                    src={at.thumbnailUrl}
+                                    title={atParsed.cleanTitle}
+                                    artist={atParsed.primaryArtist}
+                                    alt={atParsed.cleanTitle}
+                                    variant="tile"
+                                    isActive={isCurrent}
+                                    isPlaying={isPlayingThis}
+                                    showEqualizer={false}
+                                    className="w-10 h-10 rounded-full shrink-0"
+                                    imgClassName="w-full h-full object-cover object-center"
+                                  />
+                                  <div className="min-w-0 flex-1 space-y-0.5">
+                                    <p
+                                      style={{ color: palette.primaryText }}
+                                      className="font-display text-xs sm:text-[13px] font-bold leading-snug truncate"
+                                    >
+                                      {atParsed.cleanTitle}
+                                    </p>
+                                    <p
+                                      style={{ color: palette.secondaryText }}
+                                      className="text-[11px] leading-snug truncate"
+                                    >
+                                      {atParsed.displayArtistLine}
+                                    </p>
+                                  </div>
+                                </div>
+
+                                <span
+                                  style={
+                                    isCurrent
+                                      ? { color: palette.glacier }
+                                      : { color: palette.secondaryText }
+                                  }
+                                  className="text-xs font-bold kafal-tabular shrink-0 flex items-center gap-1.5"
+                                >
+                                  {isCurrent ? (
+                                    isPlayingThis ? (
+                                      <>
+                                        <Check className="w-3.5 h-3.5" />
+                                        <span>Playing</span>
+                                      </>
+                                    ) : (
+                                      <span>Paused</span>
+                                    )
+                                  ) : (
+                                    formatTime(at.durationSeconds || 210)
+                                  )}
+                                </span>
                               </button>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    ) : (
-                      <div className="p-3 rounded-xl kafal-elevated flex items-center justify-between gap-3">
-                        <p className="text-xs kafal-text-secondary leading-snug break-words">
-                          Discover more live tracks by {primaryArtistProfile.name}.
-                        </p>
-                        <a
-                          href={channelLink.url}
-                          target="_blank"
-                          rel="noopener"
-                          style={{
-                            backgroundColor: dynamicTheme.accentSolid,
-                            color: dynamicTheme.accentOnSolid,
-                          }}
-                          className="min-h-[36px] px-3.5 rounded-lg text-xs font-bold inline-flex items-center shrink-0"
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <div
+                          style={{ backgroundColor: palette.elevatedBg }}
+                          className="p-3 rounded-xl flex items-center justify-between gap-3"
                         >
-                          Explore
-                        </a>
-                      </div>
-                    )}
+                          <p
+                            style={{ color: palette.secondaryText }}
+                            className="text-xs leading-snug break-words"
+                          >
+                            Discover more tracks by {primaryArtistProfile.name}.
+                          </p>
+                          <a
+                            href={channelLink.url}
+                            target="_blank"
+                            rel="noopener"
+                            style={{
+                              backgroundColor: palette.glacier,
+                              color: palette.glacierOnSolid,
+                            }}
+                            className="min-h-[36px] px-3.5 rounded-lg text-xs font-bold inline-flex items-center shrink-0"
+                          >
+                            Explore
+                          </a>
+                        </div>
+                      )}
+                    </div>
                   </div>
-                </div>
-              );
-            })()}
-          </div>
+                );
+              })()}
+          </section>
         </div>
       </motion.aside>
 
-      {/* Overflow Menu (MoreVertical) Bottom Sheet */}
+      {/* Track Options & Queue Overflow Sheet */}
       <PlayerOptionsSheet
         isOpen={isOptionsOpen}
         isDark={isDark}
@@ -1953,9 +2362,9 @@ export const Dossier360Sheet: React.FC<Dossier360SheetProps> = ({
         onShareTrack={() => onShareTrack(track)}
         backgroundPlayEnabled={backgroundPlayEnabled}
         onToggleBackgroundPlay={onToggleBackgroundPlay}
-        dynamicAccentSolid={dynamicTheme.accentSolid}
-        dynamicAccentOnSolid={dynamicTheme.accentOnSolid}
-        dynamicAccentText={dynamicTheme.accentText}
+        dynamicAccentSolid={palette.copper}
+        dynamicAccentOnSolid={palette.copperOnSolid}
+        dynamicAccentText={palette.glacier}
       />
     </>
   );

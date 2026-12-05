@@ -203,17 +203,75 @@ export function matchesGlobalLanguagePlaylist(
 }
 
 /**
+ * Extracts a numeric release year from `releaseYear`, `publishedAt`, or `releaseDate`.
+ * Returns `null` if no valid 4-digit year (1900–2100) can be determined.
+ */
+export function getVerifiedReleaseYear(track: Track): number | null {
+  const parsedExplicit = parseTrackReleaseYear(track.releaseYear);
+  if (parsedExplicit !== null) {
+    return parsedExplicit;
+  }
+  if (typeof track.publishedAt === 'number' && Number.isFinite(track.publishedAt) && track.publishedAt > 0) {
+    const yr = new Date(track.publishedAt).getUTCFullYear();
+    if (yr >= 1900 && yr <= 2100) return yr;
+  }
+  if (track.releaseDate) {
+    const ms = Date.parse(track.releaseDate);
+    if (Number.isFinite(ms)) {
+      const yr = new Date(ms).getUTCFullYear();
+      if (yr >= 1900 && yr <= 2100) return yr;
+    }
+  }
+  return null;
+}
+
+/**
+ * Hard release-year gate for "Fresh 2026 Drops" and "Spotlight 2026".
+ * Strictly requires `releaseYear === 2026` (or >= 2026) or a verified 2026 `publishedAt`/`releaseDate`.
+ * Never allows 2021–2025 catalog favorites (e.g. Lover, O Maahi, Ishq) or range strings like "2021–2025".
+ */
+export function isVerified2026Track(
+  track: Track,
+  targetYear = Math.max(2026, getCurrentYear())
+): boolean {
+  const rawYear = (track.releaseYear || '').trim();
+  if (rawYear) {
+    // Reject range tags like "2025–2026" or "2021–2025" as non-2026 compilations
+    if (/[–—-]/.test(rawYear) && !/^\d{4}-\d{2}-\d{2}/.test(rawYear)) {
+      return false;
+    }
+    const parsedYear = parseTrackReleaseYear(rawYear);
+    if (parsedYear !== null) {
+      return parsedYear >= targetYear;
+    }
+  }
+
+  const minTargetMs = Date.UTC(targetYear, 0, 1);
+  if (typeof track.publishedAt === 'number' && Number.isFinite(track.publishedAt) && track.publishedAt > 0) {
+    return track.publishedAt >= minTargetMs;
+  }
+  if (track.releaseDate) {
+    const ms = Date.parse(track.releaseDate);
+    if (Number.isFinite(ms)) {
+      return ms >= minTargetMs;
+    }
+  }
+
+  return false;
+}
+
+/**
  * Determines whether a track belongs to older/classic/evergreen archives
  * (which should stay isolated inside Cassettes / Retro Vault rather than
  * surfacing as featured current picks).
  */
 export function isClassicOrRetroTrack(track: Track): boolean {
   const currentYear = getCurrentYear();
-  const parsedYear = parseTrackReleaseYear(track.releaseYear);
+  const parsedYear = getVerifiedReleaseYear(track);
   const eraLower = (track.era || '').toLowerCase();
   const tagLower = (track.releaseDateTag || '').toLowerCase();
 
-  if (track.isLatestRelease) return false;
+  if (isVerified2026Track(track)) return false;
   if (parsedYear !== null && parsedYear >= currentYear - 2) return false;
 
   if (parsedYear !== null && parsedYear <= currentYear - 4) {
@@ -240,8 +298,9 @@ export function computeTrackFreshnessScore(
   indexHint = 0
 ): number {
   const currentYear = getCurrentYear();
-  const parsedYear = parseTrackReleaseYear(track.releaseYear);
+  const parsedYear = getVerifiedReleaseYear(track);
   const isClassic = isClassicOrRetroTrack(track);
+  const verified2026 = isVerified2026Track(track);
 
   let score = 0;
 
@@ -250,7 +309,7 @@ export function computeTrackFreshnessScore(
   if (parsedYear !== null) {
     const yearDelta = Math.max(-40, Math.min(2, parsedYear - currentYear));
     score += 1000 + yearDelta * 120;
-    if (parsedYear >= currentYear) {
+    if (verified2026 || parsedYear >= currentYear) {
       score += 380;
       if (
         (typeof track.publishedAt === 'number' && track.publishedAt >= nov2026CutoffMs) ||
@@ -267,17 +326,18 @@ export function computeTrackFreshnessScore(
     score += 620;
   }
 
-  if (track.isLatestRelease && parsedYear !== null && parsedYear >= currentYear) {
+  if (verified2026 && track.isLatestRelease) {
     score += 300;
   }
 
   const tag = (track.releaseDateTag || '').toLowerCase();
   if (
-    tag.includes(String(currentYear)) ||
-    tag.includes('new') ||
-    tag.includes('fresh') ||
-    tag.includes('drop') ||
-    tag.includes('premiere')
+    verified2026 &&
+    (tag.includes(String(currentYear)) ||
+      tag.includes('new') ||
+      tag.includes('fresh') ||
+      tag.includes('drop') ||
+      tag.includes('premiere'))
   ) {
     score += 150;
   }
@@ -554,20 +614,20 @@ export function getFreshFetchQueryForLanguage(
   const year = Math.max(2026, getCurrentYear());
   switch (language) {
     case 'Garhwali':
-      return `New Garhwali song November December ${year} official audio song -jukebox -mashup -nonstop`;
+      return `Narendra Singh Negi Pritam Bhartwan Pandavaas Garhwali song ${year} official audio -jukebox -mashup -nonstop -sale -review`;
     case 'Kumaoni':
-      return `New Kumaoni song November December ${year} official audio song -jukebox -mashup -nonstop`;
+      return `Pawandeep Rajan Inder Arya Mohan Upreti Kumaoni song ${year} official audio -jukebox -mashup -nonstop -sale -review`;
     case 'Pahadi':
-      return `New Pahadi Garhwali Kumaoni single song November December ${year} official audio -jukebox -mashup`;
+      return `Narendra Singh Negi Pritam Bhartwan Pawandeep Rajan Pandavaas Inder Arya Pahadi song ${year} official audio -jukebox -mashup -sale -review`;
     case 'Hindi':
-      return `New Hindi song November December ${year} official audio single -jukebox -mashup -nonstop -playlist`;
+      return `Arijit Singh Anuv Jain Aditya Rikhari Hindi song ${year} official audio single -jukebox -mashup -nonstop -playlist -sale -review`;
     case 'Punjabi':
-      return `New Punjabi song November December ${year} official audio single -jukebox -mashup -nonstop -playlist`;
+      return `Karan Aujla Diljit Dosanjh Shubh Talwiinder Punjabi song ${year} official audio single -jukebox -mashup -nonstop -playlist -sale -review`;
     case 'English':
-      return `New English pop indie single November December ${year} official audio -playlist -mix`;
+      return `The Weeknd Coldplay Ed Sheeran English pop indie single ${year} official audio -playlist -mix -sale -review`;
     case 'All':
     default:
-      return `New music single November December ${year} official audio song -jukebox -mashup -nonstop`;
+      return `Arijit Singh Karan Aujla Narendra Singh Negi official song ${year} -jukebox -mashup -nonstop -sale -review`;
   }
 }
 
@@ -578,12 +638,13 @@ export interface LanguageFreshQuerySpec {
 }
 
 /**
- * Builds strict late-2026 YouTube single-release queries scoped exclusively to the user's
- * saved `kafal_user_languages` array (excluding jukeboxes, mashups, and nonstop mixes).
+ * Builds strict YouTube single-release queries anchored on verified chart artists
+ * for each language in `selectedLanguages` while blocking ads, reviews, jukeboxes, and mashups.
  */
 export function getFreshFetchQueriesForSelectedLanguages(
   selectedLanguages: LanguageId[],
-  customLanguages: CustomLanguageEntry[] = []
+  customLanguages: CustomLanguageEntry[] = [],
+  selectedArtistNames: string[] = []
 ): LanguageFreshQuerySpec[] {
   const year = Math.max(2026, getCurrentYear());
   const normalized = Array.from(
@@ -594,27 +655,51 @@ export function getFreshFetchQueriesForSelectedLanguages(
     )
   );
 
+  const artistQueries: LanguageFreshQuerySpec[] = (selectedArtistNames || [])
+    .map((name) => name.trim())
+    .filter(Boolean)
+    .slice(0, 6)
+    .map((artistName, idx) => {
+      const langId = normalized[idx % Math.max(1, normalized.length)] || 'hindi';
+      const entry = getLanguageEntry(langId, customLanguages);
+      const labelGroup =
+        langId === 'punjabi'
+          ? 'Speed Records OR White Hill Music OR Desi Melodies OR Rehaan Records'
+          : langId === 'hindi'
+            ? 'T-Series OR Sony Music India OR Zee Music Company OR YRF OR Tips Official'
+            : langId === 'haryanvi'
+              ? 'White Hill Music OR Desi Melodies OR T-Series OR Speed Records'
+              : 'T-Series OR Sony Music India OR Warner Music India OR Universal Music India';
+      return {
+        languageId: langId,
+        label: entry?.shortLabel || artistName,
+        query: `"${artistName}" (${labelGroup} OR "official audio") ${year} -jukebox -mashup -nonstop -shorts -status -subscribe -cover`,
+      };
+    });
+
   if (normalized.length === 0) {
-    return [
-      {
-        languageId: 'hindi',
-        label: 'Hindi',
-        query: `New Hindi song November December ${year} official audio single -jukebox -mashup -nonstop`,
-      },
-      {
-        languageId: 'punjabi',
-        label: 'Punjabi',
-        query: `New Punjabi song November December ${year} official audio single -jukebox -mashup -nonstop`,
-      },
-      {
-        languageId: 'english',
-        label: 'English',
-        query: `New English pop indie single November December ${year} official audio -playlist -mix`,
-      },
-    ];
+    return artistQueries.length > 0
+      ? artistQueries
+      : [
+          {
+            languageId: 'hindi',
+            label: 'Hindi',
+            query: `Arijit Singh Anuv Jain Aditya Rikhari Hindi song ${year} official audio single -jukebox -mashup -nonstop -sale -review`,
+          },
+          {
+            languageId: 'punjabi',
+            label: 'Punjabi',
+            query: `Karan Aujla Diljit Dosanjh Shubh Talwiinder Punjabi song ${year} official audio single -jukebox -mashup -nonstop -sale -review`,
+          },
+          {
+            languageId: 'english',
+            label: 'English',
+            query: `The Weeknd Coldplay Ed Sheeran English pop indie single ${year} official audio -playlist -mix -sale -review`,
+          },
+        ];
   }
 
-  return normalized.map((langId) => {
+  const languageSpecs = normalized.map((langId) => {
     const entry = getLanguageEntry(langId, customLanguages);
     const label = entry?.shortLabel || langId;
 
@@ -623,62 +708,84 @@ export function getFreshFetchQueriesForSelectedLanguages(
         return {
           languageId: langId,
           label: 'Pahadi',
-          query: `New Pahadi Garhwali Kumaoni single song November December ${year} official audio -jukebox -mashup`,
+          query: `Narendra Singh Negi Pritam Bhartwan Pawandeep Rajan Pandavaas Inder Arya Pahadi song ${year} official audio -jukebox -mashup -sale -review`,
         };
       case 'garhwali':
         return {
           languageId: langId,
           label: 'Garhwali',
-          query: `New Garhwali song November December ${year} official audio single -jukebox -mashup`,
+          query: `Narendra Singh Negi Pritam Bhartwan Pandavaas Garhwali song ${year} official audio single -jukebox -mashup -sale -review`,
         };
       case 'kumaoni':
         return {
           languageId: langId,
           label: 'Kumaoni',
-          query: `New Kumaoni song November December ${year} official audio single -jukebox -mashup`,
+          query: `Pawandeep Rajan Inder Arya Mohan Upreti Kumaoni song ${year} official audio single -jukebox -mashup -sale -review`,
         };
       case 'jaunsari':
         return {
           languageId: langId,
           label: 'Jaunsari',
-          query: `New Jaunsari folk song ${year} official audio single -jukebox -mashup`,
+          query: `Nandlal Bharti Jaunsari Harul folk song ${year} official audio single -jukebox -mashup -sale -review`,
         };
-      case 'hindi':
+      case 'haryanvi':
         return {
           languageId: langId,
-          label: 'Hindi',
-          query: `New Hindi song November December ${year} official audio single -jukebox -mashup -nonstop -playlist`,
+          label: 'Haryanvi',
+          query: `Banjaare Dhanda Nyoliwala Masoom Sharma Mitta Ror Vikram Sarkar Ajay Hooda Haryanvi song ${year} official audio -jukebox -mashup -nonstop -sale -review -unboxing`,
         };
       case 'punjabi':
         return {
           languageId: langId,
           label: 'Punjabi',
-          query: `New Punjabi song November December ${year} official audio single -jukebox -mashup -nonstop -playlist`,
+          query: `Karan Aujla Diljit Dosanjh Shubh Talwiinder Punjabi song ${year} official audio single -jukebox -mashup -nonstop -playlist -sale -review`,
+        };
+      case 'hindi':
+        return {
+          languageId: langId,
+          label: 'Hindi',
+          query: `Arijit Singh Anuv Jain Aditya Rikhari Hindi song ${year} official audio single -jukebox -mashup -nonstop -playlist -sale -review`,
+        };
+      case 'bhojpuri':
+        return {
+          languageId: langId,
+          label: 'Bhojpuri',
+          query: `Sharda Sinha Pawan Singh Manoj Tiwari Bhojpuri folk song ${year} official audio -jukebox -mashup -nonstop -sale -review`,
+        };
+      case 'rajasthani':
+        return {
+          languageId: langId,
+          label: 'Rajasthani',
+          query: `Mame Khan Chaudhary Rajasthani folk song ${year} official audio -jukebox -mashup -sale -review`,
         };
       case 'english':
         return {
           languageId: langId,
           label: 'English',
-          query: `New English pop indie single November December ${year} official audio -playlist -mix`,
+          query: `The Weeknd Coldplay Ed Sheeran English pop indie single ${year} official audio -playlist -mix -sale -review`,
         };
       case 'korean':
         return {
           languageId: langId,
           label: 'Korean',
-          query: `New Korean K-Pop single November December ${year} official MV audio -playlist`,
+          query: `IU Korean K-Pop single ${year} official MV audio -playlist -sale -review`,
         };
       case 'spanish':
         return {
           languageId: langId,
           label: 'Spanish',
-          query: `Nueva cancion espanol Latin pop single November December ${year} official audio -mix`,
+          query: `Rosalia cancion espanol Latin pop single ${year} official audio -mix -sale -review`,
         };
       default:
         return {
           languageId: langId,
           label,
-          query: `New ${label} song November December ${year} official audio single -jukebox -mashup -nonstop`,
+          query: `${label} official song single ${year} audio -jukebox -mashup -nonstop -sale -review -unboxing -shorts`,
         };
     }
   });
+
+  return artistQueries.length > 0
+    ? [...artistQueries, ...languageSpecs]
+    : languageSpecs;
 }

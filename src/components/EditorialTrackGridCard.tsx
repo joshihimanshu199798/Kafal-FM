@@ -9,7 +9,7 @@ import {
 } from 'lucide-react';
 import { Track } from '../data/tracks';
 import { getTrackLanguageLabel } from '../data/multiLanguageCatalog';
-import { getDynamicDisplayYear } from '../utils/freshnessEngine';
+import { getDynamicDisplayYear, isVerified2026Track } from '../utils/freshnessEngine';
 import { canSaveTrackOffline } from '../utils/trackLicensing';
 import { TrackArtwork } from './TrackArtwork';
 import { PulsingHeartIcon } from './PulsingHeartIcon';
@@ -51,10 +51,7 @@ export const EditorialTrackGridCard: React.FC<EditorialTrackGridCardProps> = ({
   const yearLabel = getDynamicDisplayYear(track);
   const durationLabel = formatTrackDuration(track.durationSeconds);
   const languageLabel = getTrackLanguageLabel(track);
-  const isNewRelease =
-    Boolean(track.isLatestRelease) ||
-    (typeof track.addedAt === 'number' && track.addedAt > 0) ||
-    Number(yearLabel) >= new Date().getFullYear();
+  const isNewRelease = isVerified2026Track(track);
   const hasDistinctDevanagari =
     Boolean(track.devanagariTitle) &&
     track.devanagariTitle.trim().toLowerCase() !==

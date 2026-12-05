@@ -3,9 +3,11 @@ import {
   LANGUAGE_MODE_STORAGE_KEY,
   MULTI_LANGUAGE_STORAGE_KEY,
   ONBOARDING_COMPLETED_STORAGE_KEY,
+  SELECTED_ARTISTS_STORAGE_KEY,
   SELECTED_LANGUAGES_STORAGE_KEY,
   USER_LANGUAGES_STORAGE_KEY,
   clearOnboardingAndLanguages,
+  clearSelectedArtists,
   saveCustomLanguages,
 } from '../data/multiLanguageCatalog';
 
@@ -32,6 +34,7 @@ const LANGUAGE_AND_PREFERENCE_KEYS = new Set([
   USER_LANGUAGES_STORAGE_KEY,
   ONBOARDING_COMPLETED_STORAGE_KEY,
   SELECTED_LANGUAGES_STORAGE_KEY,
+  SELECTED_ARTISTS_STORAGE_KEY,
   CUSTOM_LANGUAGES_STORAGE_KEY,
   LANGUAGE_MODE_STORAGE_KEY,
   MULTI_LANGUAGE_STORAGE_KEY,
@@ -325,6 +328,7 @@ export function resetAllPreferencesStorage(): void {
     localStorage.setItem('kafal_fm_eq_preset_v1', 'Balanced');
     localStorage.setItem('kafal_fm_background_play_v1', 'true');
     saveCustomLanguages([]);
+    clearSelectedArtists();
     clearOnboardingAndLanguages();
     clearCachedMetadataStorage();
   } catch {

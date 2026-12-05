@@ -325,64 +325,129 @@ export function buildArtworkCandidateChain({
 
   const pushYouTubeCandidates = () => {
     if (!cleanVideoId) return;
-    if (preferHighRes) {
-      const tiers = [
-        `https://i.ytimg.com/vi/${cleanVideoId}/maxresdefault.jpg`,
-        `https://i.ytimg.com/vi/${cleanVideoId}/mqdefault.jpg`,
-        `https://i.ytimg.com/vi/${cleanVideoId}/sddefault.jpg`,
-        `https://i.ytimg.com/vi/${cleanVideoId}/hqdefault.jpg`,
-      ];
-      for (const ytUrl of tiers) {
+    const hqUrl = `https://i.ytimg.com/vi/${cleanVideoId}/hqdefault.jpg`;
+    const mqUrl = `https://i.ytimg.com/vi/${cleanVideoId}/mqdefault.jpg`;
+    const defaultUrl = `https://i.ytimg.com/vi/${cleanVideoId}/default.jpg`;
+
+    // Multi-step YouTube thumbnail cascade: hqdefault.jpg -> mqdefault.jpg -> default.jpg
+    for (const ytUrl of [hqUrl, mqUrl, defaultUrl]) {
+      pushUnique({
+        src: ytUrl,
+        kind: 'youtube',
+        cacheSourceUrl: ytUrl,
+      });
+    }
+
+    // Same-origin proxy fallback on web for restricted networks (skipped in Capacitor native APK)
+    for (const ytUrl of [hqUrl, mqUrl, defaultUrl]) {
+      const proxyUrl = buildProxiedImageUrl(ytUrl);
+      if (proxyUrl) {
         pushUnique({
-          src: ytUrl,
-          kind: 'youtube',
+          src: proxyUrl,
+          kind: 'youtube-proxy',
           cacheSourceUrl: ytUrl,
-        });
-      }
-      const proxyMq = buildProxiedImageUrl(
-        `https://i.ytimg.com/vi/${cleanVideoId}/mqdefault.jpg`
-      );
-      if (proxyMq) {
-        pushUnique({
-          src: proxyMq,
-          kind: 'youtube-proxy',
-          cacheSourceUrl: `https://i.ytimg.com/vi/${cleanVideoId}/mqdefault.jpg`,
-        });
-      }
-    } else {
-      // mqdefault (320x180) is native 16:9 with zero top/bottom black letterbox bars
-      const mqUrl = `https://i.ytimg.com/vi/${cleanVideoId}/mqdefault.jpg`;
-      const hqUrl = `https://i.ytimg.com/vi/${cleanVideoId}/hqdefault.jpg`;
-      pushUnique({
-        src: mqUrl,
-        kind: 'youtube',
-        cacheSourceUrl: mqUrl,
-      });
-      pushUnique({
-        src: hqUrl,
-        kind: 'youtube',
-        cacheSourceUrl: hqUrl,
-      });
-      const proxyMq = buildProxiedImageUrl(mqUrl);
-      if (proxyMq) {
-        pushUnique({
-          src: proxyMq,
-          kind: 'youtube-proxy',
-          cacheSourceUrl: mqUrl,
         });
       }
     }
   };
 
-  if (preferHighRes || isLetterboxedYtThumb) {
-    // Prioritize native 16:9 YouTube frames (zero black letterbox bars) ahead of hqdefault/sddefault
-    pushYouTubeCandidates();
+  if (safeThumbUrl && !isYouTubeThumbnailUrl(safeThumbUrl)) {
+    // External non-YouTube album art takes precedence, followed by YouTube resolution cascade
     pushThumbnailCandidates();
+    pushYouTubeCandidates();
+  } else if (cleanVideoId) {
+    // For YouTube artwork, always cascade hqdefault.jpg -> mqdefault.jpg -> default.jpg first
+    pushYouTubeCandidates();
+    if (!isLetterboxedYtThumb && !preferHighRes) {
+      pushThumbnailCandidates();
+    }
   } else {
-    // Cards/thumbnails with custom non-letterboxed artwork prioritize explicit thumbnailUrl first
     pushThumbnailCandidates();
-    pushYouTubeCandidates();
   }
 
   return candidates;
 }
+
+export interface DeterministicCoverPalette {
+  name: string;
+  backgroundCss: string;
+  accentDotColor: string;
+  subtleBorderColor: string;
+}
+
+const KAFAL_FALLBACK_PALETTES: DeterministicCoverPalette[] = [
+  {
+    name: 'Nanda Devi Glacier',
+    backgroundCss:
+      'linear-gradient(135deg, #0E7490 0%, #0284C7 44%, #0D1B24 100%)',
+    accentDotColor: '#7DD3FC',
+    subtleBorderColor: 'rgba(125, 211, 252, 0.28)',
+  },
+  {
+    name: 'Kafal Copper',
+    backgroundCss:
+      'linear-gradient(135deg, #C2592B 0%, #9A3412 46%, #151E26 100%)',
+    accentDotColor: '#FDBA74',
+    subtleBorderColor: 'rgba(253, 186, 116, 0.28)',
+  },
+  {
+    name: 'Midnight Ridge',
+    backgroundCss:
+      'linear-gradient(135deg, #1E293B 0%, #0F172A 54%, #0369A1 100%)',
+    accentDotColor: '#38BDF8',
+    subtleBorderColor: 'rgba(56, 189, 248, 0.24)',
+  },
+  {
+    name: 'Glacier Copper Dusk',
+    backgroundCss:
+      'linear-gradient(135deg, #0369A1 0%, #1E293B 50%, #C2592B 100%)',
+    accentDotColor: '#FDBA74',
+    subtleBorderColor: 'rgba(255, 255, 255, 0.22)',
+  },
+  {
+    name: 'Alpine Pine Ridge',
+    backgroundCss:
+      'linear-gradient(135deg, #0F766E 0%, #151E26 56%, #B45309 100%)',
+    accentDotColor: '#5EEAD4',
+    subtleBorderColor: 'rgba(94, 234, 212, 0.25)',
+  },
+];
+
+export function pickDeterministicCoverPalette(
+  seed: string
+): DeterministicCoverPalette {
+  const normalized = (seed || 'kafal-fm').trim().toLowerCase();
+  let h = 2166136261;
+  for (let i = 0; i < normalized.length; i += 1) {
+    h ^= normalized.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return KAFAL_FALLBACK_PALETTES[(h >>> 0) % KAFAL_FALLBACK_PALETTES.length];
+}
+
+export function buildCoverInitials(title?: string, artist?: string): string {
+  const cleanWord = (input?: string): string => {
+    if (!input) return '';
+    const cleaned = input.replace(/[^\p{L}\p{N}\s]/gu, ' ').trim();
+    const firstWord = cleaned.split(/\s+/).find(Boolean) || '';
+    return firstWord.slice(0, 1).toUpperCase();
+  };
+
+  const tChar = cleanWord(title);
+  const aChar = cleanWord(artist);
+  if (tChar && aChar) return `${tChar}${aChar}`;
+
+  const words = (title || artist || 'KF')
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (words.length >= 2) {
+    return `${words[0][0]}${words[1][0]}`.toUpperCase();
+  }
+  if (words.length === 1) {
+    return words[0].slice(0, 2).toUpperCase();
+  }
+  return 'KF';
+}
+

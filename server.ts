@@ -296,10 +296,84 @@ const MONTH_INDEX_MAP: Record<string, number> = {
 };
 
 const SERVER_COMPILATION_SPAM_RE =
-  /\b(mashup|juke\s*box|video\s+jukebox|audio\s+jukebox|non[\s-]?stop|back[\s-]?to[\s-]?back|full\s+album|playlist\s*\d*|top\s*\d+|trending\s+songs?(?:\s*20\d{2})?|latest\s+romantic\s+songs?|best\s+of\s+(?:20\d{2}|all\s+time|\d+)|mega\s*mix|medley|lofi\s*mix|all\s+songs\s+of|1\s*hour|30\s*min(?:utes)?\s+of|superhit\s+songs?\s+collection|evergreen\s+hits?\s+collection|audio\s+collection)\b|(?:video\s+jukebox|latest\s+romantic\s+songs|trending\s+songs)\s*(?:feat|pl|\.{2,}|…)/i;
+  /(ਸਬਸਕ੍ਰਾਈਬ|\b(subscribe|vibe\s*song|chakma|dj\s*remix|whatsapp\s*status|status|cover\s*song|slowed\s*and\s*reverb|8d\s*audio|sale|mobile\s*offers?|fair\s*compare|unboxing|review|trailer|teaser|shorts|#shorts|mashup|juke\s*box|video\s+jukebox|audio\s+jukebox|non[\s-]?stop|nonstop|back[\s-]?to[\s-]?back|full\s+album|playlist\s*\d*|top\s*\d+|trending\s+songs?(?:\s*20\d{2})?|latest\s+romantic\s+songs?|best\s+of\s+(?:20\d{2}|all\s+time|\d+)|mega\s*mix|medley|lofi\s*mix|all\s+songs\s+of|1\s*hour|30\s*min(?:utes)?\s+of|superhit\s+songs?\s+collection|evergreen\s+hits?\s+collection|audio\s+collection|sponsored|flipkart|amazon\s*deal|price\s*drop|buying\s*guide|smartphone\s*compare|gadget\s*review|discount\s*offer|giveaway)\b|(?:video\s+jukebox|latest\s+romantic\s+songs|trending\s+songs)\s*(?:feat|pl|\.{2,}|…))/i;
 
 const SERVER_REMASTER_OR_PROMO_RE =
-  /\b(?:[48]k\s*(?:uhd\s*)?(?:video\s*song|video|remaster)|remastered|teaser|trailer|promo|on\s+dooh|dialogues?)\b/i;
+  /\b(?:[48]k\s*(?:uhd\s*)?(?:video\s*song|video|remaster)|remastered|teaser|trailer|promo|on\s+dooh|dialogues?|sale|mobile\s*offers?|fair\s*compare|unboxing|review|shorts)\b/i;
+
+const SERVER_VERIFIED_OFFICIAL_LABELS = [
+  'T-Series',
+  'YRF',
+  'Sony Music India',
+  'Zee Music Company',
+  'Tips Official',
+  'Saregama',
+  'Speed Records',
+  'White Hill Music',
+  'Desi Melodies',
+  'Warner Music India',
+  'Universal Music India',
+  'Mass Appeal India',
+  'Rehaan Records',
+];
+
+const SERVER_VERIFIED_LABEL_RE =
+  /\b(?:t[\s-]*series|yrf|yash\s*raj\s*films|sony\s*music(?:\s*india)?|zee\s*music(?:\s*company)?|tips\s*(?:official|music)?|saregama|speed\s*records|white\s*hill\s*music|desi\s*melodies|warner\s*music(?:\s*india)?|universal\s*music(?:\s*india)?|mass\s*appeal(?:\s*india)?|rehaan\s*records|pandavaas(?:\s*creations)?|himalayan\s*films|geet\s*mp3|single\s*track\s*studios|desi\s*music\s*factory|times\s*music|republic\s*records|interscope|island\s*records|columbia\s*records|atlantic\s*records|xo\s*records|vevo)\b|\s-\s*topic$/i;
+
+const SERVER_VERIFIED_CHART_ARTIST_NAMES = [
+  'arijit singh',
+  'pritam',
+  'shreya ghoshal',
+  'anuv jain',
+  'aditya rikhari',
+  'diljit dosanjh',
+  'jubin nautiyal',
+  'vishal-shekhar',
+  'vishal shekhar',
+  'atif aslam',
+  'king',
+  'darshan raval',
+  'sachet-parampara',
+  'karan aujla',
+  'shubh',
+  'ap dhillon',
+  'talwiinder',
+  'arjan dhillon',
+  'sidhu moose wala',
+  'ammy virk',
+  'guru randhawa',
+  'b praak',
+  'harrdy sandhu',
+  'parmish verma',
+  'dhanda nyoliwala',
+  'masoom sharma',
+  'banjaare',
+  'vikram sarkar',
+  'mitta ror',
+  'bintu pabra',
+  'ajay hooda',
+  'kd desirock',
+  'gulzaar chhaniwala',
+  'pranjal dahiya',
+  'narendra singh negi',
+  'pritam bhartwan',
+  'pawandeep rajan',
+  'pandavaas',
+  'meena rana',
+  'inder arya',
+  'b.k. samant',
+  'bk samant',
+  'kishan mahipal',
+  'gajendra rana',
+  'the weeknd',
+  'sabrina carpenter',
+  'djo',
+  'billie eilish',
+  'bruno mars',
+  'taylor swift',
+  'post malone',
+  'dua lipa',
+];
 
 function isCleanSingleSongResult(item: ServerYouTubeResult): boolean {
   if (!item || !item.videoId || !item.title) return false;
@@ -308,6 +382,31 @@ function isCleanSingleSongResult(item: ServerYouTubeResult): boolean {
   if (item.channel && SERVER_COMPILATION_SPAM_RE.test(item.channel)) return false;
   if (item.durationSeconds > 480 || item.durationSeconds < 45) return false;
   return true;
+}
+
+function isVerifiedArtistOrLabelResult(
+  item: ServerYouTubeResult,
+  requestedArtists: string[] = []
+): boolean {
+  const channel = (item.channel || '').trim();
+  const title = (item.title || '').trim();
+  if (!channel && !title) return false;
+  if (SERVER_VERIFIED_LABEL_RE.test(channel) || SERVER_VERIFIED_LABEL_RE.test(title)) {
+    return true;
+  }
+  const hay = `${channel} ${title}`.toLowerCase();
+  for (const name of requestedArtists) {
+    const clean = name.trim().toLowerCase();
+    if (clean.length >= 3 && hay.includes(clean)) {
+      return true;
+    }
+  }
+  for (const chartArtist of SERVER_VERIFIED_CHART_ARTIST_NAMES) {
+    if (hay.includes(chartArtist)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function parseRelativeYouTubeTime(
@@ -1000,29 +1099,35 @@ async function startServer() {
   function buildLanguageSearchQuery(langId: string, year: number): string {
     switch (langId) {
       case 'pahadi':
-        return `New Pahadi Garhwali Kumaoni single song November December ${year} official audio -jukebox -mashup`;
+        return `Narendra Singh Negi Pritam Bhartwan Pawandeep Rajan Pandavaas Inder Arya Pahadi song ${year} official audio -jukebox -mashup -sale -review`;
       case 'garhwali':
-        return `New Garhwali song November December ${year} official audio single -jukebox -mashup`;
+        return `Narendra Singh Negi Pritam Bhartwan Pandavaas Garhwali song ${year} official audio single -jukebox -mashup -sale -review`;
       case 'kumaoni':
-        return `New Kumaoni song November December ${year} official audio single -jukebox -mashup`;
+        return `Pawandeep Rajan Inder Arya Mohan Upreti Kumaoni song ${year} official audio single -jukebox -mashup -sale -review`;
       case 'jaunsari':
-        return `New Jaunsari folk song ${year} official audio single -jukebox -mashup`;
-      case 'hindi':
-        return `New Hindi song November December ${year} official audio single -jukebox -mashup -nonstop -playlist -8k -4k -remaster -teaser`;
+        return `Nandlal Bharti Jaunsari Harul folk song ${year} official audio single -jukebox -mashup -sale -review`;
+      case 'haryanvi':
+        return `Banjaare Dhanda Nyoliwala Masoom Sharma Mitta Ror Vikram Sarkar Ajay Hooda Haryanvi song ${year} official audio -jukebox -mashup -nonstop -sale -review -unboxing`;
       case 'punjabi':
-        return `New Punjabi song November December ${year} official audio single -jukebox -mashup -nonstop -playlist -8k -4k -remaster -teaser`;
+        return `Karan Aujla Diljit Dosanjh Shubh Talwiinder Punjabi song ${year} official audio single -jukebox -mashup -nonstop -playlist -sale -review`;
+      case 'hindi':
+        return `Arijit Singh Anuv Jain Aditya Rikhari Hindi song ${year} official audio single -jukebox -mashup -nonstop -playlist -sale -review`;
+      case 'bhojpuri':
+        return `Sharda Sinha Pawan Singh Manoj Tiwari Bhojpuri folk song ${year} official audio -jukebox -mashup -nonstop -sale -review`;
+      case 'rajasthani':
+        return `Mame Khan Chaudhary Rajasthani folk song ${year} official audio -jukebox -mashup -sale -review`;
       case 'english':
-        return `New English pop indie single November December ${year} official audio -playlist -mix -teaser`;
+        return `The Weeknd Coldplay Ed Sheeran English pop indie single ${year} official audio -playlist -mix -teaser -sale -review`;
       case 'korean':
-        return `New Korean K-Pop single November December ${year} official MV audio -playlist -teaser`;
+        return `IU Korean K-Pop single ${year} official MV audio -playlist -teaser -sale -review`;
       case 'spanish':
-        return `Nueva cancion espanol Latin pop single November December ${year} official audio -mix -teaser`;
+        return `Rosalia cancion espanol Latin pop single ${year} official audio -mix -teaser -sale -review`;
       default: {
         const pretty = langId
           .split('-')
           .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : ''))
           .join(' ');
-        return `New ${pretty} song November December ${year} official audio single -jukebox -mashup -nonstop -8k -4k`;
+        return `${pretty} official song single ${year} audio -jukebox -mashup -nonstop -sale -review -unboxing -shorts`;
       }
     }
   }
@@ -1030,6 +1135,7 @@ async function startServer() {
   app.get('/api/auto-sync-feed', async (req, res) => {
     const seedQuery = String(req.query.q || '').trim();
     const seedArtist = String(req.query.artist || '').trim();
+    const rawArtists = String(req.query.artists || '').trim();
     const rawLanguages = String(req.query.languages || '').trim();
     const targetYear = Math.max(
       2026,
@@ -1050,12 +1156,43 @@ async function startServer() {
         ? requestedLanguages.slice(0, 6)
         : ['hindi', 'punjabi', 'english'];
 
-    const cacheKey = `${seedQuery}|${seedArtist}|${effectiveLanguages.join(',')}|${targetYear}`.toLowerCase();
+    const requestedArtistNames = Array.from(
+      new Set(
+        [
+          ...(seedArtist ? [seedArtist] : []),
+          ...rawArtists
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean),
+        ].slice(0, 12)
+      )
+    );
+
+    const cacheKey = `${seedQuery}|${seedArtist}|${requestedArtistNames.join(',')}|${effectiveLanguages.join(',')}|${targetYear}`.toLowerCase();
     const cached = autoSyncCacheMap.get(cacheKey);
     if (!force && cached && Date.now() - cached.timestamp < 180000) {
       res.json(cached.payload);
       return;
     }
+
+    const labelHint = SERVER_VERIFIED_OFFICIAL_LABELS.slice(0, 5).join(' OR ');
+
+    const artistLabelQuerySpecs: Array<{ languageId: string; query: string }> =
+      requestedArtistNames.slice(0, 6).map((artistName, idx) => {
+        const langId = effectiveLanguages[idx % effectiveLanguages.length] || '';
+        const specificLabel =
+          langId === 'punjabi'
+            ? 'Speed Records OR White Hill Music OR Desi Melodies OR Rehaan Records'
+            : langId === 'hindi'
+              ? 'T-Series OR Sony Music India OR Zee Music Company OR YRF OR Tips Official'
+              : langId === 'haryanvi'
+                ? 'White Hill Music OR Desi Melodies OR T-Series OR Speed Records'
+                : labelHint;
+        return {
+          languageId: '',
+          query: `"${artistName}" (${specificLabel} OR "official audio") ${targetYear} -jukebox -mashup -nonstop -shorts -status -subscribe -cover`,
+        };
+      });
 
     const songQuerySpecs: Array<{ languageId: string; query: string }> = seedQuery
       ? effectiveLanguages.slice(0, 3).map((langId) => ({
@@ -1066,13 +1203,21 @@ async function startServer() {
         ? [
             {
               languageId: effectiveLanguages[0],
-              query: `${seedArtist} new song ${targetYear} official`,
+              query: `"${seedArtist}" (${labelHint} OR "official audio") ${targetYear} -jukebox -mashup -nonstop -shorts -status -subscribe`,
             },
           ]
-        : effectiveLanguages.map((langId) => ({
-            languageId: langId,
-            query: buildLanguageSearchQuery(langId, targetYear),
-          }));
+        : requestedArtistNames.length > 0
+          ? [
+              ...artistLabelQuerySpecs,
+              ...effectiveLanguages.slice(0, 2).map((langId) => ({
+                languageId: langId,
+                query: buildLanguageSearchQuery(langId, targetYear),
+              })),
+            ]
+          : effectiveLanguages.map((langId) => ({
+              languageId: langId,
+              query: buildLanguageSearchQuery(langId, targetYear),
+            }));
 
     const podcastQuerySpecs: Array<{ languageId: string; query: string }> =
       seedArtist
@@ -1114,7 +1259,12 @@ async function startServer() {
       for (const rb of rssBatches) {
         if (rb.status !== 'fulfilled') continue;
         for (const item of rb.value) {
-          if (item.videoId && !seenSongIds.has(item.videoId) && isCleanSingleSongResult(item)) {
+          if (
+            item.videoId &&
+            !seenSongIds.has(item.videoId) &&
+            isCleanSingleSongResult(item) &&
+            isVerifiedArtistOrLabelResult(item, requestedArtistNames)
+          ) {
             seenSongIds.add(item.videoId);
             discoveredSongs.push(item);
           }
@@ -1125,11 +1275,16 @@ async function startServer() {
         if (b.status !== 'fulfilled') return;
         const langId = songQuerySpecs[idx]?.languageId;
         for (const item of b.value) {
-          if (item.videoId && !seenSongIds.has(item.videoId) && isCleanSingleSongResult(item)) {
+          if (
+            item.videoId &&
+            !seenSongIds.has(item.videoId) &&
+            isCleanSingleSongResult(item) &&
+            isVerifiedArtistOrLabelResult(item, requestedArtistNames)
+          ) {
             seenSongIds.add(item.videoId);
             discoveredSongs.push({
               ...item,
-              languageId: item.languageId || langId,
+              languageId: item.languageId || (langId || undefined),
               releaseYear: item.releaseYear,
             });
           }

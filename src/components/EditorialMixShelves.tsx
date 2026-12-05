@@ -4,7 +4,7 @@ import { Pause, Play } from 'lucide-react';
 import { ArtistProfile, Track } from '../data/tracks';
 import { AutoMixCard, MoreLikeArtistShelf } from '../utils/autoMixGenerator';
 import { ArtistPortraitAvatar } from './ArtistPortraitAvatar';
-import { TrackArtwork } from './TrackArtwork';
+import { SafeCoverImage } from './SafeCoverImage';
 import {
   SHELF_CONTAINER_VARIANTS,
   SHELF_VIEWPORT,
@@ -64,13 +64,14 @@ const MixCardItem: React.FC<{
             : 'group-hover:shadow-md'
         }`}
       >
-        <TrackArtwork
+        <SafeCoverImage
           trackId={mix.coverTrack.id}
           videoId={mix.coverTrack.youtubeId}
-          thumbnailUrl={mix.coverTrack.thumbnailUrl}
-          region={mix.coverTrack.region}
-          alt={mix.title}
+          src={mix.coverTrack.thumbnailUrl}
+          title={mix.title}
           artist={mix.coverTrack.artist}
+          alt={mix.title}
+          variant="card"
           className="w-full h-full rounded-xl"
           imgClassName="w-full h-full object-cover object-center transition-transform duration-300 group-hover:scale-[1.16]"
           isActive={isMixActive}

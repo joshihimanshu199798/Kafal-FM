@@ -21,12 +21,13 @@ import {
   resolvePlayableYouTubeVideo,
   searchLiveYouTubeMatches,
 } from '../utils/smartSearch';
-import { TrackArtwork } from './TrackArtwork';
+import { SafeCoverImage } from './SafeCoverImage';
 import {
   GlobalLanguageFilter,
   getCurrentYear,
   getDynamicDisplayYear,
   getFreshFetchQueryForLanguage,
+  isVerified2026Track,
 } from '../utils/freshnessEngine';
 import { parseTrackEntities } from '../utils/trackMetadataParser';
 
@@ -77,12 +78,16 @@ export const LatestReleasesShelf: React.FC<LatestReleasesShelfProps> = ({
   const [fetchingLive2026Local, setFetchingLive2026Local] = useState(false);
   const fetchingLive2026 = isRefreshingLatest || fetchingLive2026Local;
   const currentYear = Math.max(2026, getCurrentYear());
+  const verifiedLatestTracks = useMemo(
+    () => latestTracks.filter((track) => isVerified2026Track(track, currentYear)),
+    [latestTracks, currentYear]
+  );
   const prefersReducedMotion = useReducedMotion();
   const cardVariants = useMemo(
     () => createShelfCardVariants(prefersReducedMotion),
     [prefersReducedMotion]
   );
-  const shelfKey = latestTracks
+  const shelfKey = verifiedLatestTracks
     .slice(0, 6)
     .map((t) => t.id)
     .join('|');
@@ -172,10 +177,10 @@ export const LatestReleasesShelf: React.FC<LatestReleasesShelfProps> = ({
             )}
           </button>
 
-          {latestTracks.length > 0 && (
+          {verifiedLatestTracks.length > 0 && (
             <button
               type="button"
-              onClick={() => onPlayAllNewDrops(latestTracks)}
+              onClick={() => onPlayAllNewDrops(verifiedLatestTracks)}
               aria-label={`Play all Fresh ${currentYear} Drops`}
               className="min-h-[40px] px-4 py-2 rounded-full kafal-btn-primary text-xs font-bold inline-flex items-center gap-1.5 shadow-sm shrink-0 cursor-pointer kafal-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
             >
@@ -187,7 +192,7 @@ export const LatestReleasesShelf: React.FC<LatestReleasesShelfProps> = ({
       </div>
 
       {/* Horizontal Snap-Scroll Carousel with Consistent px-4 Edge Padding & Borderless Material 3 Cards */}
-      {latestTracks.length > 0 ? (
+      {verifiedLatestTracks.length > 0 ? (
         <motion.div
           key={shelfKey}
           variants={SHELF_CONTAINER_VARIANTS}
@@ -195,12 +200,10 @@ export const LatestReleasesShelf: React.FC<LatestReleasesShelfProps> = ({
           animate="visible"
           className="-mx-4 px-4 sm:-mx-6 sm:px-6 scroll-px-4 sm:scroll-px-6 flex items-stretch gap-3.5 overflow-x-auto snap-x snap-mandatory no-scrollbar pb-1"
         >
-          {latestTracks.map((track, idx) => {
+          {verifiedLatestTracks.map((track, idx) => {
             const isCurrent = currentTrack?.id === track.id;
             const parsed = parseTrackEntities(track);
-            const displayYear = getDynamicDisplayYear(track);
-            const numericYear = Number(displayYear) || 0;
-            const isFresh2026 = Boolean(displayYear && numericYear >= currentYear);
+            const displayYear = getDynamicDisplayYear(track) || String(currentYear);
 
             return (
               <motion.div
@@ -227,13 +230,14 @@ export const LatestReleasesShelf: React.FC<LatestReleasesShelfProps> = ({
                       : 'group-hover:shadow-md'
                   }`}
                 >
-                  <TrackArtwork
+                  <SafeCoverImage
                     trackId={track.id}
                     videoId={track.youtubeId}
-                    thumbnailUrl={track.thumbnailUrl}
-                    region={track.region}
-                    alt={parsed.cleanTitle}
+                    src={track.thumbnailUrl}
+                    title={parsed.cleanTitle}
                     artist={parsed.primaryArtist}
+                    alt={parsed.cleanTitle}
+                    variant="card"
                     className="w-full h-full rounded-xl"
                     imgClassName="w-full h-full object-cover object-center group-hover:scale-[1.16] transition-transform duration-300"
                     isActive={isCurrent}
@@ -241,18 +245,10 @@ export const LatestReleasesShelf: React.FC<LatestReleasesShelfProps> = ({
                     showEqualizer={true}
                   />
 
-                  {/* Minimal Verified Release Year Badge */}
-                  {displayYear && (
-                    <span
-                      className={`absolute top-2 left-2 px-2 py-0.5 rounded-md backdrop-blur-md text-[10px] font-extrabold tracking-wide kafal-tabular shadow-sm ${
-                        isFresh2026
-                          ? 'bg-[var(--accent-secondary)] text-white dark:text-[#0D1318]'
-                          : 'bg-[#0D1318]/78 text-[#F2F7FA]'
-                      }`}
-                    >
-                      {isFresh2026 ? `NEW · ${displayYear}` : displayYear}
-                    </span>
-                  )}
+                  {/* Verified 2026 Release Badge */}
+                  <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md backdrop-blur-md text-[10px] font-extrabold tracking-wide kafal-tabular shadow-sm bg-[var(--accent-secondary)] text-white dark:text-[#0D1318]">
+                    NEW · {displayYear}
+                  </span>
 
                   {/* Hover Play Overlay */}
                   {!isCurrent && (

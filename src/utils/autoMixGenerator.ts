@@ -1,10 +1,13 @@
 import { ArtistProfile, LanguageId, Track } from '../data/tracks';
+import { ARTIST_EXTENDED_META } from '../data/cultureAndMediaData';
 import {
   CustomLanguageEntry,
+  MULTI_LANGUAGE_ARTIST_META,
   filterTracksBySelectedLanguagesStrict,
   getLanguageAccentHex,
   getLanguageEntry,
   getTrackLanguageId,
+  isTrustedOfficialTrack,
   normalizeLanguageId,
   trackMatchesLanguageId,
 } from '../data/multiLanguageCatalog';
@@ -24,6 +27,7 @@ import {
   parseTrackEntities,
 } from './trackMetadataParser';
 import { filterCleanSingleTracks } from './queueUtils';
+import { extractCleanYouTubeId, sanitizeImageUrl } from './artworkFallback';
 
 export interface AutoMixCard {
   id: string;
@@ -56,6 +60,7 @@ interface GenerateAutoMixShelvesInput {
   allTracks: Track[];
   allArtists: ArtistProfile[];
   selectedLanguages: LanguageId[];
+  selectedArtists?: string[];
   customLanguages?: CustomLanguageEntry[];
   likedIds: string[];
   recentTrackIds: string[];
@@ -181,6 +186,75 @@ function pickMixTracks(
   return picked;
 }
 
+/**
+ * Extracts normalized visual cover identifiers (track ID, clean YouTube ID, and
+ * normalized thumbnail URL) so mixes or Quick Picks never pick two tracks whose
+ * thumbnail resolves to the exact same image.
+ */
+export function getTrackCoverKeys(track?: Track | null): string[] {
+  if (!track) return [];
+  const keys: string[] = [];
+  if (track.id && track.id.trim()) {
+    keys.push(`id:${track.id.trim().toLowerCase()}`);
+  }
+  const ytFromId = extractCleanYouTubeId(track.youtubeId);
+  if (ytFromId) {
+    keys.push(`yt:${ytFromId.toLowerCase()}`);
+  }
+  const ytFromThumb = extractCleanYouTubeId(track.thumbnailUrl);
+  if (ytFromThumb) {
+    keys.push(`yt:${ytFromThumb.toLowerCase()}`);
+  } else {
+    const cleanThumb = sanitizeImageUrl(track.thumbnailUrl);
+    if (cleanThumb) {
+      keys.push(`thumb:${cleanThumb.toLowerCase()}`);
+    }
+  }
+  return keys;
+}
+
+export function hasTrackCoverCollision(
+  track: Track | null | undefined,
+  usedCoverIds: Set<string>
+): boolean {
+  const keys = getTrackCoverKeys(track);
+  if (keys.length === 0) return false;
+  return keys.some((k) => usedCoverIds.has(k));
+}
+
+export function markTrackCoverUsed(
+  track: Track | null | undefined,
+  usedCoverIds: Set<string>
+): void {
+  for (const k of getTrackCoverKeys(track)) {
+    usedCoverIds.add(k);
+  }
+}
+
+export function pickDistinctCoverTrack(
+  candidates: Track[],
+  usedCoverIds: Set<string>,
+  fallbackPool: Track[] = []
+): Track {
+  for (const candidate of candidates) {
+    if (!hasTrackCoverCollision(candidate, usedCoverIds)) {
+      markTrackCoverUsed(candidate, usedCoverIds);
+      return candidate;
+    }
+  }
+  for (const extra of fallbackPool) {
+    if (!hasTrackCoverCollision(extra, usedCoverIds)) {
+      markTrackCoverUsed(extra, usedCoverIds);
+      return extra;
+    }
+  }
+  const chosen = candidates[0] || fallbackPool[0];
+  if (chosen) {
+    markTrackCoverUsed(chosen, usedCoverIds);
+  }
+  return chosen;
+}
+
 interface RankedArtistSeed {
   key: string;
   displayName: string;
@@ -200,6 +274,7 @@ export function generateAutoMixShelves({
   allTracks,
   allArtists,
   selectedLanguages,
+  selectedArtists = [],
   customLanguages = [],
   likedIds,
   recentTrackIds,
@@ -207,12 +282,12 @@ export function generateAutoMixShelves({
   followedArtists,
   excludeTrackKeys,
 }: GenerateAutoMixShelvesInput): AutoMixShelvesResult {
-  // 1. STRICT MASTER PRE-FILTER: zero outside-language tracks and zero jukebox/compilation spam
+  // 1. STRICT MASTER PRE-FILTER: zero outside-language tracks, zero amateur spam, zero compilations
   const strictPool = deduplicateTrackList(
     sortTracksNewestFirst(
       filterCleanSingleTracks(
         filterTracksBySelectedLanguagesStrict(allTracks, selectedLanguages)
-      )
+      ).filter((t) => isTrustedOfficialTrack(t, selectedArtists, allArtists))
     )
   );
 
@@ -225,6 +300,8 @@ export function generateAutoMixShelves({
 
   // Clone exclusion set so we track cross-shelf deduplication without mutating caller's set unexpectedly
   const usedKeys = new Set<string>(excludeTrackKeys ? Array.from(excludeTrackKeys) : []);
+  // Distinct cover-art tracker (`usedCoverIds`) across Today's biggest hits, Trending Now, 101 & Artist mixes
+  const usedCoverIds = new Set<string>();
 
   const trackById = new Map<string, Track>();
   for (const t of strictPool) {
@@ -314,18 +391,52 @@ export function generateAutoMixShelves({
     );
   }
 
+  const selectedIdSet = new Set(selectedArtists);
+  const selectedNameSet = new Set(
+    allArtists
+      .filter((a) => selectedIdSet.has(a.id))
+      .map((a) => a.name.trim().toLowerCase())
+      .filter(Boolean)
+  );
+  const peerIdSet = new Set<string>();
+  for (const selId of selectedArtists) {
+    const meta =
+      MULTI_LANGUAGE_ARTIST_META[selId] || ARTIST_EXTENDED_META[selId];
+    for (const relId of meta?.relatedArtistIds || []) {
+      if (!selectedIdSet.has(relId)) peerIdSet.add(relId);
+    }
+  }
+  const peerNameSet = new Set(
+    allArtists
+      .filter((a) => peerIdSet.has(a.id))
+      .map((a) => a.name.trim().toLowerCase())
+      .filter(Boolean)
+  );
+
   for (const [key, bucket] of artistBuckets.entries()) {
     const matchedProfile = matchVerifiedCatalogArtist(
       bucket.displayName,
       bucket.artistId,
       allArtists
     );
+    const isPickedArtist =
+      selectedNameSet.has(key) ||
+      (matchedProfile ? selectedIdSet.has(matchedProfile.id) : false) ||
+      bucket.tracks.some((t) => t.artistId && selectedIdSet.has(t.artistId));
+    const isPeerArtist =
+      peerNameSet.has(key) ||
+      (matchedProfile ? peerIdSet.has(matchedProfile.id) : false) ||
+      bucket.tracks.some((t) => t.artistId && peerIdSet.has(t.artistId));
     const isFollowed =
       followedNameSet.has(key) ||
       (matchedProfile ? followedIdSet.has(matchedProfile.id) : false) ||
       bucket.tracks.some((t) => t.artistId && followedIdSet.has(t.artistId));
-    if (isFollowed) {
+    if (isPickedArtist) {
+      boostArtist(key, 12.5, 'followed');
+    } else if (isFollowed) {
       boostArtist(key, 8.5, 'followed');
+    } else if (isPeerArtist) {
+      boostArtist(key, 5.5, 'played');
     }
     // Mild baseline catalog depth + freshness score so brand-new users still get rich top artists
     const newestYear = Math.max(
@@ -380,6 +491,11 @@ export function generateAutoMixShelves({
   );
   const biggestHitsTracks = pickMixTracks(hitsSorted, usedKeys, 12, 4);
   if (biggestHitsTracks.length > 0) {
+    const coverTrack = pickDistinctCoverTrack(
+      biggestHitsTracks,
+      usedCoverIds,
+      strictPool
+    );
     editorialHitMixes.push({
       id: `auto-mix-todays-biggest-hits-${selectedLanguages.join('-') || 'all'}`,
       title: "Today's biggest hits",
@@ -388,7 +504,7 @@ export function generateAutoMixShelves({
       accentHex: '#C2592B',
       kind: 'editorial',
       tracks: biggestHitsTracks,
-      coverTrack: biggestHitsTracks[0],
+      coverTrack,
       artistNames: extractDistinctArtistNames(biggestHitsTracks),
     });
   }
@@ -417,6 +533,11 @@ export function generateAutoMixShelves({
     const newestInLang = sortTracksNewestFirst(langTracks);
     const trendingTracks = pickMixTracks(newestInLang, usedKeys, 10, 3);
     if (trendingTracks.length > 0) {
+      const trendingCover = pickDistinctCoverTrack(
+        trendingTracks,
+        usedCoverIds,
+        langTracks
+      );
       editorialHitMixes.push({
         id: `auto-mix-trending-${langId}`,
         title: `Trending Now ${langDisplayName}`,
@@ -426,7 +547,7 @@ export function generateAutoMixShelves({
         kind: 'editorial',
         languageId: langId,
         tracks: trendingTracks,
-        coverTrack: trendingTracks[0],
+        coverTrack: trendingCover,
         artistNames: extractDistinctArtistNames(trendingTracks),
       });
     }
@@ -453,6 +574,11 @@ export function generateAutoMixShelves({
 
     const lang101Tracks = pickMixTracks(essentialsOrdered, usedKeys, 12, 3);
     if (lang101Tracks.length > 0) {
+      const lang101Cover = pickDistinctCoverTrack(
+        lang101Tracks,
+        usedCoverIds,
+        langTracks
+      );
       editorialHitMixes.push({
         id: `auto-mix-101-${langId}`,
         title: `${langDisplayName} 101`,
@@ -462,7 +588,7 @@ export function generateAutoMixShelves({
         kind: 'editorial',
         languageId: langId,
         tracks: lang101Tracks,
-        coverTrack: lang101Tracks[0],
+        coverTrack: lang101Cover,
         artistNames: extractDistinctArtistNames(lang101Tracks),
       });
     }
@@ -475,9 +601,20 @@ export function generateAutoMixShelves({
   const usedSeedArtistKeys = new Set<string>();
   const usedMixCardArtistKeys = new Set<string>();
 
-  const maxShelves = rankedArtists.length >= 4 ? 2 : rankedArtists.length >= 1 ? 1 : 0;
+  const pickedSeeds =
+    selectedIdSet.size > 0
+      ? rankedArtists.filter(
+          (r) =>
+            selectedNameSet.has(r.key) ||
+            (r.profile ? selectedIdSet.has(r.profile.id) : false) ||
+            r.tracks.some((t) => t.artistId && selectedIdSet.has(t.artistId))
+        )
+      : [];
+  const seedPool = pickedSeeds.length > 0 ? pickedSeeds : rankedArtists;
 
-  for (const seed of rankedArtists) {
+  const maxShelves = seedPool.length >= 2 ? 2 : seedPool.length >= 1 ? 1 : 0;
+
+  for (const seed of seedPool) {
     if (moreLikeArtistShelves.length >= maxShelves) break;
     if (usedSeedArtistKeys.has(seed.key)) continue;
     usedSeedArtistKeys.add(seed.key);
@@ -493,7 +630,12 @@ export function generateAutoMixShelves({
     );
     const peerBasePool = sameLangPool.length >= 4 ? sameLangPool : strictPool;
 
-    // Collect peer artists related by language, folkForm, or mood
+    // Collect peer artists related by explicit chart peer metadata, language, folkForm, or mood
+    const seedMeta = seed.profile
+      ? MULTI_LANGUAGE_ARTIST_META[seed.profile.id] ||
+        ARTIST_EXTENDED_META[seed.profile.id]
+      : undefined;
+    const seedDirectPeers = new Set(seedMeta?.relatedArtistIds || []);
     const seedForms = new Set(
       seed.tracks.map((t) => (t.folkForm || '').trim().toLowerCase()).filter(Boolean)
     );
@@ -505,10 +647,29 @@ export function generateAutoMixShelves({
       .filter((candidate) => {
         if (candidate.key === seed.key) return false;
         if (usedMixCardArtistKeys.has(candidate.key)) return false;
+        const isAllowedBySelection =
+          selectedIdSet.size === 0 ||
+          selectedNameSet.has(candidate.key) ||
+          peerNameSet.has(candidate.key) ||
+          (candidate.profile
+            ? selectedIdSet.has(candidate.profile.id) ||
+              peerIdSet.has(candidate.profile.id)
+            : false);
+        if (!isAllowedBySelection && pickedSeeds.length > 0) return false;
         return candidate.primaryLanguageId === seedLangId || selectedLanguages.length > 1;
       })
       .map((candidate) => {
-        let similarity = candidate.primaryLanguageId === seedLangId ? 5 : 1;
+        const isDirectPeer = Boolean(
+          candidate.profile && seedDirectPeers.has(candidate.profile.id)
+        );
+        const isSelected = Boolean(
+          selectedNameSet.has(candidate.key) ||
+            (candidate.profile && selectedIdSet.has(candidate.profile.id))
+        );
+        let similarity =
+          (isDirectPeer ? 8 : 0) +
+          (isSelected ? 6 : 0) +
+          (candidate.primaryLanguageId === seedLangId ? 5 : 1);
         for (const t of candidate.tracks) {
           if (seedForms.has((t.folkForm || '').trim().toLowerCase())) similarity += 2.5;
           for (const m of t.moods) {
@@ -534,6 +695,11 @@ export function generateAutoMixShelves({
     const primaryMixTracks = pickMixTracks(seedRelatedTracks, usedKeys, 10, 3);
     if (primaryMixTracks.length > 0) {
       usedMixCardArtistKeys.add(seed.key);
+      const primaryCover = pickDistinctCoverTrack(
+        [...seed.tracks, ...primaryMixTracks],
+        usedCoverIds,
+        peerBasePool
+      );
       shelfMixes.push({
         id: `auto-mix-artist-${seed.key}`,
         title: `${seed.displayName} Mix`,
@@ -543,7 +709,7 @@ export function generateAutoMixShelves({
         kind: 'artist-mix',
         languageId: seedLangId,
         tracks: primaryMixTracks,
-        coverTrack: seed.tracks[0] || primaryMixTracks[0],
+        coverTrack: primaryCover,
         artistNames: extractDistinctArtistNames(primaryMixTracks),
       });
     }
@@ -560,6 +726,11 @@ export function generateAutoMixShelves({
       const peerTracks = pickMixTracks(peerMixSource, usedKeys, 10, 3);
       if (peerTracks.length === 0) continue;
       usedMixCardArtistKeys.add(peer.key);
+      const peerCover = pickDistinctCoverTrack(
+        [...peer.tracks, ...peerTracks],
+        usedCoverIds,
+        peerBasePool
+      );
       shelfMixes.push({
         id: `auto-mix-peer-${seed.key}-${peer.key}`,
         title: `${peer.displayName} Mix`,
@@ -569,7 +740,7 @@ export function generateAutoMixShelves({
         kind: 'artist-mix',
         languageId: peer.primaryLanguageId,
         tracks: peerTracks,
-        coverTrack: peer.tracks[0] || peerTracks[0],
+        coverTrack: peerCover,
         artistNames: extractDistinctArtistNames(peerTracks),
       });
     }
@@ -600,6 +771,11 @@ export function generateAutoMixShelves({
       if (matchedVibe.length < 2) continue;
       const vibeTracks = pickMixTracks(matchedVibe, usedKeys, 10, 2);
       if (vibeTracks.length < 2) continue;
+      const vibeCover = pickDistinctCoverTrack(
+        vibeTracks,
+        usedCoverIds,
+        peerBasePool
+      );
       shelfMixes.push({
         id: `auto-mix-vibe-${seed.key}-${vibe.id}`,
         title: vibe.label,
@@ -609,7 +785,7 @@ export function generateAutoMixShelves({
         kind: 'vibe-mix',
         languageId: seedLangId,
         tracks: vibeTracks,
-        coverTrack: vibeTracks[0],
+        coverTrack: vibeCover,
         artistNames: extractDistinctArtistNames(vibeTracks),
       });
     }

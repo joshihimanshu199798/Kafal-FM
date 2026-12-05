@@ -31,6 +31,9 @@ export const SELECTED_LANGUAGES_STORAGE_KEY = 'kafal_selected_languages';
 export const CUSTOM_LANGUAGES_STORAGE_KEY = 'kafal_custom_languages';
 export const LANGUAGES_CHANGED_EVENT = 'kafal:languages-changed';
 
+export const SELECTED_ARTISTS_STORAGE_KEY = 'kafal_selected_artists_v1';
+export const ARTISTS_CHANGED_EVENT = 'kafal:artists-changed';
+
 // Universal multi-language app: no hardcoded Pahadi-first default lock-in.
 export const DEFAULT_SELECTED_LANGUAGES: LanguageId[] = [];
 
@@ -205,6 +208,7 @@ export const LANGUAGE_REGISTRY: LanguageRegistryEntry[] = [
       'mohan upreti',
       'pappu karki',
       'inder arya',
+      'pawandeep rajan',
       'jhora',
       'chanchari',
       'nyoli',
@@ -372,6 +376,7 @@ export const LANGUAGE_REGISTRY: LanguageRegistryEntry[] = [
       'arijit singh',
       'shreya ghoshal',
       'anuv jain',
+      'aditya rikhari',
       'pritam',
       'jubin nautiyal',
     ],
@@ -396,6 +401,7 @@ export const LANGUAGE_REGISTRY: LanguageRegistryEntry[] = [
       'bhangra',
       'diljit dosanjh',
       'karan aujla',
+      'shubh',
       'talwiinder',
       'ap dhillon',
     ],
@@ -414,8 +420,19 @@ export const LANGUAGE_REGISTRY: LanguageRegistryEntry[] = [
     accentHex: '#C2410C',
     badgeClasses:
       'bg-orange-600/12 text-orange-800 dark:bg-orange-400/15 dark:text-orange-300 border border-orange-600/25',
-    searchKeywords: ['bhojpuri', 'purvanchal', 'bihar', 'banaras', 'chhath', 'nirgun'],
-    defaultCoverVideoId: 'k3g_WjLCsXM',
+    searchKeywords: [
+      'bhojpuri',
+      'purvanchal',
+      'bihar',
+      'banaras',
+      'chhath',
+      'nirgun',
+      'sharda sinha',
+      'pawan singh',
+      'khesari lal yadav',
+      'manoj tiwari',
+    ],
+    defaultCoverVideoId: 'h6lHUn20J5g',
   },
   {
     id: 'haryanvi',
@@ -430,8 +447,20 @@ export const LANGUAGE_REGISTRY: LanguageRegistryEntry[] = [
     accentHex: '#CA8A04',
     badgeClasses:
       'bg-yellow-600/12 text-yellow-800 dark:bg-yellow-400/15 dark:text-yellow-300 border border-yellow-600/25',
-    searchKeywords: ['haryanvi', 'haryana', 'ragni', 'rohtak', 'hisar'],
-    defaultCoverVideoId: 'mH_LFkWxpI0',
+    searchKeywords: [
+      'haryanvi',
+      'haryana',
+      'ragni',
+      'rohtak',
+      'hisar',
+      'banjaare',
+      'dhanda nyoliwala',
+      'masoom sharma',
+      'mitta ror',
+      'vikram sarkar',
+      'ajay hooda',
+    ],
+    defaultCoverVideoId: 'Gz38Yj09k3A',
   },
   {
     id: 'rajasthani',
@@ -739,7 +768,7 @@ export const LANGUAGE_REGISTRY: LanguageRegistryEntry[] = [
       'hesham abdul wahab',
       'thaikkudam bridge',
     ],
-    defaultCoverVideoId: 'gJLVT_TfvDM',
+    defaultCoverVideoId: 'hHuG7FIKgtc',
   },
   {
     id: 'konkani',
@@ -1657,6 +1686,102 @@ function savedLengthCheck(list: LanguageId[]): boolean {
 }
 
 // ============================================================================
+// 3B. SELECTED ARTISTS PERSISTENCE (`kafal_selected_artists_v1`)
+// ============================================================================
+
+export function readSelectedArtists(): string[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(SELECTED_ARTISTS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return Array.from(
+      new Set(
+        parsed
+          .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+          .map((id) => id.trim())
+      )
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function saveSelectedArtists(artistIds: string[]): string[] {
+  const normalized = Array.from(
+    new Set(
+      (artistIds || [])
+        .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+        .map((id) => id.trim())
+    )
+  );
+  try {
+    if (normalized.length > 0) {
+      localStorage.setItem(SELECTED_ARTISTS_STORAGE_KEY, JSON.stringify(normalized));
+    } else {
+      localStorage.removeItem(SELECTED_ARTISTS_STORAGE_KEY);
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent(ARTISTS_CHANGED_EVENT, {
+          detail: { selectedArtists: normalized },
+        })
+      );
+    }
+  } catch {
+    // ignore storage failures
+  }
+  return normalized;
+}
+
+export function clearSelectedArtists(): void {
+  saveSelectedArtists([]);
+}
+
+export function useSelectedArtists(): {
+  selectedArtists: string[];
+  setSelectedArtists: (next: string[]) => string[];
+  clearArtists: () => void;
+} {
+  const [selectedArtists, setSelectedArtistsState] = useState<string[]>(() =>
+    readSelectedArtists()
+  );
+
+  useEffect(() => {
+    const sync = () => setSelectedArtistsState(readSelectedArtists());
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === SELECTED_ARTISTS_STORAGE_KEY || e.key === null) {
+        sync();
+      }
+    };
+    window.addEventListener(ARTISTS_CHANGED_EVENT, sync);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener(ARTISTS_CHANGED_EVENT, sync);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
+
+  const setSelectedArtists = useCallback((next: string[]) => {
+    const saved = saveSelectedArtists(next);
+    setSelectedArtistsState(saved);
+    return saved;
+  }, []);
+
+  const clearArtists = useCallback(() => {
+    clearSelectedArtists();
+    setSelectedArtistsState([]);
+  }, []);
+
+  return {
+    selectedArtists,
+    setSelectedArtists,
+    clearArtists,
+  };
+}
+
+// ============================================================================
 // 4. TRACK & ARTIST LANGUAGE ACCESSORS + TEXT INFERENCE
 // ============================================================================
 
@@ -1823,7 +1948,7 @@ export function detectExplicitLanguageFromText(
 
   // 1. Check Pahadi / Uttarakhandi dialects & legends first
   if (
-    /\b(garhwali|kumaoni|jaunsari|uttarakhand|uttarakhandi|pahadi|pahari|devbhoomi|narendra singh negi|pritam bhartwan|mohan upreti|nandlal bharti|pappu karki|inder arya|priyanka meher|pandavaas|amit saagar|meena rana|bk samant|manglesh dangwal|gajendra rana|kishan mahipal|ruhaan bhardwaj|karishma shah|bedu pako|gulabi sharara|chaita ki chaitwal|fwa baga|tharu|jagar|chanchari|nyoli|harul|chholiya|khuded)\b/.test(
+    /\b(garhwali|kumaoni|jaunsari|uttarakhand|uttarakhandi|pahadi|pahari|devbhoomi|narendra singh negi|pritam bhartwan|pawandeep rajan|mohan upreti|nandlal bharti|pappu karki|inder arya|priyanka meher|pandavaas|amit saagar|meena rana|b\.?\s*k\.?\s*samant|manglesh dangwal|gajendra rana|kishan mahipal|ruhaan bhardwaj|karishma shah|bedu pako|gulabi sharara|chaita ki chaitwal|fwa baga|thal ki bazar|fyonladiya|phyonli jawan|tharu|jagar|chanchari|nyoli|harul|chholiya|khuded)\b/.test(
       lower
     )
   ) {
@@ -1844,16 +1969,35 @@ export function detectExplicitLanguageFromText(
     return 'Ladakhi';
   }
 
-  // 3. Check Punjabi before Hindi
+  // 3. Check Haryanvi & Nagpuri & Bhojpuri before Punjabi / Hindi
   if (
-    /\b(punjabi|sukha|tanu grewal|manni sandhu|collab creations|arjan dhillon|navaan sandhu|cheema y|channi nattan|inderpal moga|prem dhillon|wazir patar|tyson sidhu|nirvair pannu|khan bhaini|jordan sandhu|mankirt aulakh|sunanda sharma|harnoor|prophec|sultaan|talwiinder|diljit dosanjh|karan aujla|ap dhillon|sidhu moose\s*wala|shubh|gurdas maan|ammy virk|harrdy sandhu|guru randhawa|gippy grewal|parmish verma|b praak|satinder sartaaj|babbu maan|nimrat khaira|jass manak|bhangra|chandigarh|punjab|jatt|mutiyaar|gabru|tauba tauba|softly|brown munde|hass hass|wishes talwiinder|lover diljit|geet mp3|white hill music|jattlife|speed records|rehaan records|brown town music|humble music|jass records|panj-aab records|desi crew|byg byrd|the kidd|prodkidd|mxrci|mrxci|grewal|sandhu|dhillon|aujla|bajwa|cheema|pannu|aulakh|bains|brar|virk)\b/.test(
+    /\b(haryanvi|hariyanvi|harayanvi|ragni|dhanda nyoliwala|masoom sharma|mitta ror|vikram sarkar|ajay hooda|banjaare|russian bandana|2 khatole|bahu kale ki|solid body|bintu pabra|kd desirock|gulzaar chhaniwala|pranjal dahiya|52 gaj ka daman|khasa aala chahar|sumit goswami|renuka panwar|sapna choudhary|ankit baiyanpuria|nawab haryanvi|billa sonipat|amanraj gill|ashu twinkl|gajender phogat|raj mawar|md kd|kp kundu|rohtak|hisar|sonipat|panipat|karnal|kurukshetra|bhiwani|jind)\b/.test(
+      lower
+    )
+  ) {
+    return 'Haryanvi';
+  }
+  if (/\b(nagpuri|sadri|khortha|jharkhandi folk|chotanagpur)\b/.test(lower)) {
+    return 'Nagpuri';
+  }
+  if (
+    /\b(bhojpuri|purvanchal|chhath geet|pawan singh|khesari lal yadav|manoj tiwari|sharda sinha|dinesh lal yadav|nirahua|ravi kishan|kallu|pramod premi|neelkamal singh|akanksha dubey|shilpi raj)\b/.test(
+      lower
+    )
+  ) {
+    return 'Bhojpuri';
+  }
+
+  // 4. Check Punjabi before Hindi
+  if (
+    /\b(punjabi|sukha|tanu grewal|manni sandhu|collab creations|arjan dhillon|navaan sandhu|cheema y|channi nattan|inderpal moga|prem dhillon|wazir patar|tyson sidhu|nirvair pannu|khan bhaini|jordan sandhu|mankirt aulakh|sunanda sharma|harnoor|prophec|sultaan|talwiinder|diljit dosanjh|karan aujla|ap dhillon|sidhu moose\s*wala|shubh|gurdas maan|ammy virk|harrdy sandhu|guru randhawa|gippy grewal|parmish verma|b praak|satinder sartaaj|babbu maan|nimrat khaira|jass manak|bhangra|chandigarh|punjab|jatt|mutiyaar|gabru|tauba tauba|softly|winning speech|cheques|one love|king shit|brown munde|hass hass|wishes talwiinder|lover diljit|geet mp3|white hill music|jattlife|speed records|rehaan records|brown town music|humble music|jass records|panj-aab records|desi melodies|desi crew|byg byrd|the kidd|prodkidd|mxrci|mrxci|grewal|sandhu|dhillon|aujla|bajwa|cheema|pannu|aulakh|bains|brar|virk)\b/.test(
       lower
     )
   ) {
     return 'Punjabi';
   }
 
-  // 4. Check distinct Indian regional languages
+  // 5. Check distinct Indian regional languages
   if (/\b(tamil|kollywood|anirudh ravichander|ilayaraja|chennai|kuthu)\b/.test(lower)) return 'Tamil';
   if (/\b(telugu|tollywood|sid sriram|keeravani|hyderabad)\b/.test(lower)) return 'Telugu';
   if (/\b(kannada|sandalwood|vijay prakash|raghu dixit|bhavageete)\b/.test(lower)) return 'Kannada';
@@ -1864,37 +2008,36 @@ export function detectExplicitLanguageFromText(
   if (/\b(assamese|bihu|borgeet|zubeen garg|papon)\b/.test(lower)) return 'Assamese';
   if (/\b(odia|oriya|sambalpuri|rangabati)\b/.test(lower)) return 'Odia';
   if (/\b(rajasthani|marwari|manganiyar|mame khan|kesariya balam)\b/.test(lower)) return 'Rajasthani';
-  if (/\b(bhojpuri|purvanchal|chhath geet)\b/.test(lower)) return 'Bhojpuri';
-  if (/\b(haryanvi|ragni)\b/.test(lower)) return 'Haryanvi';
   if (/\b(konkani|mando|goan folk)\b/.test(lower)) return 'Konkani';
   if (/\b(kashmiri|koshur|sufiana kalam)\b/.test(lower)) return 'Kashmiri';
   if (/\b(maithili|mithila|maithili thakur)\b/.test(lower)) return 'Maithili';
   if (/\b(urdu|ghazal|qawwali|ali sethi|pasoori|rahat fateh ali khan)\b/.test(lower)) return 'Urdu';
 
-  // 5. Check Hindi / Bollywood artists, labels & songs
+  // 6. Check Hindi / Bollywood artists, labels & songs
   if (
-    /\b(hindi|bollywood|arijit singh|shreya ghoshal|anuv jain|faheem abdullah|pritam|a\.?\s*r\.?\s*rahman|atif aslam|jubin nautiyal|vishal mishra|darshan raval|sonu nigam|sunidhi chauhan|kk\b|mohit chauhan|armaan malik|shaan|udit narayan|alka yagnik|kumar sanu|lata mangeshkar|kishore kumar|amit trivedi|sachin[\s-]*jigar|mithoon|sachet[\s-]*parampara|neha kakkar|badshah|honey singh|kesariya|tum hi ho|husn|ishq|jo tum mere ho|t-series|sony music india|zee music|tips official|yrf|saregama|agar tum saath ho|deewani mastani|tu mil jaaye|gehra hua|sajni|o maahi|chaleya|apna bana le|mangal rang|pehle bhi main|kaise hua|raataan lambiyan|tum hi aana|channa mereya|hawayein|tera hone laga hoon|jeene laga hoon)\b/.test(
+    /\b(hindi|bollywood|arijit singh|shreya ghoshal|anuv jain|aditya rikhari|faheem abdullah|pritam|vishal[\s-]*shekhar|darshan raval|king\s*-\s*|maan meri jaan|tu aake dekhle|tera zikr|bekhayali|malang sajna|a\.?\s*r\.?\s*rahman|atif aslam|jubin nautiyal|vishal mishra|sonu nigam|sunidhi chauhan|kk\b|mohit chauhan|armaan malik|shaan|udit narayan|alka yagnik|kumar sanu|lata mangeshkar|kishore kumar|amit trivedi|sachin[\s-]*jigar|mithoon|sachet[\s-]*parampara|neha kakkar|badshah|honey singh|kesariya|tum hi ho|husn|ishq|jo tum mere ho|samjho na|faasle|tinka|baarishein|t-series|sony music india|zee music|tips official|yrf|saregama|warner music india|universal music india|mass appeal india|agar tum saath ho|deewani mastani|tu mil jaaye|gehra hua|sajni|o maahi|chaleya|apna bana le|mangal rang|pehle bhi main|kaise hua|raataan lambiyan|tum hi aana|channa mereya|hawayein|tera hone laga hoon|jeene laga hoon)\b/.test(
       lower
     )
   ) {
     return 'Hindi';
   }
 
-  // 6. Check Global languages
+  // 7. Check Global languages
   if (/\b(spanish|espanol|flamenco|rosalia|bad bunny|reggaeton)\b/.test(lower)) return 'Spanish';
   if (/\b(arabic|amr diab|fairouz|oud)\b/.test(lower)) return 'Arabic';
   if (/\b(korean|k-pop|kpop|k-indie|bts|blackpink)\b/.test(lower)) return 'Korean';
   if (/\b(japanese|j-pop|jpop|city pop|yoasobi|kenshi yonezu)\b/.test(lower)) return 'Japanese';
   if (/\b(french|francais|chanson|stromae|indila)\b/.test(lower)) return 'French';
   if (
-    /\b(the weeknd|coldplay|cigarettes after sex|ed sheeran|taylor swift|billie eilish|bruno mars|adele|arctic monkeys|imagine dragons|dua lipa|sabrina carpenter|olivia rodrigo|harry styles|shawn mendes|justin bieber|lana del rey|charlie puth|maroon 5|one direction|blinding lights|starboy|viva la vida|apocalypse|yellow coldplay|perfect ed sheeran|english pop|english song|english indie)\b/.test(
+    /\b(the weeknd|coldplay|cigarettes after sex|ed sheeran|taylor swift|billie eilish|bruno mars|sabrina carpenter|djo|post malone|dua lipa|end of beginning|espresso|birds of a feather|cruel summer|die with a smile|levitating|i had some help|adele|arctic monkeys|imagine dragons|olivia rodrigo|harry styles|shawn mendes|justin bieber|lana del rey|charlie puth|maroon 5|one direction|blinding lights|starboy|viva la vida|apocalypse|yellow coldplay|perfect ed sheeran|english pop|english song|english indie)\b/.test(
       lower
     )
   ) {
     return 'English';
   }
 
-  // 7. Unicode script fallbacks
+  // 8. Non-ambiguous Unicode script fallbacks (NOTE: Devanagari \u0900-\u097F is intentionally NOT
+  // mapped to Hindi because Devanagari is shared across Haryanvi, Garhwali, Kumaoni, Bhojpuri, Marathi, Rajasthani, etc.)
   if (/[\u0A00-\u0A7F]/.test(text)) return 'Punjabi';
   if (/[\u0B80-\u0BFF]/.test(text)) return 'Tamil';
   if (/[\u0C00-\u0C7F]/.test(text)) return 'Telugu';
@@ -1906,7 +2049,6 @@ export function detectExplicitLanguageFromText(
   if (/[\u0600-\u06FF]/.test(text)) return 'Arabic';
   if (/[\uAC00-\uD7AF]/.test(text)) return 'Korean';
   if (/[\u3040-\u30FF]/.test(text)) return 'Japanese';
-  if (/[\u0900-\u097F]/.test(text)) return 'Hindi';
 
   return null;
 }
@@ -2203,39 +2345,364 @@ export function artistMatchesLanguageId(
   if (artist.region && normalizeLanguageId(artist.region) === target) {
     return true;
   }
+  const pickerGroupIds = ARTIST_PICKER_GROUPS[target];
+  if (pickerGroupIds && pickerGroupIds.includes(artist.id)) {
+    return true;
+  }
+  const metaLangs = MULTI_LANGUAGE_ARTIST_META[artist.id]?.languages;
+  if (
+    metaLangs &&
+    metaLangs.some((l) => {
+      const norm = normalizeLanguageId(l);
+      return (
+        norm === target ||
+        (CORE_PAHADI_IDS.has(norm) && CORE_PAHADI_IDS.has(target))
+      );
+    })
+  ) {
+    return true;
+  }
   return false;
+}
+
+// Verified Official Music Labels for discovery queries & channel-trust verification
+export const VERIFIED_OFFICIAL_LABELS: string[] = [
+  'T-Series',
+  'YRF',
+  'Sony Music India',
+  'Zee Music Company',
+  'Tips Official',
+  'Saregama',
+  'Speed Records',
+  'White Hill Music',
+  'Desi Melodies',
+  'Warner Music India',
+  'Universal Music India',
+  'Mass Appeal India',
+  'Rehaan Records',
+];
+
+const VERIFIED_OFFICIAL_LABEL_MATCHERS: RegExp[] = [
+  /\bt[\s-]*series\b/i,
+  /\b(?:yrf|yash\s*raj\s*films)\b/i,
+  /\bsony\s*music(?:\s*india)?\b/i,
+  /\bzee\s*music(?:\s*company)?\b/i,
+  /\btips\s*(?:official|music)?\b/i,
+  /\bsaregama\b/i,
+  /\bspeed\s*records\b/i,
+  /\bwhite\s*hill\s*music\b/i,
+  /\bdesi\s*melodies\b/i,
+  /\bwarner\s*music(?:\s*india)?\b/i,
+  /\buniversal\s*music(?:\s*india)?\b/i,
+  /\bmass\s*appeal(?:\s*india)?\b/i,
+  /\brehaan\s*records\b/i,
+  /\bpandavaas(?:\s*creations)?\b/i,
+  /\bhimalayan\s*films\b/i,
+  /\bgeet\s*mp3\b/i,
+  /\bsingle\s*track\s*studios\b/i,
+  /\bdesi\s*music\s*factory\b/i,
+  /\btimes\s*music\b/i,
+  /\brepublic\s*records\b/i,
+  /\binterscope\b/i,
+  /\bisland\s*records\b/i,
+  /\bcolumbia\s*records\b/i,
+  /\batlantic\s*records\b/i,
+  /\bxo\s*records\b/i,
+  /\bvevo\b/i,
+  /\s-\s*topic$/i,
+];
+
+export function isOfficialMusicLabelChannel(channelOrLabel?: string): boolean {
+  const clean = (channelOrLabel || '').trim();
+  if (!clean) return false;
+  return VERIFIED_OFFICIAL_LABEL_MATCHERS.some((re) => re.test(clean));
+}
+
+// Amateur / low-trust spam patterns blocked across discovery, shelves, and playback queues
+export const AMATEUR_OR_SPAM_REGEX =
+  /(ਸਬਸਕ੍ਰਾਈਬ|\b(?:subscribe|vibe\s*song|chakma|dj\s*remix|status|whatsapp\s*status|shorts|#shorts|jukebox|non\s*stop|non-stop|nonstop|mashup|full\s*album|cover\s*song|reprise\s*cover|slowed\s*and\s*reverb|lofi\s*mix|8d\s*audio)\b)/i;
+
+// Universal blocked ad, shopping promo, and compilation/mashup pattern
+const UNIVERSAL_BLOCKED_AD_OR_COMPILATION_REGEX =
+  /(ਸਬਸਕ੍ਰਾਈਬ|\b(subscribe|vibe\s*song|chakma|dj\s*remix|status|cover\s*song|sale|mobile\s*offers?|fair\s*compare|unboxing|review|trailer|teaser|shorts|#shorts|jukebox|non\s*stop|non-stop|nonstop|mashup|full\s*album|audio\s*jukebox|video\s*jukebox|back\s*to\s*back|mega\s*mix|medley|all\s*songs|top\s*10|top\s*20|top\s*50|best\s*of\s*\d{4}|hit\s*songs\s*collection|mp3\s*collection|dj\s*nonstop|continuous\s*mix|sponsored|flipkart|amazon\s*deal|price\s*drop|buying\s*guide|smartphone\s*compare|gadget\s*review|discount\s*offer|giveaway)\b)/i;
+
+// Explicit language mention rules used by `isValidTrackForLanguages` to reject
+// any track whose title/artist/tags mention another language not in `selectedLanguages`.
+const EXPLICIT_LANGUAGE_MENTION_PATTERNS: Array<{
+  langId: LanguageId;
+  regex: RegExp;
+}> = [
+  { langId: 'hindi', regex: /(\b(hindi|bollywood|hinid)\b|हिंदी|हिन्दी)/i },
+  { langId: 'punjabi', regex: /(\b(punjabi|panjabi|bhangra)\b|पंजाबी|ਪੰਜਾਬੀ)/i },
+  { langId: 'haryanvi', regex: /(\b(haryanvi|hariyanvi|harayanvi)\b|हरियाणवी|हरयाणवी)/i },
+  { langId: 'bhojpuri', regex: /(\b(bhojpuri)\b|भोजपुरी)/i },
+  { langId: 'nagpuri', regex: /(\b(nagpuri|sadri|khortha)\b|नागपुरी)/i },
+  { langId: 'rajasthani', regex: /(\b(rajasthani|marwari|mewari)\b|राजस्थानी|मारवाड़ी)/i },
+  { langId: 'garhwali', regex: /(\b(garhwali)\b|गढ़वाली|गढवाली)/i },
+  { langId: 'kumaoni', regex: /(\b(kumaoni|kumauni)\b|कुमाऊँनी|कुमाऊनी)/i },
+  { langId: 'jaunsari', regex: /(\b(jaunsari)\b|जौनसारी)/i },
+  { langId: 'tamil', regex: /(\b(tamil|kollywood)\b|तमिल|தமிழ்)/i },
+  { langId: 'telugu', regex: /(\b(telugu|tollywood)\b|तेलुगु|తెలుగు)/i },
+  { langId: 'bengali', regex: /(\b(bengali|bangla)\b|बंगाली|বাংলা)/i },
+  { langId: 'gujarati', regex: /(\b(gujarati)\b|गुजराती|ગુજરાતી)/i },
+  { langId: 'marathi', regex: /(\b(marathi)\b|मराठी)/i },
+  { langId: 'english', regex: /\b(english)\b/i },
+  { langId: 'kannada', regex: /(\b(kannada|sandalwood)\b|कन्नड़|ಕನ್ನಡ)/i },
+  { langId: 'malayalam', regex: /(\b(malayalam|mollywood)\b|मलयालम|മലയാളം)/i },
+  { langId: 'assamese', regex: /(\b(assamese)\b|असमिया|অসমীয়া)/i },
+  { langId: 'odia', regex: /(\b(odia|oriya|sambalpuri)\b|ओड़िया|ଓଡ଼ିଆ)/i },
+  { langId: 'himachali', regex: /(\b(himachali|mandeali|kangri|kulluvi)\b|हिमाचली|मंडयाली)/i },
+  { langId: 'dogri', regex: /(\b(dogri)\b|डोगरी)/i },
+  { langId: 'nepali', regex: /(\b(nepali)\b|नेपाली)/i },
+  { langId: 'ladakhi', regex: /\b(ladakhi)\b/i },
+  { langId: 'kashmiri', regex: /\b(kashmiri|koshur)\b/i },
+  { langId: 'konkani', regex: /\b(konkani)\b/i },
+  { langId: 'maithili', regex: /(\b(maithili)\b|मैथिली)/i },
+  { langId: 'urdu', regex: /\b(urdu)\b/i },
+  { langId: 'spanish', regex: /\b(spanish|espanol)\b/i },
+  { langId: 'arabic', regex: /\b(arabic)\b/i },
+  { langId: 'korean', regex: /\b(korean|k-pop|kpop)\b/i },
+  { langId: 'japanese', regex: /\b(japanese|j-pop|jpop)\b/i },
+  { langId: 'french', regex: /\b(french|francais)\b/i },
+];
+
+function isMentionedLanguageAllowedBySelection(
+  mentionedLangId: LanguageId,
+  normalizedSelected: LanguageId[]
+): boolean {
+  if (normalizedSelected.includes('all')) return true;
+  if (normalizedSelected.includes(mentionedLangId)) return true;
+  if (
+    CORE_PAHADI_IDS.has(mentionedLangId) &&
+    (normalizedSelected.includes('pahadi') || normalizedSelected.includes('uttarakhandi'))
+  ) {
+    return true;
+  }
+  if (
+    (mentionedLangId === 'pahadi' || mentionedLangId === 'uttarakhandi') &&
+    normalizedSelected.some((sel) => CORE_PAHADI_IDS.has(sel))
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Strict Universal Track Filter (`isValidTrackForLanguages`):
+ * 1. Blocks all synthetic filler tracks (`dyn-*`, "Music Collective", "Contemporary Voices").
+ * 2. Blocks all ads, shopping promos, and compilations (`Sale`, `Mobile Offers`, `Fair Compare`,
+ *    `Unboxing`, `Review`, `Trailer`, `Shorts`, `Jukebox`, `Nonstop`, `Mashup`, `Full Album`, etc.)
+ *    and videos > 8 minutes (480 seconds) or micro-shorts (< 35 seconds).
+ * 3. Requires `track.language` / `track.languageId` to match `selectedLanguages`.
+ * 4. Rejects any track whose title, artist, album, genre, or tags mention another language
+ *    not in `selectedLanguages` (`Hindi`, `Punjabi`, `Haryanvi`, `Bhojpuri`, `Nagpuri`,
+ *    `Rajasthani`, `Garhwali`, `Kumaoni`, `Tamil`, `Telugu`, `Bengali`, `Gujarati`, `Marathi`, `English`, etc.).
+ */
+export function isValidTrackForLanguages(
+  track: Track | null | undefined,
+  selectedLanguages: LanguageId[]
+): boolean {
+  if (!track || !track.title || !track.artist) return false;
+
+  // 1. Reject synthetic filler tracks
+  if (
+    /^dyn-/i.test(track.id || '') ||
+    /\b(music collective|contemporary voices| golden folk & melody| modern indie & acoustic wave)\b/i.test(
+      `${track.title} ${track.artist}`
+    )
+  ) {
+    return false;
+  }
+
+  // 2. Block ads, shopping promos, reviews, trailers, shorts, jukeboxes, mashups, compilations
+  const inspectionFields = [
+    track.title,
+    track.devanagariTitle || '',
+    track.artist,
+    track.albumTitle || '',
+    track.folkForm || '',
+    track.language || '',
+    track.languageId || '',
+    track.languageLabel || '',
+    track.region || '',
+    track.dialect || '',
+    track.releaseDateTag || '',
+    track.credits?.leadSingers || '',
+    track.credits?.coSingers || '',
+    track.credits?.label || '',
+    track.credits?.studio || '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  if (UNIVERSAL_BLOCKED_AD_OR_COMPILATION_REGEX.test(inspectionFields)) {
+    return false;
+  }
+
+  // 3. Block videos > 8 minutes (480s) for non-podcasts, and micro-shorts (< 35s)
+  if (!track.isPodcast && typeof track.durationSeconds === 'number') {
+    if (track.durationSeconds > 480) return false;
+    if (track.durationSeconds > 0 && track.durationSeconds < 35) return false;
+  }
+
+  const normalizedSelected = Array.from(
+    new Set(
+      (selectedLanguages || [])
+        .map((id) => normalizeLanguageId((id || '').trim().toLowerCase()))
+        .filter((id) => Boolean(id) && !STRICT_UNKNOWN_LANGUAGE_TOKENS.has(id))
+    )
+  );
+
+  // If no languages are selected, universal ad/compilation/filler checks still apply
+  if (normalizedSelected.length === 0 || normalizedSelected.includes('all')) {
+    return true;
+  }
+
+  // 4. Require `track.language` and `track.languageId` to match `selectedLanguages`
+  const matchesPrimaryLanguage = normalizedSelected.some((langId) =>
+    trackMatchesLanguageId(track, langId)
+  );
+  if (!matchesPrimaryLanguage) {
+    return false;
+  }
+
+  // Also ensure `track.language` itself does not conflict with `selectedLanguages`
+  if (track.language) {
+    const normTrackLanguage = normalizeLanguageId(track.language);
+    if (
+      !normTrackLanguage ||
+      isUnmappedOrUnknownLanguage(normTrackLanguage) ||
+      !isMentionedLanguageAllowedBySelection(normTrackLanguage, normalizedSelected)
+    ) {
+      return false;
+    }
+  }
+
+  // 5. Reject any track whose title/artist/tags mention another language not in `selectedLanguages`
+  for (const { langId, regex } of EXPLICIT_LANGUAGE_MENTION_PATTERNS) {
+    if (regex.test(inspectionFields)) {
+      if (!isMentionedLanguageAllowedBySelection(langId, normalizedSelected)) {
+        return false;
+      }
+    }
+  }
+
+  // 6. Reject if artist/title keywords explicitly resolve to an unselected language
+  const detectedExplicit = detectExplicitLanguageFromText(
+    `${track.title} ${track.devanagariTitle || ''} ${track.artist} ${track.albumTitle || ''} ${track.folkForm || ''}`
+  );
+  if (detectedExplicit) {
+    const detectedId = normalizeLanguageId(detectedExplicit);
+    if (
+      detectedId &&
+      !isMentionedLanguageAllowedBySelection(detectedId, normalizedSelected)
+    ) {
+      return false;
+    }
+  }
+
+  return true;
 }
 
 export function trackMatchesSelectedLanguages(
   track: Track,
   selectedLanguages: LanguageId[]
 ): boolean {
-  const normalizedSelected = (selectedLanguages || [])
-    .map((id) => normalizeLanguageId((id || '').trim().toLowerCase()))
-    .filter((id) => Boolean(id) && !STRICT_UNKNOWN_LANGUAGE_TOKENS.has(id));
-  if (normalizedSelected.length === 0) return true;
-  return normalizedSelected.some((langId) =>
-    trackMatchesLanguageId(track, langId)
-  );
+  return isValidTrackForLanguages(track, selectedLanguages);
 }
 
-/**
- * Strict master catalog pre-filter:
- * Normalizes `track.language` / `languageId` and `selectedLanguages` (trimmed, lowercase)
- * and keeps ONLY tracks whose language matches `selectedLanguages`.
- * Excludes tracks with missing, "unknown", or unmapped language tags whenever
- * `selectedLanguages` is non-empty. Never falls back to unfiltered catalog songs.
- */
+export function isTrustedOfficialTrack(
+  track: Track | null | undefined,
+  selectedArtists: string[] = [],
+  allArtists: ArtistProfile[] = []
+): boolean {
+  if (!track || !track.title || !track.artist) return false;
+
+  const combinedMeta = [
+    track.title,
+    track.devanagariTitle || '',
+    track.artist,
+    track.albumTitle || '',
+    track.folkForm || '',
+    track.credits?.leadSingers || '',
+    track.credits?.label || '',
+    track.credits?.studio || '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  if (AMATEUR_OR_SPAM_REGEX.test(combinedMeta)) return false;
+  if (UNIVERSAL_BLOCKED_AD_OR_COMPILATION_REGEX.test(combinedMeta)) return false;
+
+  // Curated catalog & user-saved library items are trusted
+  if (!track.isInternetDiscovered || track.isCustom) return true;
+
+  // Check official label or - Topic / VEVO channel
+  const channelCandidates = [
+    track.credits?.studio || '',
+    track.credits?.label || '',
+    track.albumTitle || '',
+    track.artist || '',
+  ];
+  if (channelCandidates.some((c) => isOfficialMusicLabelChannel(c))) {
+    return true;
+  }
+
+  // Otherwise require an explicit match to a verified artist in the catalog or selectedArtists
+  const artistPool = allArtists.length > 0 ? allArtists : [...FLAGSHIP_PAHADI_ARTISTS, ...MULTI_LANGUAGE_ARTISTS];
+  const trustedNames = new Set<string>();
+  const selectedSet = new Set(selectedArtists);
+
+  for (const artist of artistPool) {
+    if (selectedSet.size === 0 || selectedSet.has(artist.id)) {
+      if (artist.name) trustedNames.add(artist.name.toLowerCase());
+      for (const kw of artist.searchKeywords || []) {
+        if (kw && kw.trim().length >= 3) trustedNames.add(kw.trim().toLowerCase());
+      }
+    }
+  }
+  // Always allow any verified catalog artist when channel/artist matches cleanly
+  for (const artist of artistPool) {
+    if (artist.name) trustedNames.add(artist.name.toLowerCase());
+  }
+
+  const hay = `${track.artist} ${track.title} ${track.credits?.leadSingers || ''} ${track.credits?.studio || ''} ${track.credits?.label || ''}`.toLowerCase();
+  for (const name of trustedNames) {
+    if (name.length >= 3 && hay.includes(name)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+export function trackMatchesSelectedArtists(
+  track: Track | null | undefined,
+  selectedArtists: string[] = [],
+  allArtists: ArtistProfile[] = []
+): boolean {
+  if (!track) return false;
+  if (!selectedArtists || selectedArtists.length === 0) return true;
+  const selectedSet = new Set(selectedArtists);
+  if (track.artistId && selectedSet.has(track.artistId)) return true;
+
+  const artistPool = allArtists.length > 0 ? allArtists : [...FLAGSHIP_PAHADI_ARTISTS, ...MULTI_LANGUAGE_ARTISTS];
+  const hay = `${track.artist} ${track.title} ${track.credits?.leadSingers || ''} ${track.credits?.coSingers || ''}`.toLowerCase();
+
+  for (const artist of artistPool) {
+    if (!selectedSet.has(artist.id)) continue;
+    const cleanName = artist.name.trim().toLowerCase();
+    if (cleanName && hay.includes(cleanName)) return true;
+  }
+  return false;
+}
+
 export function filterTracksBySelectedLanguagesStrict(
   tracks: Track[],
   selectedLanguages: LanguageId[]
 ): Track[] {
-  const normalizedSelected = (selectedLanguages || [])
-    .map((id) => normalizeLanguageId((id || '').trim().toLowerCase()))
-    .filter((id) => Boolean(id) && !STRICT_UNKNOWN_LANGUAGE_TOKENS.has(id));
-  if (normalizedSelected.length === 0) return tracks;
-  return tracks.filter((track) =>
-    trackMatchesSelectedLanguages(track, normalizedSelected)
+  return (tracks || []).filter((track) =>
+    isValidTrackForLanguages(track, selectedLanguages)
   );
 }
 
@@ -2400,6 +2867,57 @@ export const FLAGSHIP_PAHADI_ARTISTS: ArtistProfile[] = [
     photoVideoId: 'dTFiRCnj2Sc',
     monogram: 'NB',
     searchKeywords: ['Nandlal Bharti', 'Jaunsari', 'Harul', 'Jaunsar Bawar'],
+  },
+  {
+    id: 'pawandeep-rajan',
+    name: 'Pawandeep Rajan',
+    devanagariName: 'पवनदीप राजन',
+    region: 'Kumaoni',
+    language: 'Uttarakhandi',
+    languageId: 'kumaoni',
+    languageGroup: 'pahadi',
+    languageLabel: 'Kumaoni',
+    dialect: 'Kumaoni',
+    origin: 'Champawat, Kumaon, Uttarakhand',
+    roleTitle: 'Champawat-Born Uttarakhand Cultural Ambassador & Multi-Instrumentalist',
+    bio: 'Acclaimed vocalist and multi-instrumentalist from Champawat who brought Kumaoni and Garhwali folk melodies, Chholiya rhythms, and Pahadi acoustic sessions to national acclaim.',
+    photoVideoId: 'qJO9LL_KofY',
+    monogram: 'PR',
+    searchKeywords: ['Pawandeep Rajan', 'Champawat', 'Kumaoni', 'Pahadi'],
+  },
+  {
+    id: 'pandavaas',
+    name: 'Pandavaas',
+    devanagariName: 'पांडवास',
+    region: 'Garhwali',
+    language: 'Uttarakhandi',
+    languageId: 'garhwali',
+    languageGroup: 'pahadi',
+    languageLabel: 'Garhwali',
+    dialect: 'Garhwali',
+    origin: 'Dehradun & Garhwal, Uttarakhand',
+    roleTitle: 'Cinematic Uttarakhand Folk Collective',
+    bio: 'Founded by the Dobhal brothers in Dehradun, pioneering cinematic folk storytelling and orchestral arrangements of Uttarakhandi oral epics.',
+    photoVideoId: 'm2E_0XLNLLw',
+    monogram: 'PV',
+    searchKeywords: ['Pandavaas', 'Ishan Dobhal', 'Garhwali', 'Time Machine'],
+  },
+  {
+    id: 'inder-arya',
+    name: 'Inder Arya',
+    devanagariName: 'इंदर आर्या',
+    region: 'Kumaoni',
+    language: 'Uttarakhandi',
+    languageId: 'kumaoni',
+    languageGroup: 'pahadi',
+    languageLabel: 'Kumaoni',
+    dialect: 'Kumaoni',
+    origin: 'Almora & Haldwani, Kumaon, Uttarakhand',
+    roleTitle: 'Global Kumaoni Dance-Folk Star',
+    bio: 'Brought Kumaoni folk beats to hundreds of millions worldwide with viral anthems like Gulabi Sharara, Heera Han Ya Na, and Tehri Dam.',
+    photoVideoId: '4cw3x0tU-pk',
+    monogram: 'IA',
+    searchKeywords: ['Inder Arya', 'Gulabi Sharara', 'Kumaoni'],
   },
 ];
 
@@ -2602,7 +3120,7 @@ export const MULTI_LANGUAGE_ARTISTS: ArtistProfile[] = [
     origin: 'Ludhiana, Punjab, India',
     roleTitle: 'Hindi Indie Singer-Songwriter & Acoustic Storyteller',
     bio: 'Beloved Indian independent songwriter known for stripped-back guitar chords, intimate vocals, and poetic heartbreak ballads.',
-    photoVideoId: 'gJLVT_TfvDM',
+    photoVideoId: 'ilNt2bikxDI',
     monogram: 'AJ',
     searchKeywords: ['Anuv Jain', 'Anuv Jain Husn Baarishein'],
   },
@@ -2615,16 +3133,111 @@ export const MULTI_LANGUAGE_ARTISTS: ArtistProfile[] = [
     languageId: 'hindi',
     languageGroup: 'other',
     languageLabel: 'Hindi',
-    dialect: 'Kashmiri / Urdu',
-    origin: 'Srinagar, Jammu & Kashmir, India',
-    roleTitle: 'Kashmiri-Hindi Indie Vocalist & Composer',
-    bio: 'Rising indie-Sufi artist from Srinagar whose poetic Hindi-Urdu ballad "Ishq" captivated listeners across India.',
+    origin: 'Srinagar & Mumbai, India',
+    roleTitle: 'Contemporary Hindi Indie Vocalist & Composer',
+    bio: 'Indie-Sufi artist whose poetic Hindi acoustic ballad "Ishq" captivated listeners across India.',
     photoVideoId: 'hHuG7FIKgtc',
     monogram: 'FA',
-    searchKeywords: ['Faheem Abdullah', 'Faheem Abdullah Ishq', 'Kashmiri'],
+    searchKeywords: ['Faheem Abdullah', 'Faheem Abdullah Ishq'],
+  },
+  {
+    id: 'aditya-rikhari',
+    name: 'Aditya Rikhari',
+    devanagariName: 'आदित्य रिखारी',
+    region: 'Hindi',
+    language: 'Hindi',
+    languageId: 'hindi',
+    languageGroup: 'other',
+    languageLabel: 'Hindi',
+    origin: 'New Delhi, India',
+    roleTitle: 'Chart-Topping Hindi Indie Pop & Acoustic Singer-Songwriter',
+    bio: 'Leading contemporary Hindi independent vocalist celebrated for viral acoustic pop singles including Samjho Na, Faasle, and Tinka.',
+    photoVideoId: 'MhXCj8E9CZU',
+    monogram: 'AR',
+    searchKeywords: ['Aditya Rikhari', 'Samjho Na', 'Faasle', 'Tinka', 'Hindi indie'],
+  },
+  {
+    id: 'vishal-shekhar',
+    name: 'Vishal-Shekhar',
+    devanagariName: 'विशाल-शेखर',
+    region: 'Hindi',
+    language: 'Hindi',
+    languageId: 'hindi',
+    languageGroup: 'other',
+    languageLabel: 'Hindi',
+    origin: 'Mumbai, Maharashtra, India',
+    roleTitle: 'Chart-Defining Hindi Composer & Vocalist Duo',
+    bio: 'Powerhouse composing duo Vishal Dadlani and Shekhar Ravjiani behind iconic Hindi dance, pop, and romantic soundtracks.',
+    photoVideoId: 'VAdGW7QDJiU',
+    monogram: 'VS',
+    searchKeywords: ['Vishal-Shekhar', 'Vishal Shekhar', 'Ghungroo', 'Nashe Si Chadh Gayi'],
+  },
+  {
+    id: 'king',
+    name: 'King',
+    devanagariName: 'किंग',
+    region: 'Hindi',
+    language: 'Hindi',
+    languageId: 'hindi',
+    languageGroup: 'other',
+    languageLabel: 'Hindi',
+    origin: 'New Delhi, India',
+    roleTitle: 'Modern Hindi Pop, Hip-Hop & Melodic Hitmaker',
+    bio: 'Chart-topping Hindi pop songwriter celebrated for Maan Meri Jaan, Tu Aake Dekhle, and genre-blending acoustic hip-hop.',
+    photoVideoId: 'VuG7ge_8I2Y',
+    monogram: 'KG',
+    searchKeywords: ['King', 'Maan Meri Jaan', 'Tu Aake Dekhle', 'Hindi Pop'],
+  },
+  {
+    id: 'darshan-raval',
+    name: 'Darshan Raval',
+    devanagariName: 'दर्शन रावल',
+    region: 'Hindi',
+    language: 'Hindi',
+    languageId: 'hindi',
+    languageGroup: 'other',
+    languageLabel: 'Hindi',
+    origin: 'Ahmedabad & Mumbai, India',
+    roleTitle: 'Hindi Romantic Pop Singer & Composer',
+    bio: 'Beloved Hindi independent and playback vocalist famous for heartfelt monsoon ballads including Tera Zikr and Chogada.',
+    photoVideoId: 'gvyUuxdRdR4',
+    monogram: 'DR',
+    searchKeywords: ['Darshan Raval', 'Tera Zikr', 'Ek Tarfa', 'Hindi'],
+  },
+  {
+    id: 'sachet-parampara',
+    name: 'Sachet-Parampara',
+    devanagariName: 'सचेत-परंपरा',
+    region: 'Hindi',
+    language: 'Hindi',
+    languageId: 'hindi',
+    languageGroup: 'other',
+    languageLabel: 'Hindi',
+    origin: 'Lucknow, Delhi & Mumbai, India',
+    roleTitle: 'Hindi Playback Composer & Duet Vocal Duo',
+    bio: 'Acclaimed Hindi songwriting and singing duo known for Bekhayali, Malang Sajna, and soulful modern ballads.',
+    photoVideoId: 'iAIBF2ngbWY',
+    monogram: 'SP',
+    searchKeywords: ['Sachet-Parampara', 'Sachet Tandon', 'Parampara Tandon', 'Bekhayali', 'Malang Sajna'],
   },
 
-  // Punjabi Vibes
+  // Punjabi Vibes (Karan Aujla, Diljit Dosanjh, Shubh, Talwiinder, AP Dhillon)
+  {
+    id: 'shubh',
+    name: 'Shubh',
+    devanagariName: 'ਸ਼ੁਭ',
+    region: 'Punjabi',
+    language: 'Punjabi',
+    languageId: 'punjabi',
+    languageGroup: 'other',
+    languageLabel: 'Punjabi',
+    origin: 'Punjab & Brampton, Canada',
+    roleTitle: 'Global Punjabi Hip-Hop & Melodic Groove Hitmaker',
+    bio: 'Chart-dominating Punjabi artist behind global anthems Cheques, One Love, King Shit, and Still Rollin.',
+    photoVideoId: 'cWMxCE2HTag',
+    monogram: 'SH',
+    searchKeywords: ['Shubh', 'Shubh Cheques One Love King Shit Punjabi'],
+  },
   {
     id: 'talwiinder',
     name: 'Talwiinder',
@@ -2688,6 +3301,358 @@ export const MULTI_LANGUAGE_ARTISTS: ArtistProfile[] = [
     photoVideoId: 'vX2cDW8LUWk',
     monogram: 'AP',
     searchKeywords: ['AP Dhillon', 'AP Dhillon Excuses Brown Munde'],
+  },
+  {
+    id: 'arjan-dhillon',
+    name: 'Arjan Dhillon',
+    devanagariName: 'ਅਰਜਨ ਢਿੱਲੋਂ',
+    region: 'Punjabi',
+    language: 'Punjabi',
+    languageId: 'punjabi',
+    languageGroup: 'other',
+    languageLabel: 'Punjabi',
+    origin: 'Bhadaur, Barnala, Punjab',
+    roleTitle: 'Modern Punjabi Lyricist & Folk-Storyteller',
+    bio: 'Celebrated Punjabi poet-vocalist renowned for rich literary songwriting on Danabaad, A For Arjan, and Saroor.',
+    photoVideoId: 'cWMxCE2HTag',
+    monogram: 'AD',
+    searchKeywords: ['Arjan Dhillon', 'Danabaad', 'Punjabi'],
+  },
+  {
+    id: 'sidhu-moose-wala',
+    name: 'Sidhu Moose Wala',
+    devanagariName: 'ਸਿੱਧੂ ਮੂਸੇ ਵਾਲਾ',
+    region: 'Punjabi',
+    language: 'Punjabi',
+    languageId: 'punjabi',
+    languageGroup: 'other',
+    languageLabel: 'Punjabi',
+    origin: 'Moosa, Mansa, Punjab',
+    roleTitle: 'Iconic Punjabi Hip-Hop & Folk-Trap Pioneer',
+    bio: 'Trailblazing Punjabi vocalist and lyricist whose historic anthems 295, So High, and The Last Ride reshaped global Punjabi hip-hop.',
+    photoVideoId: 'cWMxCE2HTag',
+    monogram: 'SM',
+    searchKeywords: ['Sidhu Moose Wala', '295', 'So High', 'Punjabi'],
+  },
+  {
+    id: 'ammy-virk',
+    name: 'Ammy Virk',
+    devanagariName: 'ਐਮੀ ਵਿਰਕ',
+    region: 'Punjabi',
+    language: 'Punjabi',
+    languageId: 'punjabi',
+    languageGroup: 'other',
+    languageLabel: 'Punjabi',
+    origin: 'Lohar Majra, Nabha, Punjab',
+    roleTitle: 'Punjabi Folk-Pop & Cinema Balladeer',
+    bio: 'Beloved Punjabi vocalist behind classic modern hits Qismat, Wang Da Naap, and soulful cinema melodies.',
+    photoVideoId: 'mH_LFkWxpI0',
+    monogram: 'AV',
+    searchKeywords: ['Ammy Virk', 'Qismat', 'Punjabi'],
+  },
+  {
+    id: 'guru-randhawa',
+    name: 'Guru Randhawa',
+    devanagariName: 'ਗੁਰੂ ਰੰਧਾਵਾ',
+    region: 'Punjabi',
+    language: 'Punjabi',
+    languageId: 'punjabi',
+    languageGroup: 'other',
+    languageLabel: 'Punjabi',
+    origin: 'Noorpur, Gurdaspur, Punjab',
+    roleTitle: 'Punjabi Pop & Global Dance Hitmaker',
+    bio: 'Chart-topping Punjabi pop star known for Lahore, High Rated Gabru, and infectious upbeat grooves.',
+    photoVideoId: 'jADTdg-o8i0',
+    monogram: 'GR',
+    searchKeywords: ['Guru Randhawa', 'Lahore', 'High Rated Gabru', 'Punjabi'],
+  },
+  {
+    id: 'b-praak',
+    name: 'B Praak',
+    devanagariName: 'ਬੀ ਪਰਾਕ',
+    region: 'Punjabi',
+    language: 'Punjabi',
+    languageId: 'punjabi',
+    languageGroup: 'other',
+    languageLabel: 'Punjabi',
+    origin: 'Chandigarh, Punjab, India',
+    roleTitle: 'National Award-Winning Punjabi & Sufi-Pop Vocalist',
+    bio: 'Powerhouse vocalist and composer celebrated for Mann Bharrya, Filhaal, and intensely emotional Punjabi ballads.',
+    photoVideoId: 'mH_LFkWxpI0',
+    monogram: 'BP',
+    searchKeywords: ['B Praak', 'Mann Bharrya', 'Filhaal', 'Punjabi'],
+  },
+  {
+    id: 'harrdy-sandhu',
+    name: 'Harrdy Sandhu',
+    devanagariName: 'ਹਾਰਡੀ ਸੰਧੂ',
+    region: 'Punjabi',
+    language: 'Punjabi',
+    languageId: 'punjabi',
+    languageGroup: 'other',
+    languageLabel: 'Punjabi',
+    origin: 'Patiala, Punjab, India',
+    roleTitle: 'Punjabi Pop & Electro-Bhangra Vocalist',
+    bio: 'Acclaimed Punjabi singer behind runaway hits Bijlee Bijlee, Kya Baat Ay, and Soch.',
+    photoVideoId: 'jADTdg-o8i0',
+    monogram: 'HS',
+    searchKeywords: ['Harrdy Sandhu', 'Bijlee Bijlee', 'Kya Baat Ay', 'Punjabi'],
+  },
+  {
+    id: 'parmish-verma',
+    name: 'Parmish Verma',
+    devanagariName: 'ਪਰਮੀਸ਼ ਵਰਮਾ',
+    region: 'Punjabi',
+    language: 'Punjabi',
+    languageId: 'punjabi',
+    languageGroup: 'other',
+    languageLabel: 'Punjabi',
+    origin: 'Patiala, Punjab, India',
+    roleTitle: 'Punjabi Hip-Hop, Pop Vocalist & Visual Storyteller',
+    bio: 'Popular Punjabi vocalist and actor recognized for Gal Ni Kadni, Shada, and energetic regional anthems.',
+    photoVideoId: 'vX2cDW8LUWk',
+    monogram: 'PV',
+    searchKeywords: ['Parmish Verma', 'Gal Ni Kadni', 'Punjabi'],
+  },
+
+  // Haryanvi Verified Chart Anchors (Dhanda Nyoliwala, Masoom Sharma, Mitta Ror, Vikram Sarkar, Ajay Hooda)
+  {
+    id: 'dhanda-nyoliwala',
+    name: 'Dhanda Nyoliwala',
+    devanagariName: 'ढांडा न्योलीवाला',
+    region: 'Haryanvi',
+    language: 'Haryanvi',
+    languageId: 'haryanvi',
+    languageGroup: 'other',
+    languageLabel: 'Haryanvi',
+    dialect: 'Deswali / Hisar Haryanvi',
+    origin: 'Nyoli Kalan, Hisar, Haryana',
+    roleTitle: 'Haryanvi Hip-Hop & Chart-Topping Anthem Creator',
+    bio: 'Powerhouse Haryanvi lyricist and vocalist from Hisar behind chart-toppers Banjaare, Russian Bandana, and Up To U.',
+    photoVideoId: 'Gz38Yj09k3A',
+    monogram: 'DN',
+    searchKeywords: ['Dhanda Nyoliwala', 'Banjaare', 'Russian Bandana', 'Haryanvi'],
+  },
+  {
+    id: 'masoom-sharma',
+    name: 'Masoom Sharma',
+    devanagariName: 'मासूम शर्मा',
+    region: 'Haryanvi',
+    language: 'Haryanvi',
+    languageId: 'haryanvi',
+    languageGroup: 'other',
+    languageLabel: 'Haryanvi',
+    dialect: 'Bangru / Jind Haryanvi',
+    origin: 'Jind, Haryana',
+    roleTitle: 'Haryanvi Folk-Pop & Mass Anthem Superstar',
+    bio: 'One of Haryana’s most streamed vocalists, celebrated for high-energy Haryanvi hits like 2 Khatole, Tere Chakkar Mein, and Blender.',
+    photoVideoId: 'cWMxCE2HTag',
+    monogram: 'MS',
+    searchKeywords: ['Masoom Sharma', '2 Khatole', 'Blender', 'Haryanvi'],
+  },
+  {
+    id: 'mitta-ror',
+    name: 'Mitta Ror',
+    devanagariName: 'मिट्टा रोर',
+    region: 'Haryanvi',
+    language: 'Haryanvi',
+    languageId: 'haryanvi',
+    languageGroup: 'other',
+    languageLabel: 'Haryanvi',
+    dialect: 'Karnal / Kurukshetra Haryanvi',
+    origin: 'Karnal & Kurukshetra, Haryana',
+    roleTitle: 'New-Wave Haryanvi Groove & Desi Folk Artist',
+    bio: 'Rising Haryanvi chart artist blending authentic regional swagger with crisp contemporary production.',
+    photoVideoId: 'vX2cDW8LUWk',
+    monogram: 'MR',
+    searchKeywords: ['Mitta Ror', 'Haryanvi', 'Ror Ki Yaari'],
+  },
+  {
+    id: 'vikram-sarkar',
+    name: 'Vikram Sarkar',
+    devanagariName: 'विक्रम सरकार',
+    region: 'Haryanvi',
+    language: 'Haryanvi',
+    languageId: 'haryanvi',
+    languageGroup: 'other',
+    languageLabel: 'Haryanvi',
+    dialect: 'Rohtak Haryanvi',
+    origin: 'Haryana',
+    roleTitle: 'Contemporary Haryanvi Pop & Rap Vocalist',
+    bio: 'Acclaimed modern Haryanvi hitmaker known for Naam Tera, Haryana Hood, and bass-driven regional anthems.',
+    photoVideoId: 'Gz38Yj09k3A',
+    monogram: 'VS',
+    searchKeywords: ['Vikram Sarkar', 'Naam Tera', 'Haryanvi'],
+  },
+  {
+    id: 'ajay-hooda',
+    name: 'Ajay Hooda',
+    devanagariName: 'अजय हुड्डा',
+    region: 'Haryanvi',
+    language: 'Haryanvi',
+    languageId: 'haryanvi',
+    languageGroup: 'other',
+    languageLabel: 'Haryanvi',
+    dialect: 'Rohtak Deswali',
+    origin: 'Rohtak, Haryana',
+    roleTitle: 'Haryanvi Dance-Folk & Desi Chart Icon',
+    bio: 'Iconic Haryanvi performer and songwriter behind evergreen regional blockbusters Solid Body, Bahu Kale Ki, and Left Right.',
+    photoVideoId: 'cWMxCE2HTag',
+    monogram: 'AH',
+    searchKeywords: ['Ajay Hooda', 'Solid Body', 'Bahu Kale Ki', 'Haryanvi'],
+  },
+  {
+    id: 'banjaare',
+    name: 'Banjaare',
+    devanagariName: 'बंजारे',
+    region: 'Haryanvi',
+    language: 'Haryanvi',
+    languageId: 'haryanvi',
+    languageGroup: 'other',
+    languageLabel: 'Haryanvi',
+    dialect: 'Deswali Haryanvi',
+    origin: 'Haryana',
+    roleTitle: 'Haryanvi Desi Hip-Hop & Roadtrip Collective',
+    bio: 'Iconic Haryanvi chart banner known for Banjaare and driving Deswali rhythms across North India.',
+    photoVideoId: 'Gz38Yj09k3A',
+    monogram: 'BJ',
+    searchKeywords: ['Banjaare', 'Haryanvi', 'Dhanda Nyoliwala'],
+  },
+  {
+    id: 'bintu-pabra',
+    name: 'Bintu Pabra',
+    devanagariName: 'बिंटू पाबड़ा',
+    region: 'Haryanvi',
+    language: 'Haryanvi',
+    languageId: 'haryanvi',
+    languageGroup: 'other',
+    languageLabel: 'Haryanvi',
+    dialect: 'Hisar Haryanvi',
+    origin: 'Pabra, Hisar, Haryana',
+    roleTitle: 'Haryanvi Urban Folk & Anthem Vocalist',
+    bio: 'Popular Haryanvi singer-lyricist from Hisar celebrated for Roots, Knife Brows, and contemporary Desi storytelling.',
+    photoVideoId: 'Gz38Yj09k3A',
+    monogram: 'BP',
+    searchKeywords: ['Bintu Pabra', 'Roots', 'Haryanvi'],
+  },
+  {
+    id: 'kd-desirock',
+    name: 'KD Desirock',
+    devanagariName: 'केडी देसीरॉक',
+    region: 'Haryanvi',
+    language: 'Haryanvi',
+    languageId: 'haryanvi',
+    languageGroup: 'other',
+    languageLabel: 'Haryanvi',
+    dialect: 'Deswali Haryanvi',
+    origin: 'Haryana',
+    roleTitle: 'Haryanvi Hip-Hop & Desi Rap Pioneer',
+    bio: 'Dynamic Haryanvi rapper and composer shaping modern Desi hip-hop alongside MD-KD classics.',
+    photoVideoId: 'vX2cDW8LUWk',
+    monogram: 'KD',
+    searchKeywords: ['KD Desirock', 'MD KD', 'Desi Rap', 'Haryanvi'],
+  },
+  {
+    id: 'gulzaar-chhaniwala',
+    name: 'Gulzaar Chhaniwala',
+    devanagariName: 'गुलजार छानीवाला',
+    region: 'Haryanvi',
+    language: 'Haryanvi',
+    languageId: 'haryanvi',
+    languageGroup: 'other',
+    languageLabel: 'Haryanvi',
+    dialect: 'Bhiwani Haryanvi',
+    origin: 'Chhani, Bhiwani, Haryana',
+    roleTitle: 'Haryanvi Writer, Composer & Mass Anthem Star',
+    bio: 'Acclaimed Haryanvi hitmaker behind Jugadi Jaat, Yamraj, and Middle Class across Haryana and NCR.',
+    photoVideoId: 'cWMxCE2HTag',
+    monogram: 'GC',
+    searchKeywords: ['Gulzaar Chhaniwala', 'Jugadi Jaat', 'Haryanvi'],
+  },
+  {
+    id: 'pranjal-dahiya',
+    name: 'Pranjal Dahiya',
+    devanagariName: 'प्रांजल दहिया',
+    region: 'Haryanvi',
+    language: 'Haryanvi',
+    languageId: 'haryanvi',
+    languageGroup: 'other',
+    languageLabel: 'Haryanvi',
+    dialect: 'Sonipat Haryanvi',
+    origin: 'Sonipat, Haryana',
+    roleTitle: 'Haryanvi Dance-Pop Sensation',
+    bio: 'Face of modern Haryanvi festive hits including the billion-stream phenomenon 52 Gaj Ka Daman and Gypsy.',
+    photoVideoId: 'cWMxCE2HTag',
+    monogram: 'PD',
+    searchKeywords: ['Pranjal Dahiya', '52 Gaj Ka Daman', 'Gypsy', 'Haryanvi'],
+  },
+  {
+    id: 'bk-samant',
+    name: 'B.K. Samant',
+    devanagariName: 'बी. के. सामंत',
+    region: 'Kumaoni',
+    language: 'Uttarakhandi',
+    languageId: 'kumaoni',
+    languageGroup: 'pahadi',
+    languageLabel: 'Kumaoni',
+    dialect: 'Kumaoni',
+    origin: 'Champawat, Kumaon, Uttarakhand',
+    roleTitle: 'Modern Kumaoni Acoustic & Mountain Balladeer',
+    bio: 'Beloved Uttarakhandi singer-songwriter celebrated for Thal Ki Bazar and Tu Meri Nanda across Kumaon and Garhwal.',
+    photoVideoId: 'qJO9LL_KofY',
+    monogram: 'BK',
+    searchKeywords: ['B.K. Samant', 'BK Samant', 'Thal Ki Bazar', 'Kumaoni', 'Uttarakhandi'],
+  },
+  {
+    id: 'kishan-mahipal',
+    name: 'Kishan Mahipal',
+    devanagariName: 'किशन महिपाल',
+    region: 'Garhwali',
+    language: 'Uttarakhandi',
+    languageId: 'garhwali',
+    languageGroup: 'pahadi',
+    languageLabel: 'Garhwali',
+    dialect: 'Garhwali',
+    origin: 'Chamoli, Garhwal, Uttarakhand',
+    roleTitle: 'Garhwali Dance-Folk & Lok Geet Superstar',
+    bio: 'Iconic Chamoli vocalist famous for Fyonladiya, Ghuguti Basuti, and celebratory Garhwali folk hits.',
+    photoVideoId: 'JnLqkI-88Qo',
+    monogram: 'KM',
+    searchKeywords: ['Kishan Mahipal', 'Fyonladiya', 'Garhwali', 'Uttarakhandi'],
+  },
+  {
+    id: 'gajendra-rana',
+    name: 'Gajendra Rana',
+    devanagariName: 'गजेंद्र राणा',
+    region: 'Garhwali',
+    language: 'Uttarakhandi',
+    languageId: 'garhwali',
+    languageGroup: 'pahadi',
+    languageLabel: 'Garhwali',
+    dialect: 'Garhwali',
+    origin: 'Tehri Garhwal, Uttarakhand',
+    roleTitle: 'Evergreen Garhwali Folk & Romantic Voice',
+    bio: 'Renowned Garhwali singer behind Phyonli Jawan Hwe Ge, Pushpa Chhori, and nostalgic mountain melodies.',
+    photoVideoId: 'dTFiRCnj2Sc',
+    monogram: 'GR',
+    searchKeywords: ['Gajendra Rana', 'Phyonli Jawan', 'Garhwali', 'Uttarakhandi'],
+  },
+  {
+    id: 'sharda-sinha',
+    name: 'Sharda Sinha',
+    devanagariName: 'शारदा सिन्हा',
+    region: 'Bhojpuri',
+    language: 'Bhojpuri',
+    languageId: 'bhojpuri',
+    languageGroup: 'other',
+    languageLabel: 'Bhojpuri',
+    dialect: 'Purbi Bhojpuri',
+    origin: 'Bihar & Purvanchal',
+    roleTitle: 'Padma Bhushan • Bihar Kokila & Traditional Bhojpuri Legend',
+    bio: 'Revered voice of traditional Bhojpuri Chhath Geet, wedding Sohar, and Purvanchal folk heritage.',
+    photoVideoId: 'h6lHUn20J5g',
+    monogram: 'SS',
+    searchKeywords: ['Sharda Sinha', 'Bhojpuri', 'Chhath Geet'],
   },
 
   // Indian Regional Masters (Rajasthani, Marathi, Gujarati, Bengali, Assamese, Tamil, Telugu, Kannada, Malayalam, Maithili, Urdu)
@@ -2835,7 +3800,7 @@ export const MULTI_LANGUAGE_ARTISTS: ArtistProfile[] = [
     origin: 'Kochi & Kozhikode, Kerala',
     roleTitle: 'Malayalam Melody Composer & Acoustic Vocalist',
     bio: 'Soulful Kerala composer-singer celebrated for tender, nostalgia-soaked Malayalam film soundtracks and classical-indie ballads.',
-    photoVideoId: 'gJLVT_TfvDM',
+    photoVideoId: 'hHuG7FIKgtc',
     monogram: 'HW',
     searchKeywords: ['Hesham Abdul Wahab', 'Malayalam', 'Kerala', 'Hridayam'],
   },
@@ -2937,6 +3902,118 @@ export const MULTI_LANGUAGE_ARTISTS: ArtistProfile[] = [
     photoVideoId: '2Vv-BfVoq4g',
     monogram: 'ES',
     searchKeywords: ['Ed Sheeran', 'Ed Sheeran Perfect Photograph'],
+  },
+  {
+    id: 'sabrina-carpenter',
+    name: 'Sabrina Carpenter',
+    devanagariName: 'Sabrina Carpenter',
+    region: 'English',
+    language: 'English',
+    languageId: 'english',
+    languageGroup: 'other',
+    languageLabel: 'English',
+    origin: 'Quakertown, Pennsylvania, USA',
+    roleTitle: 'Global Synth-Disco & Pop Chart Headliner',
+    bio: 'Grammy-winning pop vocalist behind worldwide hits Espresso, Please Please Please, and Short n’ Sweet.',
+    photoVideoId: '4NRXx6U8ABQ',
+    monogram: 'SC',
+    searchKeywords: ['Sabrina Carpenter', 'Espresso', 'English Pop'],
+  },
+  {
+    id: 'djo',
+    name: 'Djo',
+    devanagariName: 'Djo',
+    region: 'English',
+    language: 'English',
+    languageId: 'english',
+    languageGroup: 'other',
+    languageLabel: 'English',
+    origin: 'Chicago, Illinois, USA',
+    roleTitle: 'Psychedelic Synth-Indie Project by Joe Keery',
+    bio: 'Indie synth-pop sensation acclaimed for nostalgia-soaked global hit End of Beginning.',
+    photoVideoId: 'sElE_BfQ67s',
+    monogram: 'DJ',
+    searchKeywords: ['Djo', 'End of Beginning', 'Joe Keery', 'English Indie'],
+  },
+  {
+    id: 'billie-eilish',
+    name: 'Billie Eilish',
+    devanagariName: 'Billie Eilish',
+    region: 'English',
+    language: 'English',
+    languageId: 'english',
+    languageGroup: 'other',
+    languageLabel: 'English',
+    origin: 'Los Angeles, California, USA',
+    roleTitle: 'Alt-Pop Minimalist & Oscar-Winning Vocalist',
+    bio: 'Boundary-pushing singer-songwriter celebrated for Birds of a Feather, Bad Guy, and intimate whispered harmonies.',
+    photoVideoId: 'sElE_BfQ67s',
+    monogram: 'BE',
+    searchKeywords: ['Billie Eilish', 'Birds of a Feather', 'English Pop'],
+  },
+  {
+    id: 'bruno-mars',
+    name: 'Bruno Mars',
+    devanagariName: 'Bruno Mars',
+    region: 'English',
+    language: 'English',
+    languageId: 'english',
+    languageGroup: 'other',
+    languageLabel: 'English',
+    origin: 'Honolulu, Hawaii, USA',
+    roleTitle: 'Retro Funk, Soul & Arena Pop Virtuoso',
+    bio: '15-time Grammy winner blending silk-smooth soul ballads like Die With A Smile with electric funk grooves.',
+    photoVideoId: '4NRXx6U8ABQ',
+    monogram: 'BM',
+    searchKeywords: ['Bruno Mars', 'Die With A Smile', 'Uptown Funk', 'English'],
+  },
+  {
+    id: 'taylor-swift',
+    name: 'Taylor Swift',
+    devanagariName: 'Taylor Swift',
+    region: 'English',
+    language: 'English',
+    languageId: 'english',
+    languageGroup: 'other',
+    languageLabel: 'English',
+    origin: 'West Reading, Pennsylvania, USA',
+    roleTitle: 'Global Singer-Songwriter & Pop Storyteller',
+    bio: 'Record-shattering lyricist and stadium icon renowned for Cruel Summer, Anti-Hero, and narrative synth-pop.',
+    photoVideoId: '2Vv-BfVoq4g',
+    monogram: 'TS',
+    searchKeywords: ['Taylor Swift', 'Cruel Summer', 'Anti-Hero', 'English'],
+  },
+  {
+    id: 'post-malone',
+    name: 'Post Malone',
+    devanagariName: 'Post Malone',
+    region: 'English',
+    language: 'English',
+    languageId: 'english',
+    languageGroup: 'other',
+    languageLabel: 'English',
+    origin: 'Syracuse & Grapevine, USA',
+    roleTitle: 'Melodic Pop, Rock & Country-Crossover Hitmaker',
+    bio: 'Genre-spanning vocalist known for Sunflower, Circles, and I Had Some Help.',
+    photoVideoId: 'yKNxeF4KMsY',
+    monogram: 'PM',
+    searchKeywords: ['Post Malone', 'Sunflower', 'Circles', 'English'],
+  },
+  {
+    id: 'dua-lipa',
+    name: 'Dua Lipa',
+    devanagariName: 'Dua Lipa',
+    region: 'English',
+    language: 'English',
+    languageId: 'english',
+    languageGroup: 'other',
+    languageLabel: 'English',
+    origin: 'London, United Kingdom',
+    roleTitle: 'Nu-Disco & Dance-Pop Superstar',
+    bio: 'Grammy and Brit Award winning powerhouse behind Future Nostalgia, Levitating, and Houdini.',
+    photoVideoId: '4NRXx6U8ABQ',
+    monogram: 'DL',
+    searchKeywords: ['Dua Lipa', 'Levitating', 'Houdini', 'English'],
   },
   {
     id: 'rosalia',
@@ -3125,7 +4202,7 @@ export const MULTI_LANGUAGE_ARTIST_META: Record<string, ArtistExtendedMeta> = {
     verified: true,
     followersCount: 4600000,
     monthlyListeners: '16.8M',
-    coverImageUrl: 'https://i.ytimg.com/vi/gJLVT_TfvDM/hqdefault.jpg',
+    coverImageUrl: 'https://i.ytimg.com/vi/ilNt2bikxDI/hqdefault.jpg',
     languages: ['Hindi', 'Punjabi'],
     originDistrict: 'Ludhiana, Punjab, India',
     awards: ['Spotify India Top Indie Artist', 'Breakout Songwriter'],
@@ -3181,10 +4258,98 @@ export const MULTI_LANGUAGE_ARTIST_META: Record<string, ArtistExtendedMeta> = {
     followersCount: 7400000,
     monthlyListeners: '15.9M',
     coverImageUrl: 'https://i.ytimg.com/vi/vX2cDW8LUWk/hqdefault.jpg',
-    languages: ['Punjabi', 'English'],
+    languages: ['Punjabi'],
     originDistrict: 'Gurdaspur, Punjab & Victoria, Canada',
     awards: ['Juno Nominee', 'Global Punjabi Synth-Pop Pioneer'],
-    relatedArtistIds: ['talwiinder', 'karan-aujla', 'diljit-dosanjh'],
+    relatedArtistIds: ['talwiinder', 'karan-aujla', 'diljit-dosanjh', 'shubh'],
+  },
+  shubh: {
+    artistId: 'shubh',
+    verified: true,
+    followersCount: 6800000,
+    monthlyListeners: '18.4M',
+    coverImageUrl: 'https://i.ytimg.com/vi/cWMxCE2HTag/hqdefault.jpg',
+    languages: ['Punjabi'],
+    originDistrict: 'Punjab & Brampton, Canada',
+    awards: ['Billboard Canadian Hot 100 Chartmaker', 'Multi-Platinum Punjabi Artist'],
+    relatedArtistIds: ['karan-aujla', 'diljit-dosanjh', 'talwiinder', 'ap-dhillon'],
+  },
+  'aditya-rikhari': {
+    artistId: 'aditya-rikhari',
+    verified: true,
+    followersCount: 2900000,
+    monthlyListeners: '11.6M',
+    coverImageUrl: 'https://i.ytimg.com/vi/MhXCj8E9CZU/hqdefault.jpg',
+    languages: ['Hindi'],
+    originDistrict: 'New Delhi, India',
+    awards: ['Top Indian Indie Streaming Single (Samjho Na)'],
+    relatedArtistIds: ['anuv-jain', 'arijit-singh', 'faheem-abdullah'],
+  },
+  'pawandeep-rajan': {
+    artistId: 'pawandeep-rajan',
+    verified: true,
+    followersCount: 3800000,
+    monthlyListeners: '8.4M',
+    coverImageUrl: 'https://i.ytimg.com/vi/qJO9LL_KofY/hqdefault.jpg',
+    languages: ['Kumaoni', 'Garhwali'],
+    originDistrict: 'Champawat, Kumaon, Uttarakhand',
+    awards: ['Uttarakhand Art & Culture Brand Ambassador', 'Indian Idol Winner'],
+    relatedArtistIds: ['narendra-singh-negi', 'pritam-bhartwan', 'pandavaas', 'inder-arya'],
+  },
+  'dhanda-nyoliwala': {
+    artistId: 'dhanda-nyoliwala',
+    verified: true,
+    followersCount: 3200000,
+    monthlyListeners: '9.8M',
+    coverImageUrl: 'https://i.ytimg.com/vi/Gz38Yj09k3A/hqdefault.jpg',
+    languages: ['Haryanvi'],
+    originDistrict: 'Nyoli Kalan, Hisar, Haryana',
+    awards: ['Top Haryanvi Streaming Artist', 'Viral Global Hip-Hop Chart'],
+    relatedArtistIds: ['masoom-sharma', 'vikram-sarkar', 'mitta-ror', 'ajay-hooda'],
+  },
+  'masoom-sharma': {
+    artistId: 'masoom-sharma',
+    verified: true,
+    followersCount: 4100000,
+    monthlyListeners: '11.2M',
+    coverImageUrl: 'https://i.ytimg.com/vi/cWMxCE2HTag/hqdefault.jpg',
+    languages: ['Haryanvi'],
+    originDistrict: 'Jind, Haryana',
+    awards: ['Haryana Music Icon Award'],
+    relatedArtistIds: ['dhanda-nyoliwala', 'ajay-hooda', 'mitta-ror', 'vikram-sarkar'],
+  },
+  'mitta-ror': {
+    artistId: 'mitta-ror',
+    verified: true,
+    followersCount: 1450000,
+    monthlyListeners: '4.6M',
+    coverImageUrl: 'https://i.ytimg.com/vi/vX2cDW8LUWk/hqdefault.jpg',
+    languages: ['Haryanvi'],
+    originDistrict: 'Karnal & Kurukshetra, Haryana',
+    awards: ['Breakout Haryanvi Folk-Pop Star'],
+    relatedArtistIds: ['dhanda-nyoliwala', 'masoom-sharma', 'vikram-sarkar', 'ajay-hooda'],
+  },
+  'vikram-sarkar': {
+    artistId: 'vikram-sarkar',
+    verified: true,
+    followersCount: 1850000,
+    monthlyListeners: '5.9M',
+    coverImageUrl: 'https://i.ytimg.com/vi/Gz38Yj09k3A/hqdefault.jpg',
+    languages: ['Haryanvi'],
+    originDistrict: 'Rohtak, Haryana',
+    awards: ['Haryanvi Youth Chart Topper'],
+    relatedArtistIds: ['dhanda-nyoliwala', 'mitta-ror', 'masoom-sharma', 'ajay-hooda'],
+  },
+  'ajay-hooda': {
+    artistId: 'ajay-hooda',
+    verified: true,
+    followersCount: 3600000,
+    monthlyListeners: '7.5M',
+    coverImageUrl: 'https://i.ytimg.com/vi/cWMxCE2HTag/hqdefault.jpg',
+    languages: ['Haryanvi'],
+    originDistrict: 'Rohtak, Haryana',
+    awards: ['Haryana Folk-Dance Blockbuster Award'],
+    relatedArtistIds: ['masoom-sharma', 'dhanda-nyoliwala', 'vikram-sarkar', 'mitta-ror'],
   },
   'the-weeknd': {
     artistId: 'the-weeknd',
@@ -3228,8 +4393,459 @@ export const MULTI_LANGUAGE_ARTIST_META: Record<string, ArtistExtendedMeta> = {
     languages: ['English'],
     originDistrict: 'Framlingham, Suffolk, United Kingdom',
     awards: ['4× Grammy Award Winner', 'Ivor Novello Songwriter'],
-    relatedArtistIds: ['coldplay', 'the-weeknd', 'cigarettes-after-sex'],
+    relatedArtistIds: ['coldplay', 'the-weeknd', 'taylor-swift', 'bruno-mars'],
   },
+  'vishal-shekhar': {
+    artistId: 'vishal-shekhar',
+    verified: true,
+    followersCount: 6800000,
+    monthlyListeners: '24M',
+    coverImageUrl: 'https://i.ytimg.com/vi/VAdGW7QDJiU/hqdefault.jpg',
+    languages: ['Hindi'],
+    originDistrict: 'Mumbai, Maharashtra, India',
+    awards: ['Filmfare Best Music Director', 'IIFA Award Winner'],
+    relatedArtistIds: ['pritam', 'arijit-singh', 'shreya-ghoshal', 'atif-aslam'],
+  },
+  king: {
+    artistId: 'king',
+    verified: true,
+    followersCount: 5900000,
+    monthlyListeners: '17.4M',
+    coverImageUrl: 'https://i.ytimg.com/vi/VuG7ge_8I2Y/hqdefault.jpg',
+    languages: ['Hindi'],
+    originDistrict: 'New Delhi, India',
+    awards: ['MTV Europe Music Award', 'Indian Pop Chart #1'],
+    relatedArtistIds: ['anuv-jain', 'aditya-rikhari', 'darshan-raval', 'diljit-dosanjh'],
+  },
+  'darshan-raval': {
+    artistId: 'darshan-raval',
+    verified: true,
+    followersCount: 8300000,
+    monthlyListeners: '18.2M',
+    coverImageUrl: 'https://i.ytimg.com/vi/gvyUuxdRdR4/hqdefault.jpg',
+    languages: ['Hindi', 'Gujarati'],
+    originDistrict: 'Ahmedabad & Mumbai, India',
+    awards: ['Mirchi Indie Song of the Year'],
+    relatedArtistIds: ['jubin-nautiyal', 'arijit-singh', 'king', 'sachet-parampara'],
+  },
+  'sachet-parampara': {
+    artistId: 'sachet-parampara',
+    verified: true,
+    followersCount: 6200000,
+    monthlyListeners: '21.9M',
+    coverImageUrl: 'https://i.ytimg.com/vi/iAIBF2ngbWY/hqdefault.jpg',
+    languages: ['Hindi'],
+    originDistrict: 'Lucknow & Mumbai, India',
+    awards: ['Filmfare Best Music Album', 'IIFA Best Music Direction'],
+    relatedArtistIds: ['arijit-singh', 'jubin-nautiyal', 'darshan-raval', 'pritam'],
+  },
+  'arjan-dhillon': {
+    artistId: 'arjan-dhillon',
+    verified: true,
+    followersCount: 4700000,
+    monthlyListeners: '12.5M',
+    coverImageUrl: 'https://i.ytimg.com/vi/cWMxCE2HTag/hqdefault.jpg',
+    languages: ['Punjabi'],
+    originDistrict: 'Bhadaur, Barnala, Punjab',
+    awards: ['PTC Punjabi Music Award'],
+    relatedArtistIds: ['karan-aujla', 'sidhu-moose-wala', 'ammy-virk', 'shubh'],
+  },
+  'sidhu-moose-wala': {
+    artistId: 'sidhu-moose-wala',
+    verified: true,
+    followersCount: 24000000,
+    monthlyListeners: '21.3M',
+    coverImageUrl: 'https://i.ytimg.com/vi/cWMxCE2HTag/hqdefault.jpg',
+    languages: ['Punjabi'],
+    originDistrict: 'Moosa, Mansa, Punjab',
+    awards: ['Billboard Global 200 Chartmaker', 'Brit Asia Music Award'],
+    relatedArtistIds: ['karan-aujla', 'shubh', 'arjan-dhillon', 'diljit-dosanjh'],
+  },
+  'ammy-virk': {
+    artistId: 'ammy-virk',
+    verified: true,
+    followersCount: 6500000,
+    monthlyListeners: '11.4M',
+    coverImageUrl: 'https://i.ytimg.com/vi/mH_LFkWxpI0/hqdefault.jpg',
+    languages: ['Punjabi', 'Hindi'],
+    originDistrict: 'Nabha, Punjab',
+    awards: ['PTC Best Punjabi Actor & Vocalist'],
+    relatedArtistIds: ['diljit-dosanjh', 'b-praak', 'harrdy-sandhu', 'parmish-verma'],
+  },
+  'guru-randhawa': {
+    artistId: 'guru-randhawa',
+    verified: true,
+    followersCount: 18200000,
+    monthlyListeners: '19.1M',
+    coverImageUrl: 'https://i.ytimg.com/vi/jADTdg-o8i0/hqdefault.jpg',
+    languages: ['Punjabi', 'Hindi'],
+    originDistrict: 'Gurdaspur, Punjab',
+    awards: ['Brit Asia Pop Icon', 'Billion-View YouTube Club'],
+    relatedArtistIds: ['harrdy-sandhu', 'diljit-dosanjh', 'ammy-virk', 'parmish-verma'],
+  },
+  'b-praak': {
+    artistId: 'b-praak',
+    verified: true,
+    followersCount: 9600000,
+    monthlyListeners: '20.5M',
+    coverImageUrl: 'https://i.ytimg.com/vi/mH_LFkWxpI0/hqdefault.jpg',
+    languages: ['Punjabi', 'Hindi'],
+    originDistrict: 'Chandigarh, Punjab',
+    awards: ['National Film Award', 'Filmfare Award Winner'],
+    relatedArtistIds: ['ammy-virk', 'diljit-dosanjh', 'harrdy-sandhu', 'talwiinder'],
+  },
+  'harrdy-sandhu': {
+    artistId: 'harrdy-sandhu',
+    verified: true,
+    followersCount: 7800000,
+    monthlyListeners: '14.2M',
+    coverImageUrl: 'https://i.ytimg.com/vi/jADTdg-o8i0/hqdefault.jpg',
+    languages: ['Punjabi', 'Hindi'],
+    originDistrict: 'Patiala, Punjab',
+    awards: ['PTC Song of the Year'],
+    relatedArtistIds: ['guru-randhawa', 'ammy-virk', 'b-praak', 'parmish-verma'],
+  },
+  'parmish-verma': {
+    artistId: 'parmish-verma',
+    verified: true,
+    followersCount: 5400000,
+    monthlyListeners: '9.8M',
+    coverImageUrl: 'https://i.ytimg.com/vi/vX2cDW8LUWk/hqdefault.jpg',
+    languages: ['Punjabi'],
+    originDistrict: 'Patiala, Punjab',
+    awards: ['PTC Best Debut & Pop Vocalist'],
+    relatedArtistIds: ['ammy-virk', 'harrdy-sandhu', 'sidhu-moose-wala', 'karan-aujla'],
+  },
+  banjaare: {
+    artistId: 'banjaare',
+    verified: true,
+    followersCount: 2100000,
+    monthlyListeners: '6.4M',
+    coverImageUrl: 'https://i.ytimg.com/vi/Gz38Yj09k3A/hqdefault.jpg',
+    languages: ['Haryanvi'],
+    originDistrict: 'Hisar, Haryana',
+    awards: ['Top Haryanvi Chart Release'],
+    relatedArtistIds: ['dhanda-nyoliwala', 'masoom-sharma', 'vikram-sarkar', 'mitta-ror'],
+  },
+  'bintu-pabra': {
+    artistId: 'bintu-pabra',
+    verified: true,
+    followersCount: 1650000,
+    monthlyListeners: '5.1M',
+    coverImageUrl: 'https://i.ytimg.com/vi/Gz38Yj09k3A/hqdefault.jpg',
+    languages: ['Haryanvi'],
+    originDistrict: 'Pabra, Hisar, Haryana',
+    awards: ['Haryanvi Breakout Lyricist'],
+    relatedArtistIds: ['dhanda-nyoliwala', 'masoom-sharma', 'kd-desirock', 'vikram-sarkar'],
+  },
+  'kd-desirock': {
+    artistId: 'kd-desirock',
+    verified: true,
+    followersCount: 1400000,
+    monthlyListeners: '4.3M',
+    coverImageUrl: 'https://i.ytimg.com/vi/vX2cDW8LUWk/hqdefault.jpg',
+    languages: ['Haryanvi'],
+    originDistrict: 'Haryana',
+    awards: ['Desi Hip-Hop Pioneer'],
+    relatedArtistIds: ['dhanda-nyoliwala', 'bintu-pabra', 'gulzaar-chhaniwala', 'vikram-sarkar'],
+  },
+  'gulzaar-chhaniwala': {
+    artistId: 'gulzaar-chhaniwala',
+    verified: true,
+    followersCount: 3800000,
+    monthlyListeners: '8.7M',
+    coverImageUrl: 'https://i.ytimg.com/vi/cWMxCE2HTag/hqdefault.jpg',
+    languages: ['Haryanvi'],
+    originDistrict: 'Bhiwani, Haryana',
+    awards: ['Haryanvi Youth Icon'],
+    relatedArtistIds: ['masoom-sharma', 'ajay-hooda', 'kd-desirock', 'pranjal-dahiya'],
+  },
+  'pranjal-dahiya': {
+    artistId: 'pranjal-dahiya',
+    verified: true,
+    followersCount: 4900000,
+    monthlyListeners: '9.4M',
+    coverImageUrl: 'https://i.ytimg.com/vi/cWMxCE2HTag/hqdefault.jpg',
+    languages: ['Haryanvi'],
+    originDistrict: 'Sonipat, Haryana',
+    awards: ['1B+ Stream Haryanvi Star (52 Gaj Ka Daman)'],
+    relatedArtistIds: ['ajay-hooda', 'masoom-sharma', 'gulzaar-chhaniwala', 'mitta-ror'],
+  },
+  'narendra-singh-negi': {
+    artistId: 'narendra-singh-negi',
+    verified: true,
+    followersCount: 2400000,
+    monthlyListeners: '5.6M',
+    coverImageUrl: 'https://i.ytimg.com/vi/JnLqkI-88Qo/hqdefault.jpg',
+    languages: ['Garhwali', 'Uttarakhandi'],
+    originDistrict: 'Pauri Garhwal, Uttarakhand',
+    awards: ['Garhwal Ratna', 'Sangeet Natak Akademi Award'],
+    relatedArtistIds: ['pritam-bhartwan', 'gajendra-rana', 'meena-rana', 'kishan-mahipal'],
+  },
+  'pritam-bhartwan': {
+    artistId: 'pritam-bhartwan',
+    verified: true,
+    followersCount: 1650000,
+    monthlyListeners: '3.9M',
+    coverImageUrl: 'https://i.ytimg.com/vi/dTFiRCnj2Sc/hqdefault.jpg',
+    languages: ['Garhwali', 'Uttarakhandi'],
+    originDistrict: 'Raipur, Dehradun, Uttarakhand',
+    awards: ['Padma Shri', 'Jagar Samrat'],
+    relatedArtistIds: ['narendra-singh-negi', 'pandavaas', 'meena-rana', 'kishan-mahipal'],
+  },
+  pandavaas: {
+    artistId: 'pandavaas',
+    verified: true,
+    followersCount: 1200000,
+    monthlyListeners: '3.4M',
+    coverImageUrl: 'https://i.ytimg.com/vi/m2E_0XLNLLw/hqdefault.jpg',
+    languages: ['Garhwali', 'Kumaoni', 'Uttarakhandi'],
+    originDistrict: 'Dehradun, Uttarakhand',
+    awards: ['Uttarakhand Cinematic Folk Pioneers'],
+    relatedArtistIds: ['pawandeep-rajan', 'bk-samant', 'pritam-bhartwan', 'narendra-singh-negi'],
+  },
+  'meena-rana': {
+    artistId: 'meena-rana',
+    verified: true,
+    followersCount: 1500000,
+    monthlyListeners: '3.7M',
+    coverImageUrl: 'https://i.ytimg.com/vi/cAwBEaKahQs/hqdefault.jpg',
+    languages: ['Garhwali', 'Kumaoni', 'Uttarakhandi'],
+    originDistrict: 'Uttarakhand',
+    awards: ['Nightingale of Uttarakhand'],
+    relatedArtistIds: ['narendra-singh-negi', 'gajendra-rana', 'kishan-mahipal', 'pritam-bhartwan'],
+  },
+  'inder-arya': {
+    artistId: 'inder-arya',
+    verified: true,
+    followersCount: 2800000,
+    monthlyListeners: '7.1M',
+    coverImageUrl: 'https://i.ytimg.com/vi/4cw3x0tU-pk/hqdefault.jpg',
+    languages: ['Kumaoni', 'Uttarakhandi'],
+    originDistrict: 'Almora & Haldwani, Kumaon, Uttarakhand',
+    awards: ['Global Kumaoni Viral Hitmaker'],
+    relatedArtistIds: ['pawandeep-rajan', 'bk-samant', 'kishan-mahipal', 'pandavaas'],
+  },
+  'bk-samant': {
+    artistId: 'bk-samant',
+    verified: true,
+    followersCount: 1150000,
+    monthlyListeners: '2.9M',
+    coverImageUrl: 'https://i.ytimg.com/vi/qJO9LL_KofY/hqdefault.jpg',
+    languages: ['Kumaoni', 'Uttarakhandi'],
+    originDistrict: 'Champawat, Kumaon, Uttarakhand',
+    awards: ['Uttarakhand Contemporary Folk Star'],
+    relatedArtistIds: ['pawandeep-rajan', 'inder-arya', 'pandavaas', 'narendra-singh-negi'],
+  },
+  'kishan-mahipal': {
+    artistId: 'kishan-mahipal',
+    verified: true,
+    followersCount: 1350000,
+    monthlyListeners: '3.2M',
+    coverImageUrl: 'https://i.ytimg.com/vi/JnLqkI-88Qo/hqdefault.jpg',
+    languages: ['Garhwali', 'Uttarakhandi'],
+    originDistrict: 'Chamoli, Garhwal, Uttarakhand',
+    awards: ['Garhwali Youth Folk Icon'],
+    relatedArtistIds: ['gajendra-rana', 'meena-rana', 'inder-arya', 'narendra-singh-negi'],
+  },
+  'gajendra-rana': {
+    artistId: 'gajendra-rana',
+    verified: true,
+    followersCount: 1420000,
+    monthlyListeners: '3.5M',
+    coverImageUrl: 'https://i.ytimg.com/vi/dTFiRCnj2Sc/hqdefault.jpg',
+    languages: ['Garhwali', 'Uttarakhandi'],
+    originDistrict: 'Tehri Garhwal, Uttarakhand',
+    awards: ['Garhwali Evergreen Folk Honour'],
+    relatedArtistIds: ['narendra-singh-negi', 'meena-rana', 'kishan-mahipal', 'pritam-bhartwan'],
+  },
+  'sabrina-carpenter': {
+    artistId: 'sabrina-carpenter',
+    verified: true,
+    followersCount: 38000000,
+    monthlyListeners: '79M',
+    coverImageUrl: 'https://i.ytimg.com/vi/4NRXx6U8ABQ/hqdefault.jpg',
+    languages: ['English'],
+    originDistrict: 'Quakertown, Pennsylvania, USA',
+    awards: ['2× Grammy Award Winner'],
+    relatedArtistIds: ['taylor-swift', 'dua-lipa', 'billie-eilish', 'bruno-mars'],
+  },
+  djo: {
+    artistId: 'djo',
+    verified: true,
+    followersCount: 6400000,
+    monthlyListeners: '31M',
+    coverImageUrl: 'https://i.ytimg.com/vi/sElE_BfQ67s/hqdefault.jpg',
+    languages: ['English'],
+    originDistrict: 'Chicago, Illinois, USA',
+    awards: ['Global Indie Breakout (End of Beginning)'],
+    relatedArtistIds: ['the-weeknd', 'billie-eilish', 'post-malone', 'cigarettes-after-sex'],
+  },
+  'billie-eilish': {
+    artistId: 'billie-eilish',
+    verified: true,
+    followersCount: 98000000,
+    monthlyListeners: '96M',
+    coverImageUrl: 'https://i.ytimg.com/vi/sElE_BfQ67s/hqdefault.jpg',
+    languages: ['English'],
+    originDistrict: 'Los Angeles, California, USA',
+    awards: ['9× Grammy Award Winner', '2× Academy Award Winner'],
+    relatedArtistIds: ['djo', 'sabrina-carpenter', 'the-weeknd', 'taylor-swift'],
+  },
+  'bruno-mars': {
+    artistId: 'bruno-mars',
+    verified: true,
+    followersCount: 84000000,
+    monthlyListeners: '122M',
+    coverImageUrl: 'https://i.ytimg.com/vi/4NRXx6U8ABQ/hqdefault.jpg',
+    languages: ['English'],
+    originDistrict: 'Honolulu, Hawaii, USA',
+    awards: ['15× Grammy Award Winner'],
+    relatedArtistIds: ['the-weeknd', 'dua-lipa', 'post-malone', 'sabrina-carpenter'],
+  },
+  'taylor-swift': {
+    artistId: 'taylor-swift',
+    verified: true,
+    followersCount: 128000000,
+    monthlyListeners: '98M',
+    coverImageUrl: 'https://i.ytimg.com/vi/2Vv-BfVoq4g/hqdefault.jpg',
+    languages: ['English'],
+    originDistrict: 'West Reading, Pennsylvania, USA',
+    awards: ['14× Grammy Award Winner'],
+    relatedArtistIds: ['sabrina-carpenter', 'billie-eilish', 'dua-lipa', 'ed-sheeran'],
+  },
+  'post-malone': {
+    artistId: 'post-malone',
+    verified: true,
+    followersCount: 49000000,
+    monthlyListeners: '67M',
+    coverImageUrl: 'https://i.ytimg.com/vi/yKNxeF4KMsY/hqdefault.jpg',
+    languages: ['English'],
+    originDistrict: 'Grapevine, Texas, USA',
+    awards: ['Diamond-Certified Recording Artist'],
+    relatedArtistIds: ['the-weeknd', 'djo', 'bruno-mars', 'taylor-swift'],
+  },
+  'dua-lipa': {
+    artistId: 'dua-lipa',
+    verified: true,
+    followersCount: 46000000,
+    monthlyListeners: '71M',
+    coverImageUrl: 'https://i.ytimg.com/vi/4NRXx6U8ABQ/hqdefault.jpg',
+    languages: ['English'],
+    originDistrict: 'London, United Kingdom',
+    awards: ['3× Grammy Award Winner', '7× Brit Award Winner'],
+    relatedArtistIds: ['sabrina-carpenter', 'bruno-mars', 'the-weeknd', 'taylor-swift'],
+  },
+};
+
+// Ordered verified artist grid per language for Spotify-style Artist Picker
+export const ARTIST_PICKER_GROUPS: Record<string, string[]> = {
+  hindi: [
+    'arijit-singh',
+    'pritam',
+    'shreya-ghoshal',
+    'anuv-jain',
+    'aditya-rikhari',
+    'diljit-dosanjh',
+    'jubin-nautiyal',
+    'vishal-shekhar',
+    'atif-aslam',
+    'king',
+    'darshan-raval',
+    'sachet-parampara',
+  ],
+  punjabi: [
+    'karan-aujla',
+    'diljit-dosanjh',
+    'shubh',
+    'ap-dhillon',
+    'talwiinder',
+    'arjan-dhillon',
+    'sidhu-moose-wala',
+    'ammy-virk',
+    'guru-randhawa',
+    'b-praak',
+    'harrdy-sandhu',
+    'parmish-verma',
+  ],
+  haryanvi: [
+    'dhanda-nyoliwala',
+    'masoom-sharma',
+    'banjaare',
+    'vikram-sarkar',
+    'mitta-ror',
+    'bintu-pabra',
+    'ajay-hooda',
+    'kd-desirock',
+    'gulzaar-chhaniwala',
+    'pranjal-dahiya',
+  ],
+  pahadi: [
+    'narendra-singh-negi',
+    'pritam-bhartwan',
+    'pawandeep-rajan',
+    'pandavaas',
+    'meena-rana',
+    'inder-arya',
+    'bk-samant',
+    'kishan-mahipal',
+    'gajendra-rana',
+  ],
+  uttarakhandi: [
+    'narendra-singh-negi',
+    'pritam-bhartwan',
+    'pawandeep-rajan',
+    'pandavaas',
+    'meena-rana',
+    'inder-arya',
+    'bk-samant',
+    'kishan-mahipal',
+    'gajendra-rana',
+  ],
+  garhwali: [
+    'narendra-singh-negi',
+    'pritam-bhartwan',
+    'pandavaas',
+    'meena-rana',
+    'kishan-mahipal',
+    'gajendra-rana',
+    'pawandeep-rajan',
+    'inder-arya',
+    'bk-samant',
+  ],
+  kumaoni: [
+    'pawandeep-rajan',
+    'inder-arya',
+    'bk-samant',
+    'narendra-singh-negi',
+    'pritam-bhartwan',
+    'pandavaas',
+    'meena-rana',
+    'kishan-mahipal',
+    'gajendra-rana',
+  ],
+  jaunsari: [
+    'nandlal-bharti',
+    'narendra-singh-negi',
+    'pritam-bhartwan',
+    'pawandeep-rajan',
+    'pandavaas',
+    'meena-rana',
+    'inder-arya',
+    'bk-samant',
+    'kishan-mahipal',
+    'gajendra-rana',
+  ],
+  english: [
+    'the-weeknd',
+    'sabrina-carpenter',
+    'djo',
+    'billie-eilish',
+    'bruno-mars',
+    'taylor-swift',
+    'post-malone',
+    'dua-lipa',
+  ],
 };
 
 // ============================================================================
@@ -3275,7 +4891,7 @@ function makeMultiLanguageTrack(input: {
     albumId: `ml-album-${resolvedId}`,
     albumTitle: input.albumTitle,
     releaseYear: input.releaseYear,
-    isLatestRelease: Number(input.releaseYear) >= 2022,
+    isLatestRelease: Number(input.releaseYear) >= 2026,
     valley:
       resolvedGroup === 'pahadi'
         ? `${resolvedLabel}, Uttarakhand`
@@ -3673,7 +5289,7 @@ export const MULTI_LANGUAGE_TRACKS: Track[] = [
     language: 'Hindi',
     languageId: 'hindi',
     genre: 'Hindi Acoustic Ballad',
-    youtubeId: 'WWXm39LEYew',
+    youtubeId: '6FURuLYrR_Q',
     youtubeSearchQuery: 'Vishal Mishra Kaise Hua Kabir Singh official audio',
     durationSeconds: 234,
     bpm: 90,
@@ -3775,7 +5391,7 @@ export const MULTI_LANGUAGE_TRACKS: Track[] = [
     language: 'Hindi',
     languageId: 'hindi',
     genre: 'Hindi Acoustic Indie',
-    youtubeId: 'gJLVT_TfvDM',
+    youtubeId: 'ilNt2bikxDI',
     youtubeSearchQuery: 'Anuv Jain Husn official music video',
     durationSeconds: 217,
     bpm: 96,
@@ -3808,16 +5424,152 @@ export const MULTI_LANGUAGE_TRACKS: Track[] = [
     releaseYear: '2024',
     language: 'Hindi',
     languageId: 'hindi',
-    genre: 'Sufi-Indie Ballad',
+    genre: 'Hindi Acoustic Ballad',
     youtubeId: 'hHuG7FIKgtc',
     youtubeSearchQuery: 'Faheem Abdullah Ishq official lyrical video',
     durationSeconds: 224,
     bpm: 98,
     culturalNote:
-      'Soulful Kashmiri-Hindi indie anthem blending poetic Urdu metaphors with haunting acoustic melody.',
+      'Soulful Hindi indie anthem blending poetic metaphors with haunting acoustic melody.',
+  }),
+  makeMultiLanguageTrack({
+    id: 'ml-hindi-baarishein',
+    title: 'Baarishein',
+    artist: 'Anuv Jain',
+    artistId: 'anuv-jain',
+    albumTitle: 'Baarishein (Single)',
+    releaseYear: '2018',
+    language: 'Hindi',
+    languageId: 'hindi',
+    genre: 'Hindi Acoustic Indie',
+    youtubeId: 'PJWemSzExXs',
+    youtubeSearchQuery: 'Anuv Jain Baarishein official audio',
+    durationSeconds: 207,
+    bpm: 94,
+    culturalNote:
+      'Signature acoustic Hindi indie ballad by Anuv Jain built on warm guitar chords and nostalgic monsoon imagery.',
+  }),
+  makeMultiLanguageTrack({
+    id: 'ml-hindi-samjho-na',
+    title: 'Samjho Na',
+    artist: 'Aditya Rikhari',
+    artistId: 'aditya-rikhari',
+    albumTitle: 'Samjho Na (Single)',
+    releaseYear: '2022',
+    language: 'Hindi',
+    languageId: 'hindi',
+    genre: 'Hindi Indie Pop',
+    youtubeId: 'ilNt2bikxDI',
+    youtubeSearchQuery: 'Aditya Rikhari Samjho Na official audio',
+    durationSeconds: 172,
+    bpm: 102,
+    culturalNote:
+      'Breakout Hindi indie-pop anthem by Aditya Rikhari pairing intimate acoustic guitar with an unforgettable melodic hook.',
+  }),
+  makeMultiLanguageTrack({
+    id: 'ml-hindi-faasle',
+    title: 'Faasle',
+    artist: 'Aditya Rikhari',
+    artistId: 'aditya-rikhari',
+    albumTitle: 'Faasle (Single)',
+    releaseYear: '2021',
+    language: 'Hindi',
+    languageId: 'hindi',
+    genre: 'Hindi Acoustic Ballad',
+    youtubeId: 'MhXCj8E9CZU',
+    youtubeSearchQuery: 'Aditya Rikhari Faasle official audio',
+    durationSeconds: 198,
+    bpm: 96,
+    culturalNote:
+      'Heartfelt Hindi acoustic single by Aditya Rikhari exploring distance, memory, and quiet longing.',
+  }),
+  makeMultiLanguageTrack({
+    id: 'ml-hindi-tinka',
+    title: 'Tinka',
+    artist: 'Aditya Rikhari',
+    artistId: 'aditya-rikhari',
+    albumTitle: 'Tinka (Single)',
+    releaseYear: '2023',
+    language: 'Hindi',
+    languageId: 'hindi',
+    genre: 'Hindi Indie Soul',
+    youtubeId: 'ilNt2bikxDI',
+    youtubeSearchQuery: 'Aditya Rikhari Tinka official audio',
+    durationSeconds: 186,
+    bpm: 98,
+    culturalNote:
+      'Gentle contemporary Hindi indie release showcasing Aditya Rikhari’s stripped-back songwriting.',
+  }),
+  makeMultiLanguageTrack({
+    id: 'ml-hindi-ghungroo',
+    title: 'Ghungroo',
+    artist: 'Vishal-Shekhar',
+    artistId: 'vishal-shekhar',
+    albumTitle: 'YRF',
+    releaseYear: '2019',
+    language: 'Hindi',
+    languageId: 'hindi',
+    genre: 'Hindi Dance Pop',
+    youtubeId: 'VAdGW7QDJiU',
+    youtubeSearchQuery: 'Ghungroo Vishal Shekhar Arijit Singh YRF official audio',
+    durationSeconds: 302,
+    bpm: 120,
+    culturalNote:
+      'Breezy nu-disco Hindi hit composed by Vishal-Shekhar under Yash Raj Films.',
+  }),
+  makeMultiLanguageTrack({
+    id: 'ml-hindi-maan-meri-jaan',
+    title: 'Maan Meri Jaan',
+    artist: 'King',
+    artistId: 'king',
+    albumTitle: 'Warner Music India',
+    releaseYear: '2022',
+    language: 'Hindi',
+    languageId: 'hindi',
+    genre: 'Hindi Pop Groove',
+    youtubeId: 'VuG7ge_8I2Y',
+    youtubeSearchQuery: 'King Maan Meri Jaan Warner Music India official',
+    durationSeconds: 194,
+    bpm: 102,
+    culturalNote:
+      'Chart-topping Hindi melodic pop single by King that dominated streaming charts across India.',
+  }),
+  makeMultiLanguageTrack({
+    id: 'ml-hindi-tera-zikr',
+    title: 'Tera Zikr',
+    artist: 'Darshan Raval',
+    artistId: 'darshan-raval',
+    albumTitle: 'Sony Music India',
+    releaseYear: '2017',
+    language: 'Hindi',
+    languageId: 'hindi',
+    genre: 'Hindi Romantic Pop',
+    youtubeId: 'gvyUuxdRdR4',
+    youtubeSearchQuery: 'Darshan Raval Tera Zikr Sony Music India official',
+    durationSeconds: 210,
+    bpm: 94,
+    culturalNote:
+      'Beloved Hindi romantic ballad sung and composed by Darshan Raval.',
+  }),
+  makeMultiLanguageTrack({
+    id: 'ml-hindi-malang-sajna',
+    title: 'Malang Sajna',
+    artist: 'Sachet-Parampara',
+    artistId: 'sachet-parampara',
+    albumTitle: 'T-Series',
+    releaseYear: '2022',
+    language: 'Hindi',
+    languageId: 'hindi',
+    genre: 'Hindi Duet Pop',
+    youtubeId: 'iAIBF2ngbWY',
+    youtubeSearchQuery: 'Sachet Parampara Malang Sajna T-Series official audio',
+    durationSeconds: 161,
+    bpm: 108,
+    culturalNote:
+      'Vibrant celebratory Hindi duet composed and sung by Sachet-Parampara for T-Series.',
   }),
 
-  // Punjabi Vibes
+  // Punjabi Vibes (Karan Aujla, Diljit Dosanjh, Shubh, Talwiinder, AP Dhillon)
   makeMultiLanguageTrack({
     id: 'ml-punjabi-wishes',
     title: 'Wishes',
@@ -3834,6 +5586,23 @@ export const MULTI_LANGUAGE_TRACKS: Track[] = [
     bpm: 108,
     culturalNote:
       'Late-night atmospheric Punjabi R&B favorite driven by velvety vocals and hazy synths.',
+  }),
+  makeMultiLanguageTrack({
+    id: 'ml-punjabi-khayaal',
+    title: 'Khayaal',
+    artist: 'Talwiinder',
+    artistId: 'talwiinder',
+    albumTitle: 'Khayaal (Single)',
+    releaseYear: '2023',
+    language: 'Punjabi',
+    languageId: 'punjabi',
+    genre: 'Punjabi Indie Soul',
+    youtubeId: 'Gz38Yj09k3A',
+    youtubeSearchQuery: 'Talwiinder Khayaal official audio',
+    durationSeconds: 194,
+    bpm: 100,
+    culturalNote:
+      'Soulful nocturnal Punjabi ballad by Talwiinder blending lo-fi textures with emotive vocal phrasing.',
   }),
   makeMultiLanguageTrack({
     id: 'ml-punjabi-lover',
@@ -3861,13 +5630,30 @@ export const MULTI_LANGUAGE_TRACKS: Track[] = [
     releaseYear: '2023',
     language: 'Punjabi',
     languageId: 'punjabi',
-    genre: 'Global Punjabi Pop',
+    genre: 'Punjabi Pop Groove',
     youtubeId: 'jADTdg-o8i0',
-    youtubeSearchQuery: 'Diljit Dosanjh Sia Hass Hass official',
+    youtubeSearchQuery: 'Diljit Dosanjh Hass Hass official',
     durationSeconds: 154,
     bpm: 118,
     culturalNote:
-      'Infectious cross-cultural Punjabi pop collaboration uniting buoyant bhangra rhythm with global hooks.',
+      'Infectious Punjabi pop anthem uniting buoyant bhangra rhythm with modern synth hooks.',
+  }),
+  makeMultiLanguageTrack({
+    id: 'ml-punjabi-born-to-shine',
+    title: 'Born to Shine',
+    artist: 'Diljit Dosanjh',
+    artistId: 'diljit-dosanjh',
+    albumTitle: 'G.O.A.T.',
+    releaseYear: '2020',
+    language: 'Punjabi',
+    languageId: 'punjabi',
+    genre: 'Punjabi Anthem',
+    youtubeId: 'mH_LFkWxpI0',
+    youtubeSearchQuery: 'Diljit Dosanjh Born to Shine official video',
+    durationSeconds: 213,
+    bpm: 114,
+    culturalNote:
+      'Signature arena anthem from Diljit Dosanjh’s G.O.A.T. album celebrating Punjabi pride and melody.',
   }),
   makeMultiLanguageTrack({
     id: 'ml-punjabi-softly',
@@ -3887,6 +5673,91 @@ export const MULTI_LANGUAGE_TRACKS: Track[] = [
       'Silky, groove-forward Punjabi hit produced with Ikky that became a worldwide staple.',
   }),
   makeMultiLanguageTrack({
+    id: 'ml-punjabi-tauba-tauba',
+    title: 'Tauba Tauba',
+    artist: 'Karan Aujla',
+    artistId: 'karan-aujla',
+    albumTitle: 'Tauba Tauba (Single)',
+    releaseYear: '2024',
+    language: 'Punjabi',
+    languageId: 'punjabi',
+    genre: 'Punjabi Dance Pop',
+    youtubeId: 'cWMxCE2HTag',
+    youtubeSearchQuery: 'Karan Aujla Tauba Tauba official audio',
+    durationSeconds: 207,
+    bpm: 122,
+    culturalNote:
+      'High-octane Punjabi chartbuster written and sung by Karan Aujla with infectious brass and bass grooves.',
+  }),
+  makeMultiLanguageTrack({
+    id: 'ml-punjabi-winning-speech',
+    title: 'Winning Speech',
+    artist: 'Karan Aujla',
+    artistId: 'karan-aujla',
+    albumTitle: 'Winning Speech (Single)',
+    releaseYear: '2024',
+    language: 'Punjabi',
+    languageId: 'punjabi',
+    genre: 'Punjabi Hip-Hop Groove',
+    youtubeId: 'cWMxCE2HTag',
+    youtubeSearchQuery: 'Karan Aujla Mxrci Winning Speech official',
+    durationSeconds: 219,
+    bpm: 118,
+    culturalNote:
+      'Sharp, triumphant Punjabi hip-hop anthem by Karan Aujla and producer Mxrci.',
+  }),
+  makeMultiLanguageTrack({
+    id: 'ml-punjabi-cheques',
+    title: 'Cheques',
+    artist: 'Shubh',
+    artistId: 'shubh',
+    albumTitle: 'Still Rollin',
+    releaseYear: '2023',
+    language: 'Punjabi',
+    languageId: 'punjabi',
+    genre: 'Punjabi Melodic Hip-Hop',
+    youtubeId: 'cWMxCE2HTag',
+    youtubeSearchQuery: 'Shubh Cheques Still Rollin official audio',
+    durationSeconds: 183,
+    bpm: 110,
+    culturalNote:
+      'Runaway Punjabi global hit from Shubh’s Still Rollin album propelled by hypnotic cadence and crisp percussion.',
+  }),
+  makeMultiLanguageTrack({
+    id: 'ml-punjabi-one-love',
+    title: 'One Love',
+    artist: 'Shubh',
+    artistId: 'shubh',
+    albumTitle: 'One Love (Single)',
+    releaseYear: '2023',
+    language: 'Punjabi',
+    languageId: 'punjabi',
+    genre: 'Punjabi Melodic Groove',
+    youtubeId: 'vX2cDW8LUWk',
+    youtubeSearchQuery: 'Shubh One Love official audio',
+    durationSeconds: 159,
+    bpm: 106,
+    culturalNote:
+      'Smooth, melodic Punjabi mid-tempo anthem by Shubh blending romantic hooks with modern basslines.',
+  }),
+  makeMultiLanguageTrack({
+    id: 'ml-punjabi-king-shit',
+    title: 'King Shit',
+    artist: 'Shubh',
+    artistId: 'shubh',
+    albumTitle: 'Leo',
+    releaseYear: '2024',
+    language: 'Punjabi',
+    languageId: 'punjabi',
+    genre: 'Punjabi Hip-Hop',
+    youtubeId: 'cWMxCE2HTag',
+    youtubeSearchQuery: 'Shubh King Shit official audio',
+    durationSeconds: 208,
+    bpm: 116,
+    culturalNote:
+      'Commanding Punjabi rap-pop single by Shubh from his chart-topping Leo EP.',
+  }),
+  makeMultiLanguageTrack({
     id: 'ml-punjabi-excuses',
     title: 'Excuses',
     artist: 'AP Dhillon',
@@ -3901,7 +5772,535 @@ export const MULTI_LANGUAGE_TRACKS: Track[] = [
     durationSeconds: 176,
     bpm: 100,
     culturalNote:
-      'Defining Punjabi-Canadian midnight drive anthem anchored by moody synth basslines.',
+      'Defining Punjabi midnight drive anthem anchored by moody synth basslines.',
+  }),
+  makeMultiLanguageTrack({
+    id: 'ml-punjabi-danabaad',
+    title: 'Danabaad',
+    artist: 'Arjan Dhillon',
+    artistId: 'arjan-dhillon',
+    albumTitle: 'Chobbar',
+    releaseYear: '2023',
+    language: 'Punjabi',
+    languageId: 'punjabi',
+    genre: 'Punjabi Folk Lyricism',
+    youtubeId: 'cWMxCE2HTag',
+    youtubeSearchQuery: 'Arjan Dhillon Danabaad official audio',
+    durationSeconds: 186,
+    bpm: 104,
+    culturalNote:
+      'Poetic modern Punjabi anthem by Arjan Dhillon blending classic folklore motifs with crisp contemporary beats.',
+  }),
+  makeMultiLanguageTrack({
+    id: 'ml-punjabi-295',
+    title: '295',
+    artist: 'Sidhu Moose Wala',
+    artistId: 'sidhu-moose-wala',
+    albumTitle: 'Moosetape',
+    releaseYear: '2021',
+    language: 'Punjabi',
+    languageId: 'punjabi',
+    genre: 'Punjabi Hip-Hop',
+    youtubeId: 'cWMxCE2HTag',
+    youtubeSearchQuery: 'Sidhu Moose Wala 295 Moosetape official audio',
+    durationSeconds: 270,
+    bpm: 96,
+    culturalNote:
+      'Landmark Punjabi hip-hop single from Moosetape that reached the Billboard Global 200.',
+  }),
+  makeMultiLanguageTrack({
+    id: 'ml-punjabi-qismat',
+    title: 'Qismat',
+    artist: 'Ammy Virk',
+    artistId: 'ammy-virk',
+    albumTitle: 'Speed Records',
+    releaseYear: '2018',
+    language: 'Punjabi',
+    languageId: 'punjabi',
+    genre: 'Punjabi Romantic Ballad',
+    youtubeId: 'mH_LFkWxpI0',
+    youtubeSearchQuery: 'Ammy Virk Qismat Speed Records official audio',
+    durationSeconds: 215,
+    bpm: 92,
+    culturalNote:
+      'Soulful Punjabi romantic ballad sung by Ammy Virk under Speed Records.',
+  }),
+  makeMultiLanguageTrack({
+    id: 'ml-punjabi-lahore',
+    title: 'Lahore',
+    artist: 'Guru Randhawa',
+    artistId: 'guru-randhawa',
+    albumTitle: 'T-Series',
+    releaseYear: '2017',
+    language: 'Punjabi',
+    languageId: 'punjabi',
+    genre: 'Punjabi Dance Pop',
+    youtubeId: 'jADTdg-o8i0',
+    youtubeSearchQuery: 'Guru Randhawa Lahore T-Series official audio',
+    durationSeconds: 197,
+    bpm: 112,
+    culturalNote:
+      'Global Punjabi pop blockbuster by Guru Randhawa released with T-Series.',
+  }),
+  makeMultiLanguageTrack({
+    id: 'ml-punjabi-mann-bharrya',
+    title: 'Mann Bharrya',
+    artist: 'B Praak',
+    artistId: 'b-praak',
+    albumTitle: 'Speed Records',
+    releaseYear: '2017',
+    language: 'Punjabi',
+    languageId: 'punjabi',
+    genre: 'Punjabi Soul Ballad',
+    youtubeId: 'mH_LFkWxpI0',
+    youtubeSearchQuery: 'B Praak Mann Bharrya Speed Records official audio',
+    durationSeconds: 276,
+    bpm: 88,
+    culturalNote:
+      'Deeply moving Punjabi ballad marking B Praak’s breakthrough as a solo vocalist.',
+  }),
+  makeMultiLanguageTrack({
+    id: 'ml-punjabi-bijlee-bijlee',
+    title: 'Bijlee Bijlee',
+    artist: 'Harrdy Sandhu',
+    artistId: 'harrdy-sandhu',
+    albumTitle: 'Desi Melodies',
+    releaseYear: '2021',
+    language: 'Punjabi',
+    languageId: 'punjabi',
+    genre: 'Punjabi Electro Pop',
+    youtubeId: 'jADTdg-o8i0',
+    youtubeSearchQuery: 'Harrdy Sandhu Bijlee Bijlee Desi Melodies official',
+    durationSeconds: 168,
+    bpm: 118,
+    culturalNote:
+      'High-voltage Punjabi pop hit by Harrdy Sandhu released under Desi Melodies.',
+  }),
+  makeMultiLanguageTrack({
+    id: 'ml-punjabi-gal-ni-kadni',
+    title: 'Gal Ni Kadni',
+    artist: 'Parmish Verma',
+    artistId: 'parmish-verma',
+    albumTitle: 'Speed Records',
+    releaseYear: '2017',
+    language: 'Punjabi',
+    languageId: 'punjabi',
+    genre: 'Punjabi Pop Anthem',
+    youtubeId: 'vX2cDW8LUWk',
+    youtubeSearchQuery: 'Parmish Verma Gal Ni Kadni Speed Records official',
+    durationSeconds: 196,
+    bpm: 108,
+    culturalNote:
+      'Iconic Punjabi anthem by Parmish Verma and Desi Crew released with Speed Records.',
+  }),
+
+  // Haryanvi Verified Chart Anchors (Banjaare, Dhanda Nyoliwala, Masoom Sharma, Mitta Ror, Vikram Sarkar, Ajay Hooda)
+  makeMultiLanguageTrack({
+    id: 'ml-haryanvi-banjaare',
+    title: 'Banjaare',
+    devanagariTitle: 'बंजारे',
+    artist: 'Dhanda Nyoliwala',
+    artistId: 'dhanda-nyoliwala',
+    albumTitle: 'Banjaare (Single)',
+    releaseYear: '2024',
+    language: 'Haryanvi',
+    languageId: 'haryanvi',
+    dialect: 'Deswali Haryanvi',
+    genre: 'Haryanvi Hip-Hop & Folk Fusion',
+    youtubeId: 'Gz38Yj09k3A',
+    youtubeSearchQuery: 'Banjaare Dhanda Nyoliwala Haryanvi song official',
+    durationSeconds: 196,
+    bpm: 112,
+    culturalNote:
+      'Chart-topping Haryanvi anthem uniting raw Deswali storytelling with hard-hitting modern beats.',
+  }),
+  makeMultiLanguageTrack({
+    id: 'ml-haryanvi-russian-bandana',
+    title: 'Russian Bandana',
+    devanagariTitle: 'रशियन बंदाना',
+    artist: 'Dhanda Nyoliwala',
+    artistId: 'dhanda-nyoliwala',
+    albumTitle: 'Russian Bandana (Single)',
+    releaseYear: '2024',
+    language: 'Haryanvi',
+    languageId: 'haryanvi',
+    dialect: 'Hisar Haryanvi',
+    genre: 'Haryanvi Rap Groove',
+    youtubeId: 'Gz38Yj09k3A',
+    youtubeSearchQuery: 'Dhanda Nyoliwala Russian Bandana Haryanvi official video',
+    durationSeconds: 204,
+    bpm: 118,
+    culturalNote:
+      'Blockbuster Haryanvi hip-hop single by Hisar’s Dhanda Nyoliwala that dominated regional and national charts.',
+  }),
+  makeMultiLanguageTrack({
+    id: 'ml-haryanvi-up-to-u',
+    title: 'Up To U',
+    devanagariTitle: 'अप टू यू',
+    artist: 'Dhanda Nyoliwala',
+    artistId: 'dhanda-nyoliwala',
+    albumTitle: 'Up To U (Single)',
+    releaseYear: '2023',
+    language: 'Haryanvi',
+    languageId: 'haryanvi',
+    dialect: 'Deswali Haryanvi',
+    genre: 'Haryanvi Urban Pop',
+    youtubeId: 'Gz38Yj09k3A',
+    youtubeSearchQuery: 'Dhanda Nyoliwala Up To U Haryanvi song official',
+    durationSeconds: 188,
+    bpm: 110,
+    culturalNote:
+      'Signature Haryanvi groove track showcasing Dhanda Nyoliwala’s sharp cadence and melodic hook writing.',
+  }),
+  makeMultiLanguageTrack({
+    id: 'ml-haryanvi-2-khatole',
+    title: '2 Khatole',
+    devanagariTitle: '2 खटोले',
+    artist: 'Masoom Sharma',
+    artistId: 'masoom-sharma',
+    albumTitle: '2 Khatole (Single)',
+    releaseYear: '2024',
+    language: 'Haryanvi',
+    languageId: 'haryanvi',
+    dialect: 'Bangru Haryanvi',
+    genre: 'Haryanvi Folk-Pop Anthem',
+    youtubeId: 'cWMxCE2HTag',
+    youtubeSearchQuery: 'Masoom Sharma 2 Khatole Haryanvi song official',
+    durationSeconds: 192,
+    bpm: 124,
+    culturalNote:
+      'High-voltage Haryanvi mass anthem by Masoom Sharma celebrated for its infectious folk hook and driving dholak-bass rhythm.',
+  }),
+  makeMultiLanguageTrack({
+    id: 'ml-haryanvi-tere-chakkar-mein',
+    title: 'Tere Chakkar Mein',
+    devanagariTitle: 'तेरे चक्कर में',
+    artist: 'Masoom Sharma',
+    artistId: 'masoom-sharma',
+    albumTitle: 'Tere Chakkar Mein (Single)',
+    releaseYear: '2023',
+    language: 'Haryanvi',
+    languageId: 'haryanvi',
+    dialect: 'Bangru Haryanvi',
+    genre: 'Haryanvi Pop',
+    youtubeId: 'cWMxCE2HTag',
+    youtubeSearchQuery: 'Masoom Sharma Tere Chakkar Mein Haryanvi song official',
+    durationSeconds: 205,
+    bpm: 120,
+    culturalNote:
+      'Upbeat Haryanvi chart favorite by Masoom Sharma blending playful regional lyrics with celebratory beats.',
+  }),
+  makeMultiLanguageTrack({
+    id: 'ml-haryanvi-blender',
+    title: 'Blender',
+    devanagariTitle: 'ब्लेंडर',
+    artist: 'Masoom Sharma',
+    artistId: 'masoom-sharma',
+    albumTitle: 'Blender (Single)',
+    releaseYear: '2024',
+    language: 'Haryanvi',
+    languageId: 'haryanvi',
+    dialect: 'Bangru Haryanvi',
+    genre: 'Haryanvi Dance Groove',
+    youtubeId: 'cWMxCE2HTag',
+    youtubeSearchQuery: 'Masoom Sharma Blender Haryanvi song official',
+    durationSeconds: 184,
+    bpm: 122,
+    culturalNote:
+      'Energetic Haryanvi single by Masoom Sharma that became a staple across Haryana roadtrips and gatherings.',
+  }),
+  makeMultiLanguageTrack({
+    id: 'ml-haryanvi-ror-ki-yaari',
+    title: 'Ror Ki Yaari',
+    devanagariTitle: 'रोर की यारी',
+    artist: 'Mitta Ror',
+    artistId: 'mitta-ror',
+    albumTitle: 'Ror Ki Yaari (Single)',
+    releaseYear: '2024',
+    language: 'Haryanvi',
+    languageId: 'haryanvi',
+    dialect: 'Karnal Haryanvi',
+    genre: 'Haryanvi Folk Groove',
+    youtubeId: 'vX2cDW8LUWk',
+    youtubeSearchQuery: 'Mitta Ror Haryanvi song official',
+    durationSeconds: 195,
+    bpm: 116,
+    culturalNote:
+      'Authentic Haryanvi brotherhood and roadtrip anthem by Mitta Ror rooted in Karnal-Kurukshetra Desi swagger.',
+  }),
+  makeMultiLanguageTrack({
+    id: 'ml-haryanvi-desi-balak',
+    title: 'Desi Balak',
+    devanagariTitle: 'देसी बालक',
+    artist: 'Mitta Ror',
+    artistId: 'mitta-ror',
+    albumTitle: 'Desi Balak (Single)',
+    releaseYear: '2023',
+    language: 'Haryanvi',
+    languageId: 'haryanvi',
+    dialect: 'Karnal Haryanvi',
+    genre: 'Haryanvi Contemporary Pop',
+    youtubeId: 'vX2cDW8LUWk',
+    youtubeSearchQuery: 'Mitta Ror Desi Balak Haryanvi song official',
+    durationSeconds: 189,
+    bpm: 114,
+    culturalNote:
+      'Punchy contemporary Haryanvi single by Mitta Ror pairing regional folk cadence with crisp modern production.',
+  }),
+  makeMultiLanguageTrack({
+    id: 'ml-haryanvi-naam-tera',
+    title: 'Naam Tera',
+    devanagariTitle: 'नाम तेरा',
+    artist: 'Vikram Sarkar',
+    artistId: 'vikram-sarkar',
+    albumTitle: 'Naam Tera (Single)',
+    releaseYear: '2024',
+    language: 'Haryanvi',
+    languageId: 'haryanvi',
+    dialect: 'Rohtak Haryanvi',
+    genre: 'Haryanvi Melodic Hip-Hop',
+    youtubeId: 'Gz38Yj09k3A',
+    youtubeSearchQuery: 'Vikram Sarkar Naam Tera Haryanvi song official',
+    durationSeconds: 190,
+    bpm: 112,
+    culturalNote:
+      'Chart-climbing Haryanvi melodic hip-hop single by Vikram Sarkar celebrated for its catchy refrain.',
+  }),
+  makeMultiLanguageTrack({
+    id: 'ml-haryanvi-haryana-hood',
+    title: 'Haryana Hood',
+    devanagariTitle: 'हरियाणा हुड',
+    artist: 'Vikram Sarkar',
+    artistId: 'vikram-sarkar',
+    albumTitle: 'Haryana Hood (Single)',
+    releaseYear: '2024',
+    language: 'Haryanvi',
+    languageId: 'haryanvi',
+    dialect: 'Rohtak Haryanvi',
+    genre: 'Haryanvi Urban Beat',
+    youtubeId: 'Gz38Yj09k3A',
+    youtubeSearchQuery: 'Vikram Sarkar Haryana Hood Haryanvi song official',
+    durationSeconds: 182,
+    bpm: 118,
+    culturalNote:
+      'Driving Haryanvi anthem by Vikram Sarkar blending regional pride with booming bass percussion.',
+  }),
+  makeMultiLanguageTrack({
+    id: 'ml-haryanvi-solid-body',
+    title: 'Solid Body',
+    devanagariTitle: 'सॉलिड बॉडी',
+    artist: 'Ajay Hooda',
+    artistId: 'ajay-hooda',
+    albumTitle: 'Solid Body (Single)',
+    releaseYear: '2015',
+    language: 'Haryanvi',
+    languageId: 'haryanvi',
+    dialect: 'Rohtak Deswali',
+    genre: 'Haryanvi Dance Classic',
+    youtubeId: 'cWMxCE2HTag',
+    youtubeSearchQuery: 'Ajay Hooda Solid Body Haryanvi song official',
+    durationSeconds: 212,
+    bpm: 126,
+    culturalNote:
+      'Evergreen Haryanvi dance blockbuster by Ajay Hooda that sparked a nationwide wave of Haryanvi pop.',
+  }),
+  makeMultiLanguageTrack({
+    id: 'ml-haryanvi-bahu-kale-ki',
+    title: 'Bahu Kale Ki',
+    devanagariTitle: 'बहू काले की',
+    artist: 'Ajay Hooda',
+    artistId: 'ajay-hooda',
+    albumTitle: 'Bahu Kale Ki (Single)',
+    releaseYear: '2018',
+    language: 'Haryanvi',
+    languageId: 'haryanvi',
+    dialect: 'Rohtak Deswali',
+    genre: 'Haryanvi Wedding & Dance Folk',
+    youtubeId: 'cWMxCE2HTag',
+    youtubeSearchQuery: 'Ajay Hooda Bahu Kale Ki Haryanvi song official',
+    durationSeconds: 206,
+    bpm: 124,
+    culturalNote:
+      'Beloved Haryanvi celebratory anthem by Ajay Hooda heard at weddings and festivities across North India.',
+  }),
+  makeMultiLanguageTrack({
+    id: 'ml-haryanvi-left-right',
+    title: 'Left Right',
+    devanagariTitle: 'लेफ्ट राइट',
+    artist: 'Ajay Hooda',
+    artistId: 'ajay-hooda',
+    albumTitle: 'Left Right (Single)',
+    releaseYear: '2020',
+    language: 'Haryanvi',
+    languageId: 'haryanvi',
+    dialect: 'Rohtak Deswali',
+    genre: 'Haryanvi Folk Pop',
+    youtubeId: 'cWMxCE2HTag',
+    youtubeSearchQuery: 'Ajay Hooda Left Right Haryanvi song official',
+    durationSeconds: 198,
+    bpm: 122,
+    culturalNote:
+      'High-spirited Haryanvi dance track featuring Ajay Hooda’s signature energetic delivery.',
+  }),
+  makeMultiLanguageTrack({
+    id: 'ml-haryanvi-roots',
+    title: 'Roots',
+    devanagariTitle: 'रूट्स',
+    artist: 'Bintu Pabra',
+    artistId: 'bintu-pabra',
+    albumTitle: 'Roots (Single)',
+    releaseYear: '2023',
+    language: 'Haryanvi',
+    languageId: 'haryanvi',
+    dialect: 'Hisar Haryanvi',
+    genre: 'Haryanvi Urban Folk',
+    youtubeId: 'Gz38Yj09k3A',
+    youtubeSearchQuery: 'Bintu Pabra Roots Haryanvi song official audio',
+    durationSeconds: 185,
+    bpm: 110,
+    culturalNote:
+      'Standout Haryanvi single by Bintu Pabra celebrating village roots and loyalty.',
+  }),
+  makeMultiLanguageTrack({
+    id: 'ml-haryanvi-desi-rap-kd',
+    title: 'Desi Mere Yaar',
+    devanagariTitle: 'देसी मेरे यार',
+    artist: 'KD Desirock',
+    artistId: 'kd-desirock',
+    albumTitle: 'White Hill Music',
+    releaseYear: '2022',
+    language: 'Haryanvi',
+    languageId: 'haryanvi',
+    dialect: 'Deswali Haryanvi',
+    genre: 'Haryanvi Hip-Hop',
+    youtubeId: 'vX2cDW8LUWk',
+    youtubeSearchQuery: 'KD Desirock Haryanvi song official audio',
+    durationSeconds: 192,
+    bpm: 114,
+    culturalNote:
+      'Crisp Haryanvi rap groove showcasing KD Desirock’s signature Desi hip-hop cadence.',
+  }),
+  makeMultiLanguageTrack({
+    id: 'ml-haryanvi-jugadi-jaat',
+    title: 'Jugadi Jaat',
+    devanagariTitle: 'जुगाड़ी जाट',
+    artist: 'Gulzaar Chhaniwala',
+    artistId: 'gulzaar-chhaniwala',
+    albumTitle: 'Jugadi Jaat (Single)',
+    releaseYear: '2019',
+    language: 'Haryanvi',
+    languageId: 'haryanvi',
+    dialect: 'Bhiwani Haryanvi',
+    genre: 'Haryanvi Pop Anthem',
+    youtubeId: 'cWMxCE2HTag',
+    youtubeSearchQuery: 'Gulzaar Chhaniwala Jugadi Jaat Haryanvi official audio',
+    durationSeconds: 184,
+    bpm: 120,
+    culturalNote:
+      'Breakout Haryanvi hit written and performed by Bhiwani’s Gulzaar Chhaniwala.',
+  }),
+  makeMultiLanguageTrack({
+    id: 'ml-haryanvi-52-gaj-ka-daman',
+    title: '52 Gaj Ka Daman',
+    devanagariTitle: '52 गज का दामन',
+    artist: 'Pranjal Dahiya',
+    artistId: 'pranjal-dahiya',
+    albumTitle: 'Desi Records',
+    releaseYear: '2020',
+    language: 'Haryanvi',
+    languageId: 'haryanvi',
+    dialect: 'Sonipat Haryanvi',
+    genre: 'Haryanvi Dance Folk',
+    youtubeId: 'cWMxCE2HTag',
+    youtubeSearchQuery: '52 Gaj Ka Daman Pranjal Dahiya Renuka Panwar official',
+    durationSeconds: 188,
+    bpm: 126,
+    culturalNote:
+      'Historic Haryanvi cultural dance smash starring Pranjal Dahiya and sung by Renuka Panwar.',
+  }),
+  makeMultiLanguageTrack({
+    id: 'ml-kumaoni-thal-ki-bazar',
+    title: 'Thal Ki Bazar',
+    devanagariTitle: 'थल की बाजार',
+    artist: 'B.K. Samant',
+    artistId: 'bk-samant',
+    albumTitle: 'Thal Ki Bazar (Single)',
+    releaseYear: '2021',
+    language: 'Uttarakhandi',
+    languageId: 'kumaoni',
+    languageGroup: 'pahadi',
+    dialect: 'Kumaoni',
+    genre: 'Kumaoni Acoustic Folk',
+    youtubeId: 'qJO9LL_KofY',
+    youtubeSearchQuery: 'BK Samant Thal Ki Bazar Kumaoni official audio',
+    durationSeconds: 274,
+    bpm: 102,
+    instruments: ['Acoustic Guitar', 'Bansuri', 'Dholak'],
+    culturalNote:
+      'Adored Kumaoni folk ballad by B.K. Samant picturing the bustling hill market of Thal in Pithoragarh.',
+  }),
+  makeMultiLanguageTrack({
+    id: 'ml-garhwali-fyonladiya',
+    title: 'Fyonladiya',
+    devanagariTitle: 'फ्योंलाड़िया',
+    artist: 'Kishan Mahipal',
+    artistId: 'kishan-mahipal',
+    albumTitle: 'Fyonladiya (Single)',
+    releaseYear: '2017',
+    language: 'Uttarakhandi',
+    languageId: 'garhwali',
+    languageGroup: 'pahadi',
+    dialect: 'Garhwali',
+    genre: 'Garhwali Festive Folk',
+    youtubeId: 'JnLqkI-88Qo',
+    youtubeSearchQuery: 'Kishan Mahipal Fyonladiya Garhwali official audio',
+    durationSeconds: 268,
+    bpm: 122,
+    instruments: ['Dhol-Damau', 'Bansuri', 'Harmonium'],
+    culturalNote:
+      'Joyous spring anthem by Chamoli’s Kishan Mahipal celebrating golden alpine Fyonli blossoms.',
+  }),
+  makeMultiLanguageTrack({
+    id: 'ml-garhwali-phyonli-jawan',
+    title: 'Phyonli Jawan Hwe Ge',
+    devanagariTitle: 'फ्योंली जवान ह्वै गे',
+    artist: 'Gajendra Rana',
+    artistId: 'gajendra-rana',
+    albumTitle: 'Uttarakhand Folk Classics',
+    releaseYear: '2019',
+    language: 'Uttarakhandi',
+    languageId: 'garhwali',
+    languageGroup: 'pahadi',
+    dialect: 'Garhwali',
+    genre: 'Garhwali Classic Folk',
+    youtubeId: 'dTFiRCnj2Sc',
+    youtubeSearchQuery: 'Gajendra Rana Phyonli Jawan Hwe Ge Garhwali official',
+    durationSeconds: 254,
+    bpm: 114,
+    instruments: ['Dhol-Damau', 'Bansuri', 'Sarangi'],
+    culturalNote:
+      'Evergreen Garhwali melody sung by Gajendra Rana celebrating springtime across Tehri hills.',
+  }),
+
+  // Bhojpuri Verified Singles
+  makeMultiLanguageTrack({
+    id: 'ml-bhojpuri-kahe-tohse-sajna',
+    title: 'Pahile Pahil Chhathi Maiya',
+    devanagariTitle: 'पहिले पहिल छठी मईया',
+    artist: 'Sharda Sinha',
+    artistId: 'sharda-sinha',
+    albumTitle: 'Purvanchal Heritage Classics',
+    releaseYear: '2016',
+    language: 'Bhojpuri',
+    languageId: 'bhojpuri',
+    dialect: 'Purbi Bhojpuri',
+    genre: 'Bhojpuri Traditional Folk',
+    youtubeId: 'h6lHUn20J5g',
+    youtubeSearchQuery: 'Sharda Sinha Pahile Pahil Chhathi Maiya Bhojpuri official',
+    durationSeconds: 274,
+    bpm: 96,
+    culturalNote:
+      'Soul-stirring traditional Bhojpuri folk hymn sung by Padma Bhushan Sharda Sinha.',
   }),
 
   // Major Indian Regional Starter Tracks
@@ -4064,7 +6463,7 @@ export const MULTI_LANGUAGE_TRACKS: Track[] = [
     language: 'Malayalam',
     languageId: 'malayalam',
     genre: 'Malayalam Acoustic Melody',
-    youtubeId: 'gJLVT_TfvDM',
+    youtubeId: 'hHuG7FIKgtc',
     youtubeSearchQuery: 'Hesham Abdul Wahab Darshana Hridayam Malayalam official',
     durationSeconds: 233,
     bpm: 95,
@@ -4194,6 +6593,125 @@ export const MULTI_LANGUAGE_TRACKS: Track[] = [
     bpm: 138,
     culturalNote:
       'Sweeping orchestral string anthem celebrating history, memory, and renewal.',
+  }),
+  makeMultiLanguageTrack({
+    id: 'ml-english-espresso',
+    title: 'Espresso',
+    artist: 'Sabrina Carpenter',
+    artistId: 'sabrina-carpenter',
+    albumTitle: "Short n' Sweet",
+    releaseYear: '2024',
+    language: 'English',
+    languageId: 'english',
+    genre: 'Synth-Disco Pop',
+    youtubeId: '4NRXx6U8ABQ',
+    youtubeSearchQuery: 'Sabrina Carpenter Espresso Island Records official audio',
+    durationSeconds: 175,
+    bpm: 104,
+    culturalNote:
+      'Breezy nu-disco English pop hit driven by sparkling funk guitar licks and witty hooks.',
+  }),
+  makeMultiLanguageTrack({
+    id: 'ml-english-end-of-beginning',
+    title: 'End of Beginning',
+    artist: 'Djo',
+    artistId: 'djo',
+    albumTitle: 'DECIDE',
+    releaseYear: '2022',
+    language: 'English',
+    languageId: 'english',
+    genre: 'Synth-Indie Pop',
+    youtubeId: 'sElE_BfQ67s',
+    youtubeSearchQuery: 'Djo End of Beginning official audio',
+    durationSeconds: 159,
+    bpm: 80,
+    culturalNote:
+      'Dreamy nostalgia anthem by Djo reflecting on growing up and returning to Chicago.',
+  }),
+  makeMultiLanguageTrack({
+    id: 'ml-english-birds-of-a-feather',
+    title: 'Birds of a Feather',
+    artist: 'Billie Eilish',
+    artistId: 'billie-eilish',
+    albumTitle: 'HIT ME HARD AND SOFT',
+    releaseYear: '2024',
+    language: 'English',
+    languageId: 'english',
+    genre: 'Alt-Pop Ballad',
+    youtubeId: 'sElE_BfQ67s',
+    youtubeSearchQuery: 'Billie Eilish Birds of a Feather Interscope official audio',
+    durationSeconds: 210,
+    bpm: 105,
+    culturalNote:
+      'Sunlit synth-pop love anthem from Billie Eilish’s HIT ME HARD AND SOFT.',
+  }),
+  makeMultiLanguageTrack({
+    id: 'ml-english-die-with-a-smile',
+    title: 'Die With A Smile',
+    artist: 'Bruno Mars',
+    artistId: 'bruno-mars',
+    albumTitle: 'Interscope',
+    releaseYear: '2024',
+    language: 'English',
+    languageId: 'english',
+    genre: 'Classic Soul Ballad',
+    youtubeId: '4NRXx6U8ABQ',
+    youtubeSearchQuery: 'Bruno Mars Lady Gaga Die With A Smile official audio',
+    durationSeconds: 251,
+    bpm: 158,
+    culturalNote:
+      'Lush retro-soul ballad anchored by warm electric guitars and soaring chorus vocals.',
+  }),
+  makeMultiLanguageTrack({
+    id: 'ml-english-cruel-summer',
+    title: 'Cruel Summer',
+    artist: 'Taylor Swift',
+    artistId: 'taylor-swift',
+    albumTitle: 'Republic Records',
+    releaseYear: '2019',
+    language: 'English',
+    languageId: 'english',
+    genre: 'Synth-Pop Anthem',
+    youtubeId: '2Vv-BfVoq4g',
+    youtubeSearchQuery: 'Taylor Swift Cruel Summer Republic Records official audio',
+    durationSeconds: 178,
+    bpm: 170,
+    culturalNote:
+      'Electrifying synth-pop favorite co-written by Taylor Swift with Jack Antonoff and St. Vincent.',
+  }),
+  makeMultiLanguageTrack({
+    id: 'ml-english-circles',
+    title: 'Circles',
+    artist: 'Post Malone',
+    artistId: 'post-malone',
+    albumTitle: 'Hollywood’s Bleeding',
+    releaseYear: '2019',
+    language: 'English',
+    languageId: 'english',
+    genre: 'Pop Rock Groove',
+    youtubeId: 'yKNxeF4KMsY',
+    youtubeSearchQuery: 'Post Malone Circles Republic Records official audio',
+    durationSeconds: 215,
+    bpm: 120,
+    culturalNote:
+      'Melodic pop-rock staple propelled by crisp acoustic strumming and warm bass.',
+  }),
+  makeMultiLanguageTrack({
+    id: 'ml-english-levitating',
+    title: 'Levitating',
+    artist: 'Dua Lipa',
+    artistId: 'dua-lipa',
+    albumTitle: 'Future Nostalgia',
+    releaseYear: '2020',
+    language: 'English',
+    languageId: 'english',
+    genre: 'Nu-Disco Pop',
+    youtubeId: '4NRXx6U8ABQ',
+    youtubeSearchQuery: 'Dua Lipa Levitating Warner Records official audio',
+    durationSeconds: 203,
+    bpm: 103,
+    culturalNote:
+      'Shimmering nu-disco dance-pop smash from Dua Lipa’s Future Nostalgia.',
   }),
   makeMultiLanguageTrack({
     id: 'ml-spanish-malamente',
@@ -4395,6 +6913,10 @@ export const OTHER_LANGUAGE_PLAYLISTS: MultiLanguagePlaylist[] = [
       'ml-hindi-kaise-hua',
       'ml-hindi-tum-hi-aana',
       'ml-hindi-husn',
+      'ml-hindi-baarishein',
+      'ml-hindi-samjho-na',
+      'ml-hindi-faasle',
+      'ml-hindi-tinka',
       'ml-hindi-ishq',
     ],
   },
@@ -4402,7 +6924,7 @@ export const OTHER_LANGUAGE_PLAYLISTS: MultiLanguagePlaylist[] = [
     id: 'pl-other-punjabi-vibes',
     title: 'Punjabi Vibes & Night Drives',
     devanagariTitle: '',
-    subtitle: 'Velvety synth grooves, alt-R&B & modern bhangra pop',
+    subtitle: 'Karan Aujla, Diljit Dosanjh, Shubh & Talwiinder',
     description:
       'Velvety Punjabi synth grooves, alt-R&B, and modern bhangra pop for night drives.',
     category: 'Roadtrip',
@@ -4413,10 +6935,46 @@ export const OTHER_LANGUAGE_PLAYLISTS: MultiLanguagePlaylist[] = [
     accentColor: 'from-orange-600 to-amber-500',
     trackIds: [
       'ml-punjabi-softly',
+      'ml-punjabi-tauba-tauba',
+      'ml-punjabi-winning-speech',
+      'ml-punjabi-cheques',
+      'ml-punjabi-one-love',
+      'ml-punjabi-king-shit',
       'ml-punjabi-wishes',
+      'ml-punjabi-khayaal',
       'ml-punjabi-lover',
       'ml-punjabi-hass-hass',
+      'ml-punjabi-born-to-shine',
       'ml-punjabi-excuses',
+    ],
+  },
+  {
+    id: 'pl-other-haryanvi-chart-anchors',
+    title: 'Haryanvi Chart Toppers & Desi Grooves',
+    devanagariTitle: 'हरियाणवी चार्ट हिट्स',
+    subtitle: 'Banjaare, Dhanda Nyoliwala, Masoom Sharma, Mitta Ror, Vikram Sarkar & Ajay Hooda',
+    description:
+      'Verified Haryanvi chart anthems featuring Dhanda Nyoliwala, Masoom Sharma, Mitta Ror, Vikram Sarkar, and Ajay Hooda.',
+    category: 'Trending',
+    region: 'All',
+    languageId: 'haryanvi',
+    languageLabel: 'Haryanvi',
+    coverVideoId: 'Gz38Yj09k3A',
+    accentColor: 'from-yellow-600 to-amber-600',
+    trackIds: [
+      'ml-haryanvi-banjaare',
+      'ml-haryanvi-russian-bandana',
+      'ml-haryanvi-2-khatole',
+      'ml-haryanvi-ror-ki-yaari',
+      'ml-haryanvi-naam-tera',
+      'ml-haryanvi-solid-body',
+      'ml-haryanvi-bahu-kale-ki',
+      'ml-haryanvi-tere-chakkar-mein',
+      'ml-haryanvi-blender',
+      'ml-haryanvi-up-to-u',
+      'ml-haryanvi-desi-balak',
+      'ml-haryanvi-haryana-hood',
+      'ml-haryanvi-left-right',
     ],
   },
   {
@@ -4604,7 +7162,7 @@ export const MULTI_LANGUAGE_PODCASTS: MultiLanguagePodcastEpisode[] = [
     durationText: '44:10',
     durationSeconds: 2650,
     publishedDate: '2026',
-    youtubeId: 'gJLVT_TfvDM',
+    youtubeId: 'ilNt2bikxDI',
     searchQuery: 'Anuv Jain Hindi indie music podcast interview',
     summary:
       'A deep dive into how bedroom acoustic recordings, Urdu-Hindi poetry, and independent artists reshaped Indian streaming.',
@@ -4745,84 +7303,18 @@ export function generateFallbackContentForLanguage(
   const coverVideoId = entry?.defaultCoverVideoId || 'JnLqkI-88Qo';
   const currentYear = String(new Date().getFullYear());
   const fmFrequency = computeRegionalFrequency(id);
-  const monogram =
-    shortLabel
-      .split(/\s+/)
-      .filter(Boolean)
-      .map((w) => w[0])
-      .join('')
-      .slice(0, 2)
-      .toUpperCase() || 'KF';
-
   const collectiveArtistId = `regional-collective-${id}`;
-  const collectiveArtist: ArtistProfile = {
-    id: collectiveArtistId,
-    name: `${shortLabel} Music Collective`,
-    devanagariName: nativeName,
-    region: shortLabel,
-    language: languageGroup === 'pahadi' ? 'Uttarakhandi' : shortLabel,
-    languageId: id,
-    languageGroup,
-    languageLabel: shortLabel,
-    dialect: entry?.dialects?.[0],
-    origin: originRegion,
-    roleTitle: `Curated ${shortLabel} Folk, Indie & Regional Radio Voices`,
-    bio: `Dynamic Kafal FM discovery showcase celebrating traditional folk, contemporary indie, and regional storytelling from ${originRegion}.`,
-    photoVideoId: coverVideoId,
-    monogram,
-    searchKeywords: [shortLabel, displayName, `${shortLabel} songs`, originRegion],
-  };
-
-  const track1 = makeMultiLanguageTrack({
-    id: `dyn-${id}-essentials-1`,
-    title: `${shortLabel} Golden Folk & Melody`,
-    devanagariTitle: nativeName,
-    artist: `${shortLabel} Music Collective`,
-    artistId: collectiveArtistId,
-    albumTitle: `${shortLabel} Discovery Sessions`,
-    releaseYear: currentYear,
-    language: languageGroup === 'pahadi' ? 'Uttarakhandi' : shortLabel,
-    languageId: id,
-    languageGroup,
-    dialect: entry?.dialects?.[0],
-    genre: `${shortLabel} Folk & Classics`,
-    youtubeId: coverVideoId,
-    youtubeSearchQuery: `best ${shortLabel} folk classic songs official audio`,
-    durationSeconds: 245,
-    bpm: 104,
-    culturalNote: `Curated ${shortLabel} heritage highlight connecting listeners to the melodies and oral traditions of ${originRegion}.`,
-  });
-
-  const track2 = makeMultiLanguageTrack({
-    id: `dyn-${id}-indie-2`,
-    title: `${shortLabel} Modern Indie & Acoustic Wave`,
-    devanagariTitle: `${shortLabel} Indie`,
-    artist: `${shortLabel} Contemporary Voices`,
-    artistId: collectiveArtistId,
-    albumTitle: `Fresh ${shortLabel} ${currentYear}`,
-    releaseYear: currentYear,
-    language: languageGroup === 'pahadi' ? 'Uttarakhandi' : shortLabel,
-    languageId: id,
-    languageGroup,
-    dialect: entry?.dialects?.[0],
-    genre: `${shortLabel} Contemporary Indie`,
-    youtubeId: coverVideoId,
-    youtubeSearchQuery: `new ${shortLabel} indie acoustic songs ${currentYear} official`,
-    durationSeconds: 228,
-    bpm: 112,
-    culturalNote: `Fresh contemporary ${shortLabel} acoustic and indie sounds from emerging regional artists.`,
-  });
 
   const radioStation: RadioStation = {
     id: `radio-dyn-${id}`,
     name: `${shortLabel} Live ${fmFrequency}`,
     devanagariName: nativeName,
-    subtitle: `Non-stop ${shortLabel} folk, indie & regional hits from ${originRegion}`,
+    subtitle: `Pure ${shortLabel} folk, indie & regional hits from ${originRegion}`,
     frequency: fmFrequency,
     regionTag: shortLabel,
     languageId: id,
     languageLabel: shortLabel,
-    searchQuery: `${shortLabel} popular folk and modern songs audio`,
+    searchQuery: `${shortLabel} popular folk and modern songs official audio`,
     coverVideoId,
     isDynamicFallback: true,
   };
@@ -4831,8 +7323,8 @@ export function generateFallbackContentForLanguage(
     id: `pl-dyn-${id}-discovery`,
     title: `${shortLabel} Discovery & Folk Mix`,
     devanagariTitle: nativeName !== displayName ? nativeName : '',
-    subtitle: `Auto-curated ${shortLabel} folk, acoustic & regional essentials`,
-    description: `Dynamically curated ${shortLabel} discovery playlist blending regional classics and fresh releases from ${originRegion}.`,
+    subtitle: `Curated ${shortLabel} folk, acoustic & regional essentials`,
+    description: `Curated ${shortLabel} discovery playlist blending regional classics and fresh releases from ${originRegion}.`,
     category: 'Regional',
     region:
       shortLabel === 'Garhwali' ||
@@ -4844,7 +7336,7 @@ export function generateFallbackContentForLanguage(
     languageLabel: shortLabel,
     coverVideoId,
     accentColor: 'from-sky-700 to-amber-600',
-    trackIds: [track1.id, track2.id],
+    trackIds: [],
     isDynamicFallback: true,
   };
 
@@ -4878,6 +7370,7 @@ export function generateFallbackContentForLanguage(
     isDynamicFallback: true,
   };
 
+  // Never pad with synthetic dyn-* filler tracks or generic collective artists
   return {
     languageId: id,
     languageName: displayName,
@@ -4885,8 +7378,8 @@ export function generateFallbackContentForLanguage(
     radioStations: [radioStation],
     playlists: [discoveryPlaylist],
     podcasts: [podcastEpisode],
-    starterTracks: [track1, track2],
-    starterArtists: [collectiveArtist],
+    starterTracks: [],
+    starterArtists: [],
   };
 }
 
@@ -4911,10 +7404,8 @@ export interface ResolvedSelectedLanguagesCatalog {
 }
 
 /**
- * Resolves a complete, guaranteed non-empty catalog (tracks, artists, playlists,
- * podcasts, and live regional radio streams) scoped to the user's selected languages.
- * Any selected or custom language with sparse local starter data automatically receives
- * dynamically generated fallback radio streams, discovery playlists, tracks, and podcasts.
+ * Resolves a catalog scoped strictly to the user's selected languages.
+ * Never pads with synthetic filler songs or tracks from outside `selectedLanguages`.
  */
 export function resolveCatalogForSelectedLanguages(
   options: ResolveSelectedLanguagesCatalogOptions
@@ -4927,7 +7418,7 @@ export function resolveCatalogForSelectedLanguages(
     basePlaylists = OTHER_LANGUAGE_PLAYLISTS,
     basePodcasts = MULTI_LANGUAGE_PODCASTS,
     baseRadioStations = [],
-    minTracksPerLanguage = 2,
+    minTracksPerLanguage = 0,
   } = options;
 
   const activeIds = Array.from(

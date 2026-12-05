@@ -10,6 +10,7 @@ import {
   Sparkles,
   Sun,
   Upload,
+  Users,
   X,
 } from 'lucide-react';
 import { ArtistProfile, Track } from '../data/tracks';
@@ -21,6 +22,7 @@ import {
   normalizeLanguageId,
 } from '../data/multiLanguageCatalog';
 import { parseTrackEntities } from '../utils/trackMetadataParser';
+import { ArtistPortraitAvatar } from './ArtistPortraitAvatar';
 import { LanguageMultiSelectPicker } from './LanguageMultiSelectPicker';
 
 export interface ValidatedBackupPreview {
@@ -43,8 +45,12 @@ export interface ParsedBackupResult {
 
 interface ProfileHubSectionProps {
   selectedLanguages: LanguageId[];
+  selectedArtists?: string[];
+  allArtists?: ArtistProfile[];
   customLanguages: CustomLanguageEntry[];
   onChangeSelectedLanguages: (next: LanguageId[]) => void;
+  onOpenArtistPicker?: () => void;
+  onFinishedEditingLanguages?: () => void;
   onAddCustomLanguage: (
     name: string,
     nativeName?: string
@@ -74,8 +80,12 @@ interface ProfileHubSectionProps {
 
 export const ProfileHubSection: React.FC<ProfileHubSectionProps> = ({
   selectedLanguages,
+  selectedArtists = [],
+  allArtists = [],
   customLanguages,
   onChangeSelectedLanguages,
+  onOpenArtistPicker,
+  onFinishedEditingLanguages,
   onAddCustomLanguage,
   onRemoveCustomLanguage,
   allTracks,
@@ -97,9 +107,18 @@ export const ProfileHubSection: React.FC<ProfileHubSectionProps> = ({
   onPlayTrack,
 }) => {
   const [isLanguagePickerOpen, setIsLanguagePickerOpen] = useState(false);
+  const [languagesModifiedWhileOpen, setLanguagesModifiedWhileOpen] =
+    useState(false);
   const [languageGuardWarning, setLanguageGuardWarning] = useState<
     string | null
   >(null);
+
+  const preferredArtistProfiles = useMemo(() => {
+    const byId = new Map(allArtists.map((a) => [a.id, a]));
+    return selectedArtists
+      .map((id) => byId.get(id))
+      .filter((a): a is ArtistProfile => Boolean(a));
+  }, [allArtists, selectedArtists]);
 
   const backupInputRef = useRef<HTMLInputElement | null>(null);
   const [pendingImport, setPendingImport] = useState<{
@@ -275,7 +294,16 @@ export const ProfileHubSection: React.FC<ProfileHubSectionProps> = ({
           <button
             type="button"
             onClick={() => {
-              setIsLanguagePickerOpen((prev) => !prev);
+              if (isLanguagePickerOpen) {
+                setIsLanguagePickerOpen(false);
+                if (languagesModifiedWhileOpen) {
+                  setLanguagesModifiedWhileOpen(false);
+                  onFinishedEditingLanguages?.();
+                }
+              } else {
+                setLanguagesModifiedWhileOpen(false);
+                setIsLanguagePickerOpen(true);
+              }
               setLanguageGuardWarning(null);
             }}
             className="min-h-[38px] px-3.5 py-1.5 rounded-full kafal-btn-primary text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer kafal-press shrink-0"
@@ -283,7 +311,7 @@ export const ProfileHubSection: React.FC<ProfileHubSectionProps> = ({
             {isLanguagePickerOpen ? (
               <>
                 <Check className="w-3.5 h-3.5" />
-                <span>Done</span>
+                <span>{languagesModifiedWhileOpen ? 'Continue · Pick Artists' : 'Done'}</span>
               </>
             ) : (
               <>
@@ -350,14 +378,67 @@ export const ProfileHubSection: React.FC<ProfileHubSectionProps> = ({
               customLanguages={customLanguages}
               onChangeSelected={(next) => {
                 setLanguageGuardWarning(null);
+                setLanguagesModifiedWhileOpen(true);
                 onChangeSelectedLanguages(next);
               }}
               showBulkActions={true}
               minSelected={1}
-              onAddCustomLanguage={(name) => onAddCustomLanguage(name)}
-              onRemoveCustomLanguage={onRemoveCustomLanguage}
+              onAddCustomLanguage={(name) => {
+                setLanguagesModifiedWhileOpen(true);
+                return onAddCustomLanguage(name);
+              }}
+              onRemoveCustomLanguage={(langId) => {
+                setLanguagesModifiedWhileOpen(true);
+                onRemoveCustomLanguage(langId);
+              }}
               listMaxHeightClass="max-h-[300px]"
             />
+          </div>
+        )}
+
+        {/* Preferred Artists Quick Row */}
+        {onOpenArtistPicker && (
+          <div className="pt-3 border-t border-[var(--border-hairline)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Users className="w-4 h-4 text-[#0F766E] dark:text-[#2DD4BF] shrink-0" />
+              <div className="min-w-0">
+                <p className="text-xs font-bold kafal-text-primary">
+                  Preferred Artists ({preferredArtistProfiles.length})
+                </p>
+                {preferredArtistProfiles.length > 0 ? (
+                  <div className="flex items-center gap-2 mt-1">
+                    <div className="flex items-center -space-x-1.5">
+                      {preferredArtistProfiles.slice(0, 5).map((artist) => (
+                        <ArtistPortraitAvatar
+                          key={artist.id}
+                          artist={artist}
+                          name={artist.name}
+                          sizeClass="w-6 h-6"
+                          ringClass="ring-1 ring-[var(--bg-surface)]"
+                        />
+                      ))}
+                    </div>
+                    <span className="text-[11px] kafal-text-muted truncate">
+                      {preferredArtistProfiles
+                        .slice(0, 3)
+                        .map((a) => a.name)
+                        .join(', ')}
+                    </span>
+                  </div>
+                ) : (
+                  <p className="text-[11px] kafal-text-muted">
+                    Pick artists to tailor Spotlight 2026 &amp; Fresh Drops.
+                  </p>
+                )}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenArtistPicker}
+              className="min-h-[38px] px-3.5 py-1.5 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-hairline)] hover:border-[#0F766E] dark:hover:border-[#2DD4BF] text-xs font-bold kafal-text-primary shrink-0 cursor-pointer kafal-press"
+            >
+              Edit Artists
+            </button>
           </div>
         )}
       </section>

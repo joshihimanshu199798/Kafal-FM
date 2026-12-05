@@ -1,7 +1,10 @@
 import { ArtistProfile, LanguageId, Track } from '../data/tracks';
+import { ARTIST_EXTENDED_META } from '../data/cultureAndMediaData';
 import {
+  MULTI_LANGUAGE_ARTIST_META,
   filterTracksBySelectedLanguagesStrict,
   getTrackLanguageLabel,
+  isTrustedOfficialTrack,
 } from '../data/multiLanguageCatalog';
 import {
   computeTrackFreshnessScore,
@@ -22,6 +25,7 @@ interface ComputeRecommendationsInput {
   allTracks: Track[];
   allArtists?: ArtistProfile[];
   selectedLanguages?: LanguageId[];
+  selectedArtists?: string[];
   likedIds: string[];
   recentTrackIds: string[];
   playCounts: Record<string, number>;
@@ -33,14 +37,14 @@ interface ComputeRecommendationsInput {
 /**
  * Computes personalized track recommendations scored strictly within `selectedLanguages`:
  * 1. Strictly pre-filters `allTracks` by `selectedLanguages` (trimmed, lowercase; excludes missing/unknown).
- * 2. Filters Liked Vault, recently played, and play-count seed tracks by `selectedLanguages` so past
- *    plays in unselected languages never influence or leak into Explore recommendations.
- * 3. Zero unfiltered fallback or padding — returns only matching-language tracks (or `[]` if none).
+ * 2. Filters out amateur/spam uploads via `isTrustedOfficialTrack`.
+ * 3. Boosts `selectedArtists` and their verified chart peers within `selectedLanguages`.
  */
 export function computeRecommendedTracks({
   allTracks,
   allArtists = [],
   selectedLanguages = [],
+  selectedArtists = [],
   likedIds,
   recentTrackIds,
   playCounts,
@@ -48,10 +52,10 @@ export function computeRecommendedTracks({
   excludeTrackKeys,
   limit = 12,
 }: ComputeRecommendationsInput): RecommendedTrackItem[] {
-  // 1. Strict pre-filter before any ranking or seed inspection (language-locked + clean singles only)
+  // 1. Strict pre-filter before any ranking or seed inspection (language-locked + clean singles + trusted official tracks)
   const scopedTracks = filterCleanSingleTracks(
     filterTracksBySelectedLanguagesStrict(allTracks, selectedLanguages)
-  );
+  ).filter((t) => isTrustedOfficialTrack(t, selectedArtists, allArtists));
 
   if (scopedTracks.length === 0) return [];
 
@@ -150,17 +154,55 @@ export function computeRecommendedTracks({
     addWeight(genreWeights, t.folkForm, 1.8 * playMultiplier);
   }
 
-  // 4. Strong boost for followed artists present inside the language-scoped catalog
+  // 4. Strong boost for followed & picked artists (and their verified chart peers) inside the language-scoped catalog
+  const selectedArtistIds = new Set(selectedArtists);
+  const selectedArtistNames = new Set<string>();
+  const peerArtistIds = new Set<string>();
+  const peerArtistNames = new Set<string>();
+
+  for (const selId of selectedArtists) {
+    const meta =
+      MULTI_LANGUAGE_ARTIST_META[selId] || ARTIST_EXTENDED_META[selId];
+    for (const relId of meta?.relatedArtistIds || []) {
+      if (!selectedArtistIds.has(relId)) {
+        peerArtistIds.add(relId);
+      }
+    }
+  }
+
+  for (const artist of allArtists) {
+    const cleanName = artist.name.trim().toLowerCase();
+    if (!cleanName) continue;
+    if (selectedArtistIds.has(artist.id)) {
+      selectedArtistNames.add(cleanName);
+    } else if (peerArtistIds.has(artist.id)) {
+      peerArtistNames.add(cleanName);
+    }
+  }
+
   let matchedFollowedTrackCount = 0;
   for (const t of scopedTracks) {
     const artistKey = getCleanPrimaryArtistKey(t);
+    const isSelected =
+      (Boolean(t.artistId) && selectedArtistIds.has(t.artistId!)) ||
+      selectedArtistNames.has(artistKey);
+    const isPeer =
+      (Boolean(t.artistId) && peerArtistIds.has(t.artistId!)) ||
+      peerArtistNames.has(artistKey);
     const isFollowed =
       (Boolean(t.artistId) && followedArtistIds.has(t.artistId!)) ||
       followedArtistNames.has(artistKey);
-    if (isFollowed) {
+    if (isSelected) {
+      matchedFollowedTrackCount += 1;
+      addWeight(artistWeights, artistKey, 9.5);
+      artistSources.set(artistKey, 'followed');
+    } else if (isFollowed) {
       matchedFollowedTrackCount += 1;
       addWeight(artistWeights, artistKey, 6.5);
       artistSources.set(artistKey, 'followed');
+    } else if (isPeer) {
+      matchedFollowedTrackCount += 1;
+      addWeight(artistWeights, artistKey, 5.0);
     }
   }
 

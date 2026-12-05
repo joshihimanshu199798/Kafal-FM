@@ -273,13 +273,25 @@ function formatSeconds(sec: number): string {
   return `${mins}:${rem < 10 ? '0' : ''}${rem}`;
 }
 
-function buildContextualPahadiQuery(rawQuery: string): string {
+function buildContextualMusicQuery(
+  rawQuery: string,
+  selectedLanguages?: string[]
+): string {
   const q = transliterateDevanagariToLatin(rawQuery).trim();
-  const hasRegionalKeyword =
-    /pahadi|garhwali|kumaoni|jaunsari|uttarakhand|negi|pappu|inder|pandavaas|priyanka|bedu|kafal/i.test(
+  const hasExplicitContext =
+    /pahadi|garhwali|kumaoni|jaunsari|uttarakhand|hindi|punjabi|haryanvi|english|bhojpuri|rajasthani|marathi|gujarati|bengali|tamil|telugu|malayalam|kannada|song|audio|official/i.test(
       q
     );
-  return hasRegionalKeyword ? q : `${q} Pahadi Garhwali Kumaoni song`;
+  if (hasExplicitContext) return q;
+  const active = (selectedLanguages || []).filter(Boolean);
+  if (active.length === 1) {
+    const langLabel = active[0];
+    return `${q} ${langLabel} official song`;
+  }
+  if (active.length > 1 && active.length <= 3) {
+    return `${q} ${active.slice(0, 2).join(' ')} song`;
+  }
+  return `${q} official song`;
 }
 
 async function fetchWithTimeout(url: string, timeoutMs = 3800): Promise<Response> {
@@ -295,8 +307,11 @@ async function fetchWithTimeout(url: string, timeoutMs = 3800): Promise<Response
 /**
  * Tier 2: Multi-Mirror Invidious & Piped API Race
  */
-async function raceInvidiousAndPipedSearch(query: string): Promise<LiveYouTubeMatch[]> {
-  const searchQuery = buildContextualPahadiQuery(query);
+async function raceInvidiousAndPipedSearch(
+  query: string,
+  selectedLanguages?: string[]
+): Promise<LiveYouTubeMatch[]> {
+  const searchQuery = buildContextualMusicQuery(query, selectedLanguages);
 
   const invidiousPromises = INVIDIOUS_INSTANCES.map(async (base): Promise<LiveYouTubeMatch[]> => {
     const res = await fetchWithTimeout(
@@ -312,7 +327,7 @@ async function raceInvidiousAndPipedSearch(query: string): Promise<LiveYouTubeMa
       .map((it: { videoId: string; title?: string; author?: string; lengthSeconds?: number }) => ({
         videoId: it.videoId,
         title: it.title || query,
-        channel: it.author || 'Uttarakhand Music',
+        channel: it.author || 'Kafal FM Discovery',
         durationSeconds: Number(it.lengthSeconds) || 240,
         durationText: formatSeconds(Number(it.lengthSeconds) || 240),
         thumbnail: `https://i.ytimg.com/vi/${it.videoId}/hqdefault.jpg`,
@@ -340,7 +355,7 @@ async function raceInvidiousAndPipedSearch(query: string): Promise<LiveYouTubeMa
         return {
           videoId,
           title: it.title || query,
-          channel: it.uploaderName || 'Uttarakhand Music',
+          channel: it.uploaderName || 'Kafal FM Discovery',
           durationSeconds: dur,
           durationText: formatSeconds(dur),
           thumbnail: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
@@ -359,13 +374,20 @@ async function raceInvidiousAndPipedSearch(query: string): Promise<LiveYouTubeMa
 /**
  * Tier 3: Server-Side & CORS-Proxy YouTube Scraper Fallback (parses ytInitialData videoRenderer)
  */
-async function fallbackYouTubeScraper(query: string): Promise<LiveYouTubeMatch[]> {
-  const searchQuery = buildContextualPahadiQuery(query);
+async function fallbackYouTubeScraper(
+  query: string,
+  selectedLanguages?: string[]
+): Promise<LiveYouTubeMatch[]> {
+  const searchQuery = buildContextualMusicQuery(query, selectedLanguages);
+  const langsParam =
+    selectedLanguages && selectedLanguages.length > 0
+      ? `&languages=${encodeURIComponent(selectedLanguages.join(','))}`
+      : '';
 
   // 3A: Fast Server-side proxy endpoint (/api/yt-search)
   try {
     const serverRes = await fetchWithTimeout(
-      `/api/yt-search?q=${encodeURIComponent(searchQuery)}`,
+      `/api/yt-search?q=${encodeURIComponent(searchQuery)}${langsParam}`,
       4200
     );
     if (serverRes.ok) {
@@ -412,7 +434,7 @@ async function fallbackYouTubeScraper(query: string): Promise<LiveYouTubeMatch[]
           matches.push({
             videoId,
             title,
-            channel: 'YouTube Pahadi Music',
+            channel: 'YouTube Music',
             durationSeconds: 245,
             durationText: '4:05',
             thumbnail: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
@@ -431,11 +453,12 @@ async function fallbackYouTubeScraper(query: string): Promise<LiveYouTubeMatch[]
 
 /**
  * Combined Live YouTube Search Pipeline (Tiers 1 + 2 + 3)
- * Ensures Top-Most Live Results are always returned for any query.
+ * Ensures Top-Most Live Results strictly honor active languages & non-music filters.
  */
 export async function searchLiveYouTubeMatches(
   rawQuery: string,
-  localMatches: SmartSearchMatch[]
+  localMatches: SmartSearchMatch[],
+  selectedLanguages?: string[]
 ): Promise<LiveYouTubeMatch[]> {
   const trimmed = rawQuery.trim();
   if (!trimmed) return [];
@@ -443,7 +466,10 @@ export async function searchLiveYouTubeMatches(
   // Convert top local encyclopedia matches into immediate verified video items
   const localVerified: LiveYouTubeMatch[] = localMatches.slice(0, 6).map((m) => ({
     videoId: m.track.youtubeId,
-    title: `${m.track.title} (${m.track.devanagariTitle})`,
+    title:
+      m.track.devanagariTitle && m.track.devanagariTitle !== m.track.title
+        ? `${m.track.title} (${m.track.devanagariTitle})`
+        : m.track.title,
     channel: m.track.artist,
     durationSeconds: m.track.durationSeconds,
     durationText: formatSeconds(m.track.durationSeconds),
@@ -452,8 +478,8 @@ export async function searchLiveYouTubeMatches(
   }));
 
   const [mirrorsRes, scraperRes] = await Promise.allSettled([
-    raceInvidiousAndPipedSearch(trimmed),
-    fallbackYouTubeScraper(trimmed),
+    raceInvidiousAndPipedSearch(trimmed, selectedLanguages),
+    fallbackYouTubeScraper(trimmed, selectedLanguages),
   ]);
 
   const mirrorItems = mirrorsRes.status === 'fulfilled' ? mirrorsRes.value : [];
@@ -741,7 +767,7 @@ export async function resolvePlayableYouTubeVideo(options: {
   const expectedArtist = transliterateDevanagariToLatin(artist || '').trim();
   const rawSearch = searchQuery?.trim()
     ? searchQuery.trim()
-    : `${artist} ${title} Garhwali Kumaoni song`.trim();
+    : `${artist} ${title} official audio`.trim();
   const queryText = transliterateDevanagariToLatin(rawSearch);
 
   const params = new URLSearchParams();
@@ -900,6 +926,7 @@ export async function fetchYouTubeVideoDescription(
 export async function fetchAutoSyncDiscoveryFeed(options?: {
   query?: string;
   artist?: string;
+  artists?: string[];
   region?: string;
   languages?: string[];
   year?: number;
@@ -908,6 +935,9 @@ export async function fetchAutoSyncDiscoveryFeed(options?: {
   const params = new URLSearchParams();
   if (options?.query) params.set('q', transliterateDevanagariToLatin(options.query));
   if (options?.artist) params.set('artist', options.artist);
+  if (options?.artists && options.artists.length > 0) {
+    params.set('artists', options.artists.join(','));
+  }
   if (options?.region) params.set('region', options.region);
   if (options?.languages && options.languages.length > 0) {
     params.set('languages', options.languages.join(','));

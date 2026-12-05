@@ -1,13 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pause, Play } from 'lucide-react';
 import { Track } from '../data/tracks';
-import { TrackArtwork } from './TrackArtwork';
-import {
-  extractCleanYouTubeId,
-  getRegionalFallbackArtwork,
-  sanitizeImageUrl,
-} from '../utils/artworkFallback';
-import { getDynamicDisplayYear } from '../utils/freshnessEngine';
+import { SafeCoverImage } from './SafeCoverImage';
+import { getDynamicDisplayYear, isVerified2026Track } from '../utils/freshnessEngine';
 import { getTrackLanguageLabel } from '../data/multiLanguageCatalog';
 import { parseTrackEntities } from '../utils/trackMetadataParser';
 import { useDynamicTrackTheme } from '../utils/artworkAmbientGlow';
@@ -69,8 +64,8 @@ export const SpotlightCarousel: React.FC<SpotlightCarouselProps> = ({
   currentTrack,
   isPlaying,
   isDark = false,
-  badgePrefix = 'FEATURED DROP',
-  sectionAriaLabel = 'Featured Drop Spotlight',
+  badgePrefix = 'SPOTLIGHT',
+  sectionAriaLabel = 'Spotlight 2026',
   onSelectTrack,
   onPlayPause,
 }) => {
@@ -81,6 +76,7 @@ export const SpotlightCarousel: React.FC<SpotlightCarouselProps> = ({
     const unique: Track[] = [];
     const seen = new Set<string>();
     for (const t of tracks) {
+      if (!isVerified2026Track(t)) continue;
       if (!seen.has(t.id)) {
         seen.add(t.id);
         unique.push(t);
@@ -157,24 +153,9 @@ export const SpotlightCarousel: React.FC<SpotlightCarouselProps> = ({
               parsed.cleanTitle || sanitizeSpotlightTitle(track.title, track.artist);
             const isCurrent = currentTrack?.id === track.id;
             const isPlayingThis = isCurrent && isPlaying;
-            const releaseYear = getDynamicDisplayYear(track);
-            const numericReleaseYear = Number(releaseYear) || 0;
+            const releaseYear = getDynamicDisplayYear(track) || '2026';
             const langLabel = getTrackLanguageLabel(track);
-            const badgeLabel =
-              numericReleaseYear >= 2026
-                ? `${badgePrefix} · ${releaseYear}`
-                : releaseYear
-                  ? `SPOTLIGHT · ${releaseYear}`
-                  : `SPOTLIGHT · ${langLabel || 'PICK'}`;
-            const regionalArt = getRegionalFallbackArtwork(track.region);
-            const cleanYtId = extractCleanYouTubeId(track.youtubeId);
-            const safeThumb = sanitizeImageUrl(track.thumbnailUrl);
-            const coverUrl =
-              safeThumb && !safeThumb.includes('hqdefault') && !safeThumb.includes('sddefault')
-                ? safeThumb
-                : cleanYtId
-                  ? `https://i.ytimg.com/vi/${cleanYtId}/mqdefault.jpg`
-                  : safeThumb || regionalArt.imageSrc;
+            const badgeLabel = `${badgePrefix} · ${releaseYear}`;
 
             return (
               <div
@@ -184,23 +165,24 @@ export const SpotlightCarousel: React.FC<SpotlightCarouselProps> = ({
                   if (isCurrent) {
                     onPlayPause();
                   } else {
-                    onSelectTrack(track, tracks);
+                    onSelectTrack(track, spotlightTracks);
                   }
                 }}
                 className="w-full max-w-full shrink-0 snap-center min-h-[184px] sm:min-h-[212px] relative cursor-pointer group flex flex-col justify-between p-4 sm:p-5 pb-14 sm:pb-15 box-border overflow-hidden"
               >
-                {/* Softly Blurred Artwork Wash for Thumbnail-Matched Atmospheric Depth */}
-                <img
-                  src={coverUrl}
+                {/* Softly Blurred Artwork Wash via SafeCoverImage (Zero Grey Boxes) */}
+                <SafeCoverImage
+                  trackId={track.id}
+                  videoId={track.youtubeId}
+                  src={track.thumbnailUrl}
+                  title={cleanTitle}
+                  artist={parsed.primaryArtist}
                   alt=""
-                  aria-hidden="true"
-                  referrerPolicy="no-referrer"
-                  onError={(e) => {
-                    if (e.currentTarget.src !== regionalArt.imageSrc) {
-                      e.currentTarget.src = regionalArt.imageSrc;
-                    }
-                  }}
-                  className={`absolute inset-0 w-full h-full object-cover object-center opacity-28 blur-xl pointer-events-none select-none transition-transform duration-700 ${
+                  variant="backdrop"
+                  loading="eager"
+                  enableRecovery={false}
+                  className="absolute inset-0 w-full h-full opacity-30 blur-xl pointer-events-none select-none"
+                  imgClassName={`w-full h-full object-cover object-center transition-transform duration-700 ${
                     slideIdx === activeIndex ? 'scale-125' : 'scale-110'
                   }`}
                 />
@@ -236,13 +218,15 @@ export const SpotlightCarousel: React.FC<SpotlightCarouselProps> = ({
 
                 {/* Main Row: Clean Square Cover Art + Editorial Track Title & Artist */}
                 <div className="relative z-10 flex items-center gap-3.5 sm:gap-4 mt-3">
-                  <TrackArtwork
+                  <SafeCoverImage
                     trackId={track.id}
                     videoId={track.youtubeId}
-                    thumbnailUrl={coverUrl}
-                    region={track.region}
-                    alt={cleanTitle}
+                    src={track.thumbnailUrl}
+                    title={cleanTitle}
                     artist={parsed.primaryArtist}
+                    alt={cleanTitle}
+                    variant="hero"
+                    loading="eager"
                     isActive={isCurrent}
                     isPlaying={isPlayingThis}
                     showEqualizer={true}

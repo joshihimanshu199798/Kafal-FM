@@ -372,7 +372,7 @@ function convertItunesItemToTrack(
       : ['Vocals', 'Acoustic Guitar', 'Keys'],
     youtubeId: '',
     youtubeSearchQuery: isUttarakhandi
-      ? `${resolvedArtistName} ${trackName} ${region} Garhwali Kumaoni song`
+      ? `${resolvedArtistName} ${trackName} ${region} official song`
       : `${resolvedArtistName} ${trackName} official audio`,
     previewUrl: item.previewUrl,
     sourceName: 'Apple Music / iTunes India',

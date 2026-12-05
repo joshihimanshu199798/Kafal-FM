@@ -1,7 +1,11 @@
 import { LanguageId, Track } from '../data/tracks';
-import { normalizeLanguageId } from '../data/multiLanguageCatalog';
+import {
+  isTrustedOfficialTrack,
+  isValidTrackForLanguages,
+  normalizeLanguageId,
+} from '../data/multiLanguageCatalog';
 
-export const LATEST_RELEASES_CACHE_KEY = 'kafal_latest_releases_cache_v2';
+export const LATEST_RELEASES_CACHE_KEY = 'kafal_latest_releases_cache_v4';
 export const LATEST_RELEASES_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
 
 export interface LatestReleasesCacheEntry {
@@ -16,15 +20,30 @@ interface LatestReleasesCacheMap {
   [languagesKey: string]: LatestReleasesCacheEntry;
 }
 
-export function getLanguagesCacheKey(selectedLanguages: LanguageId[]): string {
-  const normalized = Array.from(
+export function getLanguagesCacheKey(
+  selectedLanguages: LanguageId[],
+  selectedArtists: string[] = []
+): string {
+  const normalizedLangs = Array.from(
     new Set(
       (selectedLanguages || [])
         .map((id) => normalizeLanguageId(id))
         .filter(Boolean)
     )
   ).sort();
-  return normalized.length > 0 ? normalized.join(',') : 'universal';
+  const normalizedArtists = Array.from(
+    new Set(
+      (selectedArtists || [])
+        .map((id) => id.trim().toLowerCase())
+        .filter(Boolean)
+    )
+  )
+    .sort()
+    .slice(0, 10);
+  const langPart = normalizedLangs.length > 0 ? normalizedLangs.join(',') : 'universal';
+  return normalizedArtists.length > 0
+    ? `${langPart}::${normalizedArtists.join(',')}`
+    : langPart;
 }
 
 function readCacheMap(): LatestReleasesCacheMap {
@@ -45,7 +64,6 @@ function readCacheMap(): LatestReleasesCacheMap {
 function writeCacheMap(map: LatestReleasesCacheMap): void {
   if (typeof window === 'undefined') return;
   try {
-    // Keep at most 6 language-mix buckets to stay lightweight in localStorage
     const entries = Object.entries(map).sort(
       (a, b) => (b[1]?.fetchedAt || 0) - (a[1]?.fetchedAt || 0)
     );
@@ -57,13 +75,23 @@ function writeCacheMap(map: LatestReleasesCacheMap): void {
 }
 
 export function readLatestReleasesCache(
-  selectedLanguages: LanguageId[]
+  selectedLanguages: LanguageId[],
+  selectedArtists: string[] = []
 ): LatestReleasesCacheEntry | null {
-  const key = getLanguagesCacheKey(selectedLanguages);
+  const key = getLanguagesCacheKey(selectedLanguages, selectedArtists);
   const map = readCacheMap();
   const entry = map[key];
   if (!entry || !Array.isArray(entry.tracks)) return null;
-  return entry;
+  const validTracks = entry.tracks.filter(
+    (t) =>
+      isValidTrackForLanguages(t, selectedLanguages) &&
+      isTrustedOfficialTrack(t, selectedArtists)
+  );
+  if (validTracks.length === 0) return null;
+  return {
+    ...entry,
+    tracks: validTracks,
+  };
 }
 
 export function isLatestReleasesCacheFresh(
@@ -76,7 +104,8 @@ export function isLatestReleasesCacheFresh(
 
 export function writeLatestReleasesCache(
   selectedLanguages: LanguageId[],
-  tracks: Track[]
+  tracks: Track[],
+  selectedArtists: string[] = []
 ): LatestReleasesCacheEntry {
   const now = Date.now();
   const normalizedLangs = Array.from(
@@ -86,13 +115,18 @@ export function writeLatestReleasesCache(
         .filter(Boolean)
     )
   );
-  const key = getLanguagesCacheKey(normalizedLangs);
+  const validTracks = (tracks || []).filter(
+    (t) =>
+      isValidTrackForLanguages(t, normalizedLangs) &&
+      isTrustedOfficialTrack(t, selectedArtists)
+  );
+  const key = getLanguagesCacheKey(normalizedLangs, selectedArtists);
   const entry: LatestReleasesCacheEntry = {
     languagesKey: key,
     languages: normalizedLangs,
     fetchedAt: now,
     expiresAt: now + LATEST_RELEASES_TTL_MS,
-    tracks: tracks.slice(0, 36),
+    tracks: validTracks.slice(0, 36),
   };
   const map = readCacheMap();
   map[key] = entry;
@@ -104,6 +138,7 @@ export function clearLatestReleasesCache(): void {
   if (typeof window === 'undefined') return;
   try {
     localStorage.removeItem(LATEST_RELEASES_CACHE_KEY);
+    localStorage.removeItem('kafal_latest_releases_cache_v3');
   } catch {
     // ignore
   }

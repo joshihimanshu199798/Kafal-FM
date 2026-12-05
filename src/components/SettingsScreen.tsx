@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowRight,
   Check,
   Clock,
   Globe2,
@@ -14,14 +15,18 @@ import {
   Sparkles,
   Sun,
   Trash2,
+  Users,
   Volume2,
   Wifi,
   X,
 } from 'lucide-react';
+import { ArtistProfile } from '../data/tracks';
 import {
   CustomLanguageEntry,
   LanguageId,
+  normalizeLanguageId,
 } from '../data/multiLanguageCatalog';
+import { ArtistPortraitAvatar } from './ArtistPortraitAvatar';
 import { LanguageMultiSelectPicker } from './LanguageMultiSelectPicker';
 import { SleepTimerMode } from './PlayerOptionsSheet';
 import {
@@ -33,10 +38,14 @@ import {
 } from '../utils/settingsStorage';
 
 interface SettingsScreenProps {
-  // 1. Listening Languages
+  // 1. Listening Languages & Preferred Artists
   selectedLanguages: LanguageId[];
+  selectedArtists: string[];
+  allArtists: ArtistProfile[];
   customLanguages: CustomLanguageEntry[];
   onChangeSelectedLanguages: (next: LanguageId[]) => void;
+  onUpdateLanguagesAndPickArtists: (next: LanguageId[]) => void;
+  onOpenArtistPicker: () => void;
   onAddCustomLanguage: (
     name: string,
     nativeName?: string
@@ -153,8 +162,12 @@ const M3SwitchRow: React.FC<M3SwitchProps> = ({
 
 export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   selectedLanguages,
+  selectedArtists,
+  allArtists,
   customLanguages,
   onChangeSelectedLanguages,
+  onUpdateLanguagesAndPickArtists,
+  onOpenArtistPicker,
   onAddCustomLanguage,
   onRemoveCustomLanguage,
   themePreference,
@@ -179,6 +192,31 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   onClearCachedMetadata,
   onResetAllPreferences,
 }) => {
+  // Draft language multi-select state so tapping Continue saves & opens Artist Picker
+  const [draftLanguages, setDraftLanguages] =
+    useState<LanguageId[]>(selectedLanguages);
+
+  useEffect(() => {
+    setDraftLanguages(selectedLanguages);
+  }, [selectedLanguages]);
+
+  const hasPendingLanguageChanges = React.useMemo(() => {
+    const a = Array.from(
+      new Set(draftLanguages.map((id) => normalizeLanguageId(id)))
+    ).sort();
+    const b = Array.from(
+      new Set(selectedLanguages.map((id) => normalizeLanguageId(id)))
+    ).sort();
+    return a.length !== b.length || a.some((val, i) => val !== b[i]);
+  }, [draftLanguages, selectedLanguages]);
+
+  const selectedArtistProfiles = React.useMemo(() => {
+    const byId = new Map(allArtists.map((a) => [a.id, a]));
+    return selectedArtists
+      .map((id) => byId.get(id))
+      .filter((a): a is ArtistProfile => Boolean(a));
+  }, [allArtists, selectedArtists]);
+
   // Custom language form state
   const [customLangName, setCustomLangName] = useState('');
   const [customLangError, setCustomLangError] = useState<string | null>(null);
@@ -199,6 +237,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
     refreshStorageStats();
   }, [
     selectedLanguages,
+    selectedArtists,
     customLanguages,
     themePreference,
     regionAccentTintEnabled,
@@ -315,9 +354,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
         {/* Shared Flat Multi-Select Language Picker */}
         <LanguageMultiSelectPicker
-          selectedLanguages={selectedLanguages}
+          selectedLanguages={draftLanguages}
           customLanguages={customLanguages}
-          onChangeSelected={onChangeSelectedLanguages}
+          onChangeSelected={setDraftLanguages}
           showBulkActions={true}
           minSelected={1}
           onAddCustomLanguage={(name) => onAddCustomLanguage(name)}
@@ -325,6 +364,36 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           listMaxHeightClass="max-h-[360px]"
           emptySelectionHint="Select at least 1 language below to personalize your feed."
         />
+
+        {hasPendingLanguageChanges && (
+          <div className="rounded-2xl p-3.5 bg-[#0F766E]/10 dark:bg-[#2DD4BF]/12 border border-[#0F766E]/35 dark:border-[#2DD4BF]/35 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-xs font-bold kafal-text-primary">
+                Languages updated ({draftLanguages.length} selected)
+              </p>
+              <p className="text-[11.5px] kafal-text-secondary">
+                Continue to pick favorite artists for your updated languages.
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => onChangeSelectedLanguages(draftLanguages)}
+                className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-hairline)] text-xs font-semibold kafal-text-secondary hover:kafal-text-primary cursor-pointer kafal-press"
+              >
+                Save Only
+              </button>
+              <button
+                type="button"
+                onClick={() => onUpdateLanguagesAndPickArtists(draftLanguages)}
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-[#0F766E] hover:bg-[#0d655e] dark:bg-[#2DD4BF] dark:hover:bg-[#22b8a5] text-white dark:text-[#0C161D] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer kafal-press shadow-sm"
+              >
+                <span>Continue</span>
+                <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Inline "+ Add Custom Language" Input */}
         <form
@@ -363,6 +432,69 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             </p>
           )}
         </form>
+      </section>
+
+      {/* ================================================================== */}
+      {/* CARD 1B: PREFERRED ARTISTS                                         */}
+      {/* ================================================================== */}
+      <section
+        aria-labelledby="settings-preferred-artists-heading"
+        className="kafal-card rounded-3xl p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+      >
+        <div className="flex items-start gap-3.5 min-w-0">
+          <div className="w-11 h-11 rounded-2xl bg-[var(--bg-elevated)] flex items-center justify-center shrink-0 text-[#0F766E] dark:text-[#2DD4BF]">
+            <Users className="w-5 h-5" />
+          </div>
+          <div className="min-w-0 space-y-1.5">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h2
+                id="settings-preferred-artists-heading"
+                className="font-display font-extrabold text-base sm:text-lg kafal-text-primary leading-snug"
+              >
+                Preferred Artists
+              </h2>
+              <span className="text-xs font-bold text-[#0F766E] dark:text-[#2DD4BF] kafal-tabular">
+                {selectedArtistProfiles.length} selected
+              </span>
+            </div>
+            <p className="text-xs sm:text-sm kafal-text-secondary leading-relaxed">
+              Spotlight 2026, Fresh Drops, and Artist Mixes prioritize verified releases from these artists.
+            </p>
+            {selectedArtistProfiles.length > 0 && (
+              <div className="flex items-center gap-2 flex-wrap pt-1">
+                <div className="flex items-center -space-x-2">
+                  {selectedArtistProfiles.slice(0, 6).map((artist) => (
+                    <ArtistPortraitAvatar
+                      key={artist.id}
+                      artist={artist}
+                      name={artist.name}
+                      sizeClass="w-8 h-8"
+                      ringClass="ring-2 ring-[var(--bg-surface)]"
+                    />
+                  ))}
+                </div>
+                <span className="text-xs kafal-text-muted truncate max-w-[260px]">
+                  {selectedArtistProfiles
+                    .slice(0, 3)
+                    .map((a) => a.name)
+                    .join(', ')}
+                  {selectedArtistProfiles.length > 3
+                    ? ` +${selectedArtistProfiles.length - 3} more`
+                    : ''}
+                </span>
+              </div>
+            )}
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={onOpenArtistPicker}
+          className="min-h-[44px] px-4 py-2 rounded-xl bg-[#0F766E] hover:bg-[#0d655e] dark:bg-[#2DD4BF] dark:hover:bg-[#22b8a5] text-white dark:text-[#0C161D] text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer kafal-press"
+        >
+          <span>Edit Artists</span>
+          <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+        </button>
       </section>
 
       {/* ================================================================== */}

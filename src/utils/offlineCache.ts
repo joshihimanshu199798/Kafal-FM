@@ -417,6 +417,7 @@ export async function cacheTrackThumbnailBlob(
   if (cleanYtId) {
     candidateUrls.push(`https://i.ytimg.com/vi/${cleanYtId}/hqdefault.jpg`);
     candidateUrls.push(`https://i.ytimg.com/vi/${cleanYtId}/mqdefault.jpg`);
+    candidateUrls.push(`https://i.ytimg.com/vi/${cleanYtId}/default.jpg`);
   }
 
   let fetchedBlob: Blob | null = null;

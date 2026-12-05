@@ -1,10 +1,9 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
 import {
   ChevronDown,
   ChevronRight,
   MoreVertical,
-  Mountain,
   Pause,
   Play,
   Repeat,
@@ -14,7 +13,7 @@ import {
   SkipForward,
 } from 'lucide-react';
 import { Track } from '../data/tracks';
-import { TrackArtwork } from './TrackArtwork';
+import { SafeCoverImage } from './SafeCoverImage';
 import { PulsingHeartIcon } from './PulsingHeartIcon';
 import {
   EqualizerPreset,
@@ -22,18 +21,7 @@ import {
   SleepTimerMode,
   UserPlaylistSummary,
 } from './PlayerOptionsSheet';
-import {
-  cacheThumbnailUrlLocally,
-  getCachedThumbnailBlobUrl,
-  subscribeThumbnailBlobUpdates,
-} from '../utils/offlineCache';
-import { resolvePlayableYouTubeVideo } from '../utils/smartSearch';
-import {
-  buildArtworkCandidateChain,
-  extractCleanYouTubeId,
-  getRegionalFallbackArtwork,
-  isYouTubeThumbnailUrl,
-} from '../utils/artworkFallback';
+import { parseTrackEntities } from '../utils/trackMetadataParser';
 
 export interface PlayerSourceContext {
   caption: string; // e.g. 'From playlist' | 'From album' | 'From collection'
@@ -138,44 +126,19 @@ export const FullScreenCoverPlayer: React.FC<FullScreenCoverPlayerProps> = ({
   onSelectEqPreset,
   onShareTrack,
 }) => {
-  const [cachedBlobUrl, setCachedBlobUrl] = useState<string | null>(() =>
-    getCachedThumbnailBlobUrl(track.id)
-  );
-  const [blobFailed, setBlobFailed] = useState(false);
-  const [candidateIndex, setCandidateIndex] = useState(0);
-  const [recoveredVideoId, setRecoveredVideoId] = useState<string | null>(null);
-  const [attemptedRecovery, setAttemptedRecovery] = useState(false);
-  const [regionalFailed, setRegionalFailed] = useState(false);
   const [coverLoaded, setCoverLoaded] = useState(false);
-  const [coverIsWidescreen, setCoverIsWidescreen] = useState<boolean>(true);
+  const [coverIsWidescreen, setCoverIsWidescreen] = useState<boolean>(false);
   const [dragTime, setDragTime] = useState<number | null>(null);
   const [isOptionsOpen, setIsOptionsOpen] = useState(false);
   const touchStartYRef = useRef<number | null>(null);
   const prefersReducedMotion = useReducedMotion();
-
-  const regionalFallback = useMemo(
-    () => getRegionalFallbackArtwork(track.region),
-    [track.region]
-  );
+  const parsedTrack = parseTrackEntities(track);
+  const displayTitle = parsedTrack.cleanTitle || track.title;
+  const displayArtist = parsedTrack.primaryArtist || track.artist;
 
   useEffect(() => {
-    setCachedBlobUrl(getCachedThumbnailBlobUrl(track.id));
-    setBlobFailed(false);
-    return subscribeThumbnailBlobUpdates(() => {
-      const next = getCachedThumbnailBlobUrl(track.id);
-      setCachedBlobUrl(next);
-      if (next) setBlobFailed(false);
-    });
-  }, [track.id]);
-
-  // Reset image fallback chain when track changes
-  useEffect(() => {
-    setCandidateIndex(0);
-    setRecoveredVideoId(null);
-    setAttemptedRecovery(false);
-    setRegionalFailed(false);
     setCoverLoaded(false);
-    setCoverIsWidescreen(true);
+    setCoverIsWidescreen(false);
     setDragTime(null);
   }, [track.id, track.youtubeId, track.thumbnailUrl]);
 
@@ -189,60 +152,6 @@ export const FullScreenCoverPlayer: React.FC<FullScreenCoverPlayerProps> = ({
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [onMinimize, isOptionsOpen]);
-
-  const coverCandidates = useMemo(
-    () =>
-      buildArtworkCandidateChain({
-        cachedBlobUrl,
-        blobFailed,
-        thumbnailUrl: track.thumbnailUrl,
-        videoId: track.youtubeId,
-        recoveredVideoId,
-        preferHighRes: true,
-      }),
-    [cachedBlobUrl, blobFailed, track.thumbnailUrl, track.youtubeId, recoveredVideoId]
-  );
-
-  const activeCandidate =
-    candidateIndex < coverCandidates.length
-      ? coverCandidates[candidateIndex]
-      : null;
-
-  // Automatically recover playable YouTube thumbnail if all direct + proxy candidates fail
-  useEffect(() => {
-    if (
-      activeCandidate ||
-      attemptedRecovery ||
-      !track.title ||
-      (typeof navigator !== 'undefined' && navigator.onLine === false)
-    ) {
-      return;
-    }
-    setAttemptedRecovery(true);
-    const cleanId = extractCleanYouTubeId(track.youtubeId);
-    resolvePlayableYouTubeVideo({
-      videoId: cleanId,
-      title: track.title,
-      artist: track.artist,
-      excludeIds: cleanId ? [cleanId] : [],
-    })
-      .then((res) => {
-        const nextId = extractCleanYouTubeId(res.playableVideoId);
-        if (nextId && nextId !== cleanId) {
-          setRecoveredVideoId(nextId);
-          setCandidateIndex(0);
-          setCoverLoaded(false);
-        }
-      })
-      .catch(() => {});
-  }, [activeCandidate, attemptedRecovery, track.youtubeId, track.title, track.artist]);
-
-  const useRegionalFallback = !activeCandidate && !regionalFailed;
-  const activeCoverSrc = activeCandidate
-    ? activeCandidate.src
-    : useRegionalFallback
-      ? regionalFallback.imageSrc
-      : null;
 
   const effectiveDuration = Math.max(
     duration > 0 ? duration : track.durationSeconds || 240,
@@ -353,28 +262,23 @@ export const FullScreenCoverPlayer: React.FC<FullScreenCoverPlayerProps> = ({
       }}
       className="fixed inset-0 z-50 flex flex-col justify-between overflow-hidden animate-fade-in-up"
     >
-      {/* Full-Bleed Diffused Atmospheric Backdrop & Adaptive Theme Scrim */}
+      {/* Full-Bleed Diffused Atmospheric Backdrop via SafeCoverImage */}
       <div className="absolute inset-0 pointer-events-none select-none overflow-hidden">
-        {activeCoverSrc ? (
-          <img
-            src={activeCoverSrc}
-            alt=""
-            aria-hidden="true"
-            referrerPolicy="no-referrer"
-            className={`w-full h-full object-cover object-center blur-3xl scale-125 ${
-              isDark ? 'opacity-45' : 'opacity-50'
-            }`}
-          />
-        ) : (
-          <div
-            className="w-full h-full"
-            style={{
-              background: isDark
-                ? 'linear-gradient(160deg, #1B232C 0%, #0F1419 60%, #161D24 100%)'
-                : 'linear-gradient(160deg, #E6E2DC 0%, #FAFAFA 60%, #F3F1EE 100%)',
-            }}
-          />
-        )}
+        <SafeCoverImage
+          trackId={track.id}
+          videoId={track.youtubeId}
+          src={track.thumbnailUrl}
+          title={displayTitle}
+          artist={displayArtist}
+          alt=""
+          variant="backdrop"
+          loading="eager"
+          enableRecovery={false}
+          className={`w-full h-full blur-3xl scale-125 ${
+            isDark ? 'opacity-45' : 'opacity-50'
+          }`}
+          imgClassName="w-full h-full object-cover object-center"
+        />
 
         {/* Adaptive Vertical Gradient Scrim */}
         <div className="absolute inset-0" style={adaptiveScrimStyle} />
@@ -408,7 +312,7 @@ export const FullScreenCoverPlayer: React.FC<FullScreenCoverPlayerProps> = ({
         </button>
       </header>
 
-      {/* Prominent Centered Uncropped Hero Album Art Stage */}
+      {/* Prominent Centered Hero Album Art Stage */}
       <div className="relative z-10 flex-1 min-h-0 w-full max-w-md mx-auto px-5 py-4 flex items-center justify-center">
         <div
           style={heroArtFrameStyle}
@@ -420,99 +324,54 @@ export const FullScreenCoverPlayer: React.FC<FullScreenCoverPlayerProps> = ({
               : 'aspect-square w-full max-w-[min(82vw,320px)] max-h-full'
           }`}
         >
-          {activeCoverSrc && !coverLoaded && (
-            <div
-              aria-hidden="true"
-              className={`absolute inset-0 bg-gradient-to-br ${regionalFallback.gradientClass} opacity-40 animate-pulse`}
-            />
-          )}
-          {activeCoverSrc ? (
-            <motion.img
-              key={track.id}
-              src={activeCoverSrc}
-              alt={`${track.title} album artwork`}
-              referrerPolicy="no-referrer"
-              initial={{ scale: 1, x: '0%', y: '0%' }}
-              animate={
-                isPlaying && coverLoaded && !prefersReducedMotion
-                  ? {
-                      scale: [1, 1.09, 1.045, 1.11, 1],
-                      x: ['0%', '-1.6%', '1.3%', '-0.9%', '0%'],
-                      y: ['0%', '-1.1%', '1.1%', '-1.4%', '0%'],
-                    }
-                  : {
-                      scale: 1,
-                      x: '0%',
-                      y: '0%',
-                    }
-              }
-              transition={
-                isPlaying && coverLoaded && !prefersReducedMotion
-                  ? {
-                      duration: 28,
-                      ease: 'easeInOut',
-                      repeat: Infinity,
-                      repeatType: 'mirror',
-                    }
-                  : {
-                      duration: 0.9,
-                      ease: [0.22, 1, 0.36, 1],
-                    }
-              }
-              onError={() => {
-                setCoverLoaded(false);
-                if (activeCandidate) {
-                  if (activeCandidate.kind === 'blob') {
-                    setBlobFailed(true);
-                  } else {
-                    setCandidateIndex((i) => i + 1);
+          <motion.div
+            key={track.id}
+            initial={{ scale: 1, x: '0%', y: '0%' }}
+            animate={
+              isPlaying && coverLoaded && !prefersReducedMotion
+                ? {
+                    scale: [1, 1.09, 1.045, 1.11, 1],
+                    x: ['0%', '-1.6%', '1.3%', '-0.9%', '0%'],
+                    y: ['0%', '-1.1%', '1.1%', '-1.4%', '0%'],
                   }
-                } else if (useRegionalFallback) {
-                  setRegionalFailed(true);
-                }
-              }}
-              onLoad={(e) => {
-                const img = e.currentTarget;
-                if (
-                  activeCandidate &&
-                  activeCandidate.kind !== 'blob' &&
-                  isYouTubeThumbnailUrl(activeCandidate.src) &&
-                  img.naturalWidth <= 120 &&
-                  img.naturalHeight <= 90
-                ) {
-                  setCoverLoaded(false);
-                  setCandidateIndex((i) => i + 1);
-                  return;
-                }
+                : {
+                    scale: 1,
+                    x: '0%',
+                    y: '0%',
+                  }
+            }
+            transition={
+              isPlaying && coverLoaded && !prefersReducedMotion
+                ? {
+                    duration: 28,
+                    ease: 'easeInOut',
+                    repeat: Infinity,
+                    repeatType: 'mirror',
+                  }
+                : {
+                    duration: 0.9,
+                    ease: [0.22, 1, 0.36, 1],
+                  }
+            }
+            className="w-full h-full will-change-transform"
+          >
+            <SafeCoverImage
+              trackId={track.id}
+              videoId={track.youtubeId}
+              src={track.thumbnailUrl}
+              title={displayTitle}
+              artist={displayArtist}
+              alt={`${track.title} album artwork`}
+              variant="hero"
+              loading="eager"
+              onImageLoaded={(info) => {
                 setCoverLoaded(true);
-                if (
-                  activeCandidate &&
-                  activeCandidate.kind !== 'blob' &&
-                  activeCandidate.cacheSourceUrl
-                ) {
-                  void cacheThumbnailUrlLocally(
-                    track.id,
-                    activeCandidate.cacheSourceUrl
-                  );
-                }
-                const isYt = isYouTubeThumbnailUrl(activeCoverSrc);
-                const ratio =
-                  img.naturalHeight > 0
-                    ? img.naturalWidth / img.naturalHeight
-                    : 1.77;
-                setCoverIsWidescreen(isYt || ratio >= 1.22);
+                setCoverIsWidescreen(info.isWidescreen);
               }}
-              className={`w-full h-full object-cover object-center transition-opacity duration-300 will-change-transform ${
-                coverLoaded ? 'opacity-100' : 'opacity-0'
-              }`}
+              className="w-full h-full rounded-3xl"
+              imgClassName="w-full h-full object-cover object-center"
             />
-          ) : (
-            <div
-              className={`w-full h-full bg-gradient-to-br ${regionalFallback.gradientClass} flex flex-col items-center justify-center gap-2 p-6 text-white`}
-            >
-              <Mountain className="w-16 h-16 opacity-85" />
-            </div>
-          )}
+          </motion.div>
         </div>
       </div>
 
@@ -710,17 +569,18 @@ export const FullScreenCoverPlayer: React.FC<FullScreenCoverPlayerProps> = ({
           className="rounded-3xl border px-4 py-3 flex items-center justify-between gap-3 w-full text-left active:scale-[0.99] transition-all cursor-pointer"
         >
           <div className="flex items-center gap-3 min-w-0 flex-1">
-            <TrackArtwork
+            <SafeCoverImage
               trackId={
                 sourceContext.artworkVideoId === track.youtubeId
                   ? track.id
                   : undefined
               }
               videoId={sourceContext.artworkVideoId || track.youtubeId}
-              thumbnailUrl={sourceContext.artworkUrl || track.thumbnailUrl}
-              region={track.region}
-              alt={sourceContext.title}
+              src={sourceContext.artworkUrl || track.thumbnailUrl}
+              title={sourceContext.title}
               artist={track.artist}
+              alt={sourceContext.title}
+              variant="tile"
               className={`w-10 h-10 rounded-full shrink-0 ${
                 isDark
                   ? 'border border-white/[0.1]'

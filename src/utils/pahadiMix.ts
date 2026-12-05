@@ -2,6 +2,7 @@ import { EraType, LanguageId, RegionType, Track } from '../data/tracks';
 import {
   getTrackLanguageLabel,
   isPahadiTrack,
+  isValidTrackForLanguages,
 } from '../data/multiLanguageCatalog';
 import { parseTrackReleaseTimestamp } from './freshnessEngine';
 import { matchesTrackLanguageContext } from './queueUtils';
@@ -90,8 +91,10 @@ export function generatePahadiMix({
   // Strictly restrict mix pool to tracks matching the seed track's active language context.
   // Never fall back to an unfiltered all-language catalog.
   const effectiveSeed = seedTrack;
-  const languageScopedPool = allTracks.filter((t) =>
-    matchesTrackLanguageContext(t, effectiveSeed, selectedLanguages)
+  const languageScopedPool = allTracks.filter(
+    (t) =>
+      isValidTrackForLanguages(t, selectedLanguages) &&
+      matchesTrackLanguageContext(t, effectiveSeed, selectedLanguages)
   );
 
   const seedIsPahadi = isPahadiTrack(effectiveSeed);
