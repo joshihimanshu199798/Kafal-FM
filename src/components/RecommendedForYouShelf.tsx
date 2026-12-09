@@ -131,7 +131,7 @@ export const RecommendedForYouShelf: React.FC<RecommendedForYouShelfProps> = ({
                   alt={parsed.cleanTitle}
                   artist={parsed.primaryArtist}
                   className="w-full h-full rounded-xl"
-                  imgClassName="w-full h-full object-cover object-center group-hover:scale-[1.16] transition-transform duration-300"
+                  imgClassName="w-full h-full object-cover object-center scale-105 group-hover:scale-110 transition-transform duration-300"
                   isActive={isCurrent}
                   isPlaying={isCurrent && isPlaying}
                   showEqualizer={true}
@@ -146,31 +146,32 @@ export const RecommendedForYouShelf: React.FC<RecommendedForYouShelfProps> = ({
                       ? `Remove ${parsed.cleanTitle} from Liked Vault`
                       : `Like ${parsed.cleanTitle}`
                   }
-                  className="absolute top-2 right-2 w-7 h-7 rounded-full bg-[#0D1318]/60 backdrop-blur-md flex items-center justify-center text-white hover:scale-105 transition-transform cursor-pointer z-10"
+                  className="absolute top-2 right-2 w-7 h-7 rounded-full bg-[#0D1318]/78 ring-1 ring-white/15 flex items-center justify-center text-white hover:scale-105 transition-transform cursor-pointer z-10"
                 >
                   <PulsingHeartIcon
                     isLiked={isLiked}
                     className={`w-3.5 h-3.5 ${
-                      isLiked ? 'text-[#F43F5E]' : 'text-white'
+                      isLiked ? 'text-[#EA580C]' : 'text-white'
                     }`}
-                    ringClassName="border-[#F43F5E]"
+                    ringClassName="border-[#EA580C]"
                   />
                 </button>
 
-                {/* Hover Play Overlay */}
-                {!isCurrent && (
-                  <div className="absolute inset-0 bg-[#0D1318]/35 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                    <div className="w-10 h-10 rounded-full kafal-btn-primary flex items-center justify-center shadow-lg">
-                      <Play className="w-5 h-5 fill-current ml-0.5" />
-                    </div>
-                  </div>
-                )}
-
-                {isCurrent && !isPlaying && (
-                  <div className="absolute bottom-2 right-2 w-8 h-8 rounded-full kafal-btn-primary flex items-center justify-center shadow-md">
-                    <Pause className="w-4 h-4 fill-current" />
-                  </div>
-                )}
+                {/* Subtle Bottom-Right Circular Play/Pause Badge */}
+                <span
+                  aria-hidden="true"
+                  className={`absolute bottom-2 right-2 w-8 h-8 rounded-full flex items-center justify-center shadow-md transition-all duration-150 ${
+                    isCurrent
+                      ? 'kafal-btn-primary opacity-100 scale-100'
+                      : 'bg-[#0D1318]/85 text-white ring-1 ring-white/20 opacity-95 group-hover:bg-[var(--accent-primary)] group-hover:opacity-100 group-hover:scale-105'
+                  }`}
+                >
+                  {isCurrent && isPlaying ? (
+                    <Pause className="w-3.5 h-3.5 fill-current" />
+                  ) : (
+                    <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+                  )}
+                </span>
               </div>
 
               <div className="mt-2.5 min-w-0 space-y-0.5">

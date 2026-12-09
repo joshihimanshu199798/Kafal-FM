@@ -222,7 +222,7 @@ export const LatestReleasesShelf: React.FC<LatestReleasesShelfProps> = ({
                 }}
                 className="group snap-start w-[152px] sm:w-[168px] shrink-0 text-left cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)] rounded-xl"
               >
-                {/* Borderless Square Material 3 Cover Art (`rounded-xl`) */}
+                {/* Clean Square Cover Art (`aspect-square rounded-xl overflow-hidden`) */}
                 <div
                   className={`relative w-full aspect-square rounded-xl overflow-hidden bg-[var(--bg-elevated)] shadow-sm transition-shadow duration-200 ${
                     isCurrent
@@ -239,34 +239,30 @@ export const LatestReleasesShelf: React.FC<LatestReleasesShelfProps> = ({
                     alt={parsed.cleanTitle}
                     variant="card"
                     className="w-full h-full rounded-xl"
-                    imgClassName="w-full h-full object-cover object-center group-hover:scale-[1.16] transition-transform duration-300"
+                    imgClassName="w-full h-full object-cover object-center scale-105 group-hover:scale-110 transition-transform duration-300"
                     isActive={isCurrent}
                     isPlaying={isPlaying}
                     showEqualizer={true}
                   />
 
-                  {/* Verified 2026 Release Badge */}
-                  <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md backdrop-blur-md text-[10px] font-extrabold tracking-wide kafal-tabular shadow-sm bg-[var(--accent-secondary)] text-white dark:text-[#0D1318]">
-                    NEW · {displayYear}
+                  {/* Subtle Bottom-Right Circular Play/Pause Badge */}
+                  <span
+                    aria-hidden="true"
+                    className={`absolute bottom-2 right-2 w-8 h-8 rounded-full flex items-center justify-center shadow-md transition-all duration-150 ${
+                      isCurrent
+                        ? 'kafal-btn-primary opacity-100 scale-100'
+                        : 'bg-[#0D1318]/85 text-white ring-1 ring-white/20 opacity-95 group-hover:bg-[var(--accent-primary)] group-hover:opacity-100 group-hover:scale-105'
+                    }`}
+                  >
+                    {isCurrent && isPlaying ? (
+                      <Pause className="w-3.5 h-3.5 fill-current" />
+                    ) : (
+                      <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+                    )}
                   </span>
-
-                  {/* Hover Play Overlay */}
-                  {!isCurrent && (
-                    <div className="absolute inset-0 bg-[#0D1318]/35 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                      <div className="w-10 h-10 rounded-full kafal-btn-primary flex items-center justify-center shadow-lg">
-                        <Play className="w-5 h-5 fill-current ml-0.5" />
-                      </div>
-                    </div>
-                  )}
-
-                  {isCurrent && !isPlaying && (
-                    <div className="absolute bottom-2 right-2 w-8 h-8 rounded-full kafal-btn-primary flex items-center justify-center shadow-md">
-                      <Pause className="w-4 h-4 fill-current" />
-                    </div>
-                  )}
                 </div>
 
-                {/* Clean Borderless 1-Line Title + 1-Line Artist Subtitle */}
+                {/* Clean 1-Line Title, Artist Subtitle & Unboxed Release Year Below Artwork */}
                 <div className="mt-2.5 min-w-0 space-y-0.5">
                   <h3
                     className={`font-display text-[13.5px] font-bold truncate leading-snug ${
@@ -277,6 +273,9 @@ export const LatestReleasesShelf: React.FC<LatestReleasesShelfProps> = ({
                   </h3>
                   <p className="text-xs kafal-text-secondary truncate leading-snug">
                     {parsed.displayArtistLine}
+                  </p>
+                  <p className="text-[11px] font-semibold kafal-secondary-text truncate leading-snug kafal-tabular">
+                    New · {displayYear}
                   </p>
                 </div>
               </motion.div>

@@ -61,6 +61,8 @@ import {
   matchVerifiedCatalogArtist,
   parseTrackEntities,
 } from '../utils/trackMetadataParser';
+import { usePlaybackProgress } from '../utils/playbackProgressStore';
+import { SourceBadge } from './SourceBadge';
 
 export type DossierTabId = 'queue' | 'biography';
 export type RepeatMode = 'off' | 'all' | 'one';
@@ -79,8 +81,9 @@ interface Dossier360SheetProps {
   repeatMode?: RepeatMode;
   onCycleRepeatMode?: () => void;
   isFavorite: boolean;
-  currentTime: number;
-  duration: number;
+  currentTime?: number;
+  duration?: number;
+  shouldMountEngine?: boolean;
   volume: number;
   isMuted: boolean;
   playbackRate: number;
@@ -244,8 +247,9 @@ export const Dossier360Sheet: React.FC<Dossier360SheetProps> = ({
   repeatMode: propRepeatMode,
   onCycleRepeatMode,
   isFavorite,
-  currentTime,
-  duration,
+  currentTime: propCurrentTime,
+  duration: propDuration,
+  shouldMountEngine = true,
   volume,
   isMuted,
   playbackRate,
@@ -311,6 +315,12 @@ export const Dossier360Sheet: React.FC<Dossier360SheetProps> = ({
   const [dragTime, setDragTime] = useState<number | null>(null);
   const [pendingSeekTime, setPendingSeekTime] = useState<number | null>(null);
   const pendingSeekTimerRef = useRef<number | null>(null);
+
+  const progress = usePlaybackProgress();
+  const currentTime =
+    typeof propCurrentTime === 'number' ? propCurrentTime : progress.currentTime;
+  const duration =
+    typeof propDuration === 'number' ? propDuration : progress.duration;
 
   const prefersReducedMotion = useReducedMotion();
 
@@ -861,39 +871,42 @@ export const Dossier360Sheet: React.FC<Dossier360SheetProps> = ({
   return (
     <>
       {/* SINGLE PERSISTENT MEDIA ENGINE HOST:
-          Mounted OUTSIDE motion.aside so CSS transform when minimized never throttles playback. */}
-      <YouTubePlayerEngine
-        currentTrack={track}
-        isPlaying={isPlaying}
-        volume={volume}
-        isMuted={isMuted}
-        playbackRate={playbackRate}
-        seekRequest={seekRequest}
-        activeMediaOverride={activeMediaOverride}
-        onClearMediaOverride={() => onSetActiveMediaOverride(null)}
-        onTimeUpdate={onTimeUpdate}
-        onTrackEnded={onTrackEnded}
-        onSkipNext={onNext}
-        playbackMode={playbackMode}
-        onPlaybackModeChange={onPlaybackModeChange}
-        onResolvedPlayableVideoId={onResolvedPlayableVideoId}
-        isOffline={isOffline}
-        cachedTrackEntry={cachedTrackEntry}
-        isCurrentTrackCached={isCurrentTrackCached}
-        onToggleCacheCurrentTrack={onToggleCacheCurrentTrack}
-        autoCacheEnabled={autoCacheEnabled}
-        onToggleAutoCache={onToggleAutoCache}
-        analyserNode={analyserNode}
-        crossfadeGain={crossfadeGain}
-        onPlayPauseToggle={onPlayPause}
-        onSetPlaying={onSetPlaying}
-        onSeek={onSeek}
-        onPreviousTrack={onPrev}
-        backgroundPlayEnabled={backgroundPlayEnabled}
-        embeddedAudioMode={true}
-        isSheetOpen={isFullScreenOpen}
-        videoSlotRect={videoSlotRect}
-      />
+          Mounted OUTSIDE motion.aside so CSS transform when minimized never throttles playback,
+          and deferred until user initiates playback for zero cold-launch iframe/audio overhead. */}
+      {shouldMountEngine && (
+        <YouTubePlayerEngine
+          currentTrack={track}
+          isPlaying={isPlaying}
+          volume={volume}
+          isMuted={isMuted}
+          playbackRate={playbackRate}
+          seekRequest={seekRequest}
+          activeMediaOverride={activeMediaOverride}
+          onClearMediaOverride={() => onSetActiveMediaOverride(null)}
+          onTimeUpdate={onTimeUpdate}
+          onTrackEnded={onTrackEnded}
+          onSkipNext={onNext}
+          playbackMode={playbackMode}
+          onPlaybackModeChange={onPlaybackModeChange}
+          onResolvedPlayableVideoId={onResolvedPlayableVideoId}
+          isOffline={isOffline}
+          cachedTrackEntry={cachedTrackEntry}
+          isCurrentTrackCached={isCurrentTrackCached}
+          onToggleCacheCurrentTrack={onToggleCacheCurrentTrack}
+          autoCacheEnabled={autoCacheEnabled}
+          onToggleAutoCache={onToggleAutoCache}
+          analyserNode={analyserNode}
+          crossfadeGain={crossfadeGain}
+          onPlayPauseToggle={onPlayPause}
+          onSetPlaying={onSetPlaying}
+          onSeek={onSeek}
+          onPreviousTrack={onPrev}
+          backgroundPlayEnabled={backgroundPlayEnabled}
+          embeddedAudioMode={true}
+          isSheetOpen={isFullScreenOpen}
+          videoSlotRect={videoSlotRect}
+        />
+      )}
 
       {/* Dimmed Backdrop when Full-Screen Now Playing is Open */}
       <AnimatePresence>
@@ -1312,6 +1325,9 @@ export const Dossier360Sheet: React.FC<Dossier360SheetProps> = ({
                 >
                   {displayArtistSubtitle}
                 </button>
+                <div className="pt-1 flex items-center justify-center">
+                  <SourceBadge track={track} />
+                </div>
               </div>
 
               {/* 4-Icon Secondary Control Row: Copper Heart, Shuffle, Repeat, Music/Lyrics */}

@@ -4,8 +4,12 @@ import {
   isValidTrackForLanguages,
   normalizeLanguageId,
 } from '../data/multiLanguageCatalog';
+import {
+  hasCleanTrackIdentity,
+  sanitizeTrackMetadata,
+} from './trackMetadataParser';
 
-export const LATEST_RELEASES_CACHE_KEY = 'kafal_latest_releases_cache_v4';
+export const LATEST_RELEASES_CACHE_KEY = 'kafal_latest_releases_cache_v6';
 export const LATEST_RELEASES_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
 
 export interface LatestReleasesCacheEntry {
@@ -82,11 +86,14 @@ export function readLatestReleasesCache(
   const map = readCacheMap();
   const entry = map[key];
   if (!entry || !Array.isArray(entry.tracks)) return null;
-  const validTracks = entry.tracks.filter(
-    (t) =>
-      isValidTrackForLanguages(t, selectedLanguages) &&
-      isTrustedOfficialTrack(t, selectedArtists)
-  );
+  const validTracks = entry.tracks
+    .map((t) => sanitizeTrackMetadata(t))
+    .filter(
+      (t) =>
+        hasCleanTrackIdentity(t) &&
+        isValidTrackForLanguages(t, selectedLanguages) &&
+        isTrustedOfficialTrack(t, selectedArtists)
+    );
   if (validTracks.length === 0) return null;
   return {
     ...entry,
@@ -115,11 +122,14 @@ export function writeLatestReleasesCache(
         .filter(Boolean)
     )
   );
-  const validTracks = (tracks || []).filter(
-    (t) =>
-      isValidTrackForLanguages(t, normalizedLangs) &&
-      isTrustedOfficialTrack(t, selectedArtists)
-  );
+  const validTracks = (tracks || [])
+    .map((t) => sanitizeTrackMetadata(t))
+    .filter(
+      (t) =>
+        hasCleanTrackIdentity(t) &&
+        isValidTrackForLanguages(t, normalizedLangs) &&
+        isTrustedOfficialTrack(t, selectedArtists)
+    );
   const key = getLanguagesCacheKey(normalizedLangs, selectedArtists);
   const entry: LatestReleasesCacheEntry = {
     languagesKey: key,
@@ -138,7 +148,11 @@ export function clearLatestReleasesCache(): void {
   if (typeof window === 'undefined') return;
   try {
     localStorage.removeItem(LATEST_RELEASES_CACHE_KEY);
+    localStorage.removeItem('kafal_latest_releases_cache_v5');
+    localStorage.removeItem('kafal_latest_releases_cache_v4');
     localStorage.removeItem('kafal_latest_releases_cache_v3');
+    localStorage.removeItem('kafal_latest_releases_cache_v2');
+    localStorage.removeItem('kafal_latest_releases_cache_v1');
   } catch {
     // ignore
   }

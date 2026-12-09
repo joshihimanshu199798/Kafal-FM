@@ -117,7 +117,7 @@ export const ARTIST_EXTENDED_META: Record<string, ArtistExtendedMeta> = {
     verified: true,
     followersCount: 245000,
     monthlyListeners: '510K',
-    coverImageUrl: 'https://i.ytimg.com/vi/m2E_0XLNLLw/hqdefault.jpg',
+    coverImageUrl: 'https://i.ytimg.com/vi/Ti9klGxvl6A/hqdefault.jpg',
     languages: ['Garhwali', 'Kumaoni'],
     originDistrict: 'Dewal, Chamoli Garhwal',
     awards: ['Padma Shri (2017)', 'First Female Jagar Custodian', 'Ahilya Devi Samman'],

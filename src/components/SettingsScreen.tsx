@@ -30,6 +30,7 @@ import { ArtistPortraitAvatar } from './ArtistPortraitAvatar';
 import { LanguageMultiSelectPicker } from './LanguageMultiSelectPicker';
 import { SleepTimerMode } from './PlayerOptionsSheet';
 import {
+  AudioSourceFilterMode,
   LocalStorageBreakdown,
   StreamQualityMode,
   ThemePreference,
@@ -60,9 +61,11 @@ interface SettingsScreenProps {
   onToggleRegionAccentTint: () => void;
   activeTintLabel: string;
 
-  // 3. Audio & Streaming Quality
+  // 3. Audio & Streaming Quality + Multi-Source Catalog Filter
   streamQuality: StreamQualityMode;
   onChangeStreamQuality: (mode: StreamQualityMode) => void;
+  audioSourceFilter: AudioSourceFilterMode;
+  onChangeAudioSourceFilter: (mode: AudioSourceFilterMode) => void;
   backgroundPlayEnabled: boolean;
   onToggleBackgroundPlay: () => void;
   crossfadeEnabled: boolean;
@@ -178,6 +181,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   activeTintLabel,
   streamQuality,
   onChangeStreamQuality,
+  audioSourceFilter,
+  onChangeAudioSourceFilter,
   backgroundPlayEnabled,
   onToggleBackgroundPlay,
   crossfadeEnabled,
@@ -743,6 +748,65 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                     >
                       {active && <Check className="w-3 h-3 stroke-[3]" />}
                     </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="pt-3 border-t kafal-hairline space-y-2.5">
+            <div>
+              <p className="text-xs font-bold uppercase tracking-wider kafal-text-muted">
+                Music Source Filter
+              </p>
+              <p className="text-[11.5px] kafal-text-secondary mt-0.5">
+                Choose between direct MP3 copyright-free catalogs (CC0, Audius, Internet Archive) and regional streams
+              </p>
+            </div>
+            <div
+              role="radiogroup"
+              aria-label="Music source filter"
+              className="grid grid-cols-1 sm:grid-cols-3 gap-2"
+            >
+              {(
+                [
+                  {
+                    id: 'all',
+                    label: 'All Sources',
+                    hint: 'Regional + CC MP3',
+                  },
+                  {
+                    id: 'copyright-free',
+                    label: 'Copyright-Free Only',
+                    hint: 'CC0 · Audius · Archive',
+                  },
+                  {
+                    id: 'regional-mainstream',
+                    label: 'Regional & Mainstream',
+                    hint: 'Selected languages',
+                  },
+                ] as const
+              ).map((opt) => {
+                const active = audioSourceFilter === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    onClick={() => onChangeAudioSourceFilter(opt.id)}
+                    className={`px-3 py-2.5 rounded-2xl border text-left transition-colors cursor-pointer kafal-press ${
+                      active
+                        ? 'bg-[var(--bg-active-card)] border-[var(--accent-primary)]'
+                        : 'bg-[var(--bg-elevated)]/65 border-transparent hover:border-[var(--border-ink)]'
+                    }`}
+                  >
+                    <p className="text-xs font-bold kafal-text-primary leading-tight">
+                      {opt.label}
+                    </p>
+                    <p className="text-[10.5px] kafal-text-muted mt-0.5 leading-tight">
+                      {opt.hint}
+                    </p>
                   </button>
                 );
               })}

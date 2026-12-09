@@ -22,6 +22,7 @@ import {
   UserPlaylistSummary,
 } from './PlayerOptionsSheet';
 import { parseTrackEntities } from '../utils/trackMetadataParser';
+import { usePlaybackProgress } from '../utils/playbackProgressStore';
 
 export interface PlayerSourceContext {
   caption: string; // e.g. 'From playlist' | 'From album' | 'From collection'
@@ -38,8 +39,8 @@ interface FullScreenCoverPlayerProps {
   isLoop: boolean;
   isFavorite: boolean;
   isOfflineCached: boolean;
-  currentTime: number;
-  duration: number;
+  currentTime?: number;
+  duration?: number;
   sourceContext: PlayerSourceContext;
   customPlaylists: UserPlaylistSummary[];
   sleepTimerMode: SleepTimerMode;
@@ -94,8 +95,8 @@ export const FullScreenCoverPlayer: React.FC<FullScreenCoverPlayerProps> = ({
   isLoop,
   isFavorite,
   isOfflineCached,
-  currentTime,
-  duration,
+  currentTime: propCurrentTime,
+  duration: propDuration,
   sourceContext,
   customPlaylists,
   sleepTimerMode,
@@ -152,6 +153,12 @@ export const FullScreenCoverPlayer: React.FC<FullScreenCoverPlayerProps> = ({
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [onMinimize, isOptionsOpen]);
+
+  const progress = usePlaybackProgress();
+  const currentTime =
+    typeof propCurrentTime === 'number' ? propCurrentTime : progress.currentTime;
+  const duration =
+    typeof propDuration === 'number' ? propDuration : progress.duration;
 
   const effectiveDuration = Math.max(
     duration > 0 ? duration : track.durationSeconds || 240,

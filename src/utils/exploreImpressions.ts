@@ -2,7 +2,7 @@ import { Track } from '../data/tracks';
 import { computeTrackFreshnessScore, parseTrackReleaseTimestamp } from './freshnessEngine';
 import { parseTrackReleaseYear } from './yearDiscovery';
 
-export const RECENT_EXPLORE_IMPRESSIONS_KEY = 'recentExploreImpressions';
+export const RECENT_EXPLORE_IMPRESSIONS_KEY = 'kafal_explore_impressions_v2';
 const MAX_IMPRESSION_ENTRIES = 200;
 const IMPRESSION_TTL_MS = 14 * 24 * 60 * 60 * 1000; // 14 days
 const SURFACE_DEBOUNCE_MS = 90 * 1000; // avoid double-counting rapid renders within 90s

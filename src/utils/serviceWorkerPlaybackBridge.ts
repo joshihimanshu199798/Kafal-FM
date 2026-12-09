@@ -72,6 +72,24 @@ export function registerPlaybackServiceWorker(): Promise<ServiceWorkerRegistrati
   }
   if (registrationPromise) return registrationPromise;
 
+  const hadExistingController = Boolean(navigator.serviceWorker.controller);
+  if (hadExistingController) {
+    navigator.serviceWorker.addEventListener(
+      'controllerchange',
+      () => {
+        try {
+          const reloadKey = 'kafal_sw_reloaded_v24';
+          if (window.sessionStorage.getItem(reloadKey)) return;
+          window.sessionStorage.setItem(reloadKey, '1');
+        } catch {
+          // ignore storage restrictions
+        }
+        window.location.reload();
+      },
+      { once: true }
+    );
+  }
+
   registrationPromise = navigator.serviceWorker
     .register('./sw.js', { scope: './', updateViaCache: 'none' })
     .then((reg) => {

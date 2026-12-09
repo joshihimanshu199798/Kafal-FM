@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { resolvePlayableYouTubeVideo } from '../utils/smartSearch';
 import {
   cacheThumbnailUrlLocally,
   getCachedThumbnailBlobUrl,
@@ -53,7 +52,7 @@ export const SafeCoverImage: React.FC<SafeCoverImageProps> = ({
   isPlaying = false,
   showEqualizer = false,
   loading,
-  enableRecovery = true,
+  enableRecovery = false,
   onImageLoaded,
 }) => {
   const cleanInitialVideoId = useMemo(
@@ -70,16 +69,19 @@ export const SafeCoverImage: React.FC<SafeCoverImageProps> = ({
   // Stable identity key so identical resolved YouTube URLs do not reset isLoaded to false
   const artworkIdentityKey = `${trackId || ''}|${cleanInitialVideoId}|${sanitizedNonYtSrc}`;
 
+  // Bind cacheKey strictly to BOTH trackId and its exact videoId so stale blobs never cross-bind
   const cacheKey =
-    trackId || (cleanInitialVideoId ? `yt-${cleanInitialVideoId}` : '');
+    trackId && cleanInitialVideoId
+      ? `${trackId}:${cleanInitialVideoId}`
+      : cleanInitialVideoId
+        ? `yt:${cleanInitialVideoId}`
+        : trackId || '';
 
   const [cachedBlobUrl, setCachedBlobUrl] = useState<string | null>(() =>
     variant === 'avatar' ? null : getCachedThumbnailBlobUrl(cacheKey)
   );
   const [blobFailed, setBlobFailed] = useState(variant === 'avatar');
   const [candidateIndex, setCandidateIndex] = useState(0);
-  const [recoveredId, setRecoveredId] = useState<string | null>(null);
-  const [attemptedRecovery, setAttemptedRecovery] = useState(false);
   const [isLoaded, setIsLoaded] = useState(false);
   const [imageAspectState, setImageAspectState] = useState<
     'square' | 'letterboxed43' | 'widescreen169'
@@ -122,76 +124,28 @@ export const SafeCoverImage: React.FC<SafeCoverImageProps> = ({
 
   useEffect(() => {
     setCandidateIndex(0);
-    setRecoveredId(null);
-    setAttemptedRecovery(false);
     setIsLoaded(false);
     setImageAspectState('square');
   }, [artworkIdentityKey]);
 
+  // Strict same-videoId cascade only: hqdefault.jpg -> mqdefault.jpg -> default.jpg before monogram fallback
+  // Never substitute a different track's videoId when loading artwork.
+  void enableRecovery;
   const candidates = useMemo(
     () =>
       buildArtworkCandidateChain({
         cachedBlobUrl: variant === 'avatar' ? null : cachedBlobUrl,
         blobFailed: variant === 'avatar' ? true : blobFailed,
         thumbnailUrl: src,
-        videoId,
-        recoveredVideoId: recoveredId,
+        videoId: cleanInitialVideoId,
+        recoveredVideoId: null,
         preferHighRes: variant === 'hero' || variant === 'backdrop',
       }),
-    [cachedBlobUrl, blobFailed, src, videoId, recoveredId, variant]
+    [cachedBlobUrl, blobFailed, src, cleanInitialVideoId, variant]
   );
 
   const activeCandidate =
     candidateIndex < candidates.length ? candidates[candidateIndex] : null;
-
-  // Attempt YouTube playable video recovery once if all image candidates fail
-  useEffect(() => {
-    if (
-      !enableRecovery ||
-      variant === 'backdrop' ||
-      activeCandidate ||
-      attemptedRecovery ||
-      !displayTitle ||
-      !displayArtist ||
-      (typeof navigator !== 'undefined' && navigator.onLine === false)
-    ) {
-      return;
-    }
-
-    setAttemptedRecovery(true);
-    let cancelled = false;
-
-    resolvePlayableYouTubeVideo({
-      videoId: cleanInitialVideoId,
-      title: displayTitle,
-      artist: displayArtist,
-      excludeIds: cleanInitialVideoId ? [cleanInitialVideoId] : [],
-    })
-      .then((res) => {
-        if (cancelled) return;
-        const nextId = extractCleanYouTubeId(res.playableVideoId);
-        if (nextId && nextId !== cleanInitialVideoId) {
-          setRecoveredId(nextId);
-          setCandidateIndex(0);
-          setIsLoaded(false);
-        }
-      })
-      .catch(() => {
-        // Fallback gradient card stays rendered cleanly
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    enableRecovery,
-    variant,
-    activeCandidate,
-    attemptedRecovery,
-    cleanInitialVideoId,
-    displayTitle,
-    displayArtist,
-  ]);
 
   const resolvedSrc = activeCandidate ? activeCandidate.src : '';
   const isVideoThumbnailCandidate = Boolean(
@@ -311,10 +265,7 @@ export const SafeCoverImage: React.FC<SafeCoverImageProps> = ({
   }, [resolvedSrc, isLoaded, evaluateLoadedImage, handleBrokenImage]);
 
   const effectiveLoading: 'eager' | 'lazy' =
-    loading ??
-    (variant === 'hero' || variant === 'backdrop' || variant === 'tile' || isActive
-      ? 'eager'
-      : 'lazy');
+    loading ?? (variant === 'hero' || variant === 'backdrop' ? 'eager' : 'lazy');
 
   const showMonogramFallback = !activeCandidate && variant !== 'backdrop';
   const showDetailedCardLabels =
@@ -322,9 +273,11 @@ export const SafeCoverImage: React.FC<SafeCoverImageProps> = ({
     (variant === 'card' || variant === 'hero') &&
     Boolean(displayTitle);
 
+  const hasExplicitPosition = /\b(?:absolute|fixed|sticky|static)\b/.test(className);
+
   return (
     <div
-      className={`relative overflow-hidden ${className}`}
+      className={`${hasExplicitPosition ? '' : 'relative '}overflow-hidden ${className}`}
       style={{ background: palette.backgroundCss }}
     >
       {/* Deterministic Nanda Devi Glacier / Copper / Midnight Gradient Backdrop;
@@ -415,7 +368,7 @@ export const SafeCoverImage: React.FC<SafeCoverImageProps> = ({
       )}
 
       {showEqualizer && isActive && (
-        <div className="absolute inset-0 bg-[#0D1318]/48 backdrop-blur-[1px] flex items-center justify-center">
+        <div className="absolute inset-0 bg-[#0D1318]/55 flex items-center justify-center">
           <div className="flex items-end gap-[3px] h-3.5">
             <span
               className={`w-[3px] rounded-full bg-white origin-bottom transition-transform duration-200 ${

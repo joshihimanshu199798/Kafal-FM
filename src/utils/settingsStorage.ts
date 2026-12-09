@@ -14,12 +14,17 @@ import {
 export type ThemePreference = 'light' | 'dark' | 'system';
 export type StreamQualityMode = 'auto' | 'data-saver' | 'high-clarity';
 export type LegacyAudioBitrate = '96kbps' | '192kbps' | '320kbps';
+export type AudioSourceFilterMode =
+  | 'all'
+  | 'copyright-free'
+  | 'regional-mainstream';
 
 export const THEME_PREFERENCE_STORAGE_KEY = 'kafal_theme_preference';
 export const REGION_ACCENT_TINT_STORAGE_KEY = 'kafal_region_accent_tint';
 export const STREAM_QUALITY_STORAGE_KEY = 'kafal_stream_quality';
 export const CROSSFADE_ENABLED_STORAGE_KEY = 'kafal_crossfade_enabled';
 export const SHOW_CULTURAL_NOTES_STORAGE_KEY = 'kafal_show_cultural_notes';
+export const AUDIO_SOURCE_FILTER_STORAGE_KEY = 'kafal_audio_source_filter';
 
 const FAVORITES_AND_LIBRARY_KEYS = new Set([
   'kafal_fm_favorites_v2',
@@ -43,6 +48,7 @@ const LANGUAGE_AND_PREFERENCE_KEYS = new Set([
   STREAM_QUALITY_STORAGE_KEY,
   CROSSFADE_ENABLED_STORAGE_KEY,
   SHOW_CULTURAL_NOTES_STORAGE_KEY,
+  AUDIO_SOURCE_FILTER_STORAGE_KEY,
   'kafal_fm_theme_v2',
   'kafal_fm_visual_style_v1',
   'kafal_fm_audio_quality_v1',
@@ -189,6 +195,32 @@ export function saveShowCulturalNotes(enabled: boolean): void {
   }
 }
 
+export function readAudioSourceFilter(): AudioSourceFilterMode {
+  if (typeof window === 'undefined') return 'all';
+  try {
+    const raw = localStorage.getItem(AUDIO_SOURCE_FILTER_STORAGE_KEY);
+    if (
+      raw === 'all' ||
+      raw === 'copyright-free' ||
+      raw === 'regional-mainstream'
+    ) {
+      return raw;
+    }
+    return 'all';
+  } catch {
+    return 'all';
+  }
+}
+
+export function saveAudioSourceFilter(mode: AudioSourceFilterMode): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(AUDIO_SOURCE_FILTER_STORAGE_KEY, mode);
+  } catch {
+    // ignore
+  }
+}
+
 export interface LocalStorageBreakdown {
   totalBytes: number;
   quotaBytes: number;
@@ -323,6 +355,7 @@ export function resetAllPreferencesStorage(): void {
     localStorage.setItem('kafal_fm_visual_style_v1', 'glacier-copper');
     saveRegionAccentTint(true);
     saveStreamQuality('auto');
+    saveAudioSourceFilter('all');
     saveCrossfadeEnabled(true);
     saveShowCulturalNotes(true);
     localStorage.setItem('kafal_fm_eq_preset_v1', 'Balanced');

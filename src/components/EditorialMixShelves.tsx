@@ -56,7 +56,7 @@ const MixCardItem: React.FC<{
       aria-label={`Play ${mix.title} — ${mix.subtitle}`}
       className="group snap-start w-[152px] sm:w-[168px] shrink-0 text-left cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)] rounded-xl"
     >
-      {/* Borderless Square Material 3 Cover Art (`rounded-xl`) with subtle zoom-crop & clean title */}
+      {/* Clean Square Cover Art (`aspect-square rounded-xl overflow-hidden`) — zero overlapping title text */}
       <div
         className={`relative w-full aspect-square rounded-xl overflow-hidden bg-[var(--bg-elevated)] shadow-sm transition-shadow duration-200 ${
           isMixActive
@@ -73,33 +73,13 @@ const MixCardItem: React.FC<{
           alt={mix.title}
           variant="card"
           className="w-full h-full rounded-xl"
-          imgClassName="w-full h-full object-cover object-center transition-transform duration-300 group-hover:scale-[1.16]"
+          imgClassName="w-full h-full object-cover object-center scale-105 group-hover:scale-110 transition-transform duration-300"
           isActive={isMixActive}
           isPlaying={isMixActive && isPlaying}
           showEqualizer={true}
         />
 
-        {/* Measured contrast scrim for crisp editorial title legibility */}
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 bottom-0 h-[54%] bg-gradient-to-t from-[#0D1318]/90 via-[#0D1318]/45 to-transparent"
-        />
-
-        {/* Subtle editorial accent bar along the bottom edge */}
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 bottom-0 h-[3px]"
-          style={{ backgroundColor: mix.accentHex }}
-        />
-
-        {/* Crisp Editorial Cover Title */}
-        <div className="pointer-events-none absolute inset-x-2.5 bottom-2.5 pr-11">
-          <p className="font-display font-extrabold text-[13.5px] sm:text-sm leading-tight text-[#F2F7FA] line-clamp-2 drop-shadow-xs">
-            {mix.title}
-          </p>
-        </div>
-
-        {/* Ergonomic Play/Pause CTA Button */}
+        {/* Subtle Bottom-Right Circular Play/Pause Badge */}
         <button
           type="button"
           onClick={(e) => {
@@ -111,22 +91,21 @@ const MixCardItem: React.FC<{
               ? `Pause ${mix.title}`
               : `Play ${mix.title}`
           }
-          style={{ backgroundColor: mix.accentHex }}
-          className={`absolute bottom-2.5 right-2.5 w-10 h-10 rounded-full text-white flex items-center justify-center shadow-lg transition-all duration-150 cursor-pointer ${
+          className={`absolute bottom-2 right-2 w-8 h-8 rounded-full flex items-center justify-center shadow-md transition-all duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] ${
             isMixActive
-              ? 'opacity-100 scale-100'
-              : 'opacity-95 sm:opacity-0 sm:translate-y-1 sm:group-hover:opacity-100 sm:group-hover:translate-y-0'
+              ? 'kafal-btn-primary opacity-100 scale-100'
+              : 'bg-[#0D1318]/85 hover:bg-[var(--accent-primary)] text-white ring-1 ring-white/20 opacity-95 group-hover:opacity-100 group-hover:scale-105'
           }`}
         >
           {isMixActive && isPlaying ? (
-            <Pause className="w-4 h-4 fill-current" />
+            <Pause className="w-3.5 h-3.5 fill-current" />
           ) : (
-            <Play className="w-4 h-4 fill-current ml-0.5" />
+            <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
           )}
         </button>
       </div>
 
-      {/* Clean Borderless 1-Line Editorial Title + 2-Line Comma-Separated Featured Artists */}
+      {/* Clean Mix Title + Comma-Separated Artists Below Artwork */}
       <div className="mt-2.5 min-w-0 space-y-0.5">
         <h3
           className={`font-display text-[13.5px] font-bold truncate leading-snug ${

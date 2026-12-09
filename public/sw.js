@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kafal-fm-cache-v17';
+const CACHE_NAME = 'kafal-fm-cache-v24';
 const MEDIA_ART_CACHE = 'kafal-fm-media-art-v1';
 const PLAYBACK_CHANNEL_NAME = 'kafal-fm-playback-sw';
 
@@ -387,19 +387,25 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Never intercept cross-origin requests, API routes, or Vite dev-server module requests
+  // Never intercept cross-origin requests, API routes, Vite dev modules, HTML navigations, or JS/CSS bundles
+  // so fresh app updates always render immediately without stale Service Worker caches.
   if (
     url.origin !== self.location.origin ||
+    event.request.mode === 'navigate' ||
+    url.pathname === '/' ||
+    url.pathname.endsWith('.html') ||
+    url.pathname.endsWith('.js') ||
+    url.pathname.endsWith('.css') ||
     url.pathname.startsWith('/api/') ||
     url.pathname.startsWith('/src/') ||
+    url.pathname.startsWith('/assets/') ||
     url.pathname.startsWith('/@') ||
     url.pathname.startsWith('/node_modules/')
   ) {
     return;
   }
 
-  // Network-first strategy: always deliver fresh HTML/JS/CSS updates immediately,
-  // falling back to cache only when the user is offline.
+  // Static icon/manifest network-first with cache fallback
   event.respondWith(
     fetch(event.request)
       .then((networkResponse) => {
@@ -418,10 +424,6 @@ self.addEventListener('fetch', (event) => {
       .catch(async () => {
         const cached = await caches.match(event.request);
         if (cached) return cached;
-        if (event.request.mode === 'navigate') {
-          const fallback = await caches.match('/index.html');
-          if (fallback) return fallback;
-        }
         return new Response('Offline', {
           status: 503,
           headers: { 'Content-Type': 'text/plain' },

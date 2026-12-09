@@ -1,5 +1,4 @@
-import React from 'react';
-import { motion, useReducedMotion } from 'motion/react';
+import React, { memo } from 'react';
 import { ArtistProfile, Track } from '../data/tracks';
 import { AutoMixCard } from '../utils/autoMixGenerator';
 import { SafeCoverImage } from './SafeCoverImage';
@@ -21,37 +20,27 @@ interface QuickPicksGridProps {
   onSelectItem: (item: QuickPickItem) => void;
 }
 
-export const QuickPicksGrid: React.FC<QuickPicksGridProps> = ({
+export const QuickPicksGrid: React.FC<QuickPicksGridProps> = memo(({
   items,
   onSelectItem,
 }) => {
-  const prefersReducedMotion = useReducedMotion();
-
   if (items.length === 0) return null;
 
   return (
     <section aria-label="Quick Picks" className="w-full">
       <div className="grid grid-cols-2 gap-2.5">
-        {items.slice(0, 6).map((item, idx) => {
+        {items.slice(0, 6).map((item) => {
           const coverTrack = item.track || item.mix?.coverTrack;
           const isActive = Boolean(item.isActive);
           const isPlaying = Boolean(item.isActive && item.isPlaying);
 
           return (
-            <motion.button
+            <button
               key={item.id}
               type="button"
-              initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{
-                duration: 0.22,
-                delay: prefersReducedMotion ? 0 : Math.min(idx * 0.035, 0.18),
-                ease: [0.22, 1, 0.36, 1],
-              }}
-              whileTap={prefersReducedMotion ? undefined : { scale: 0.985 }}
               onClick={() => onSelectItem(item)}
               aria-label={`Open ${item.title}`}
-              className={`group h-12 rounded-xl overflow-hidden flex items-center gap-2.5 pr-2.5 text-left transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)] ${
+              className={`group h-12 rounded-xl overflow-hidden flex items-center gap-2.5 pr-2.5 text-left transition-colors cursor-pointer kafal-press focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)] ${
                 isActive
                   ? 'bg-[var(--bg-active-card)] ring-1 ring-[var(--accent-primary)]/50'
                   : 'bg-[var(--bg-card)] hover:bg-[var(--bg-elevated)] border border-[var(--border-hairline)]'
@@ -116,10 +105,12 @@ export const QuickPicksGrid: React.FC<QuickPicksGridProps> = ({
                   <span className="w-[2.5px] h-full rounded-full bg-[var(--accent-primary)] origin-bottom animate-eq-3" />
                 </div>
               )}
-            </motion.button>
+            </button>
           );
         })}
       </div>
     </section>
   );
-};
+});
+
+QuickPicksGrid.displayName = 'QuickPicksGrid';

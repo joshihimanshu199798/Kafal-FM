@@ -141,7 +141,7 @@ export const CuratedPlaylistsList: React.FC<CuratedPlaylistsListProps> = ({
               }}
               className="group snap-start w-[152px] sm:w-[168px] shrink-0 cursor-pointer flex flex-col gap-2 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)] rounded-xl"
             >
-              {/* Borderless Square Editorial Cover with Subtle Crop & Corner Play Button */}
+              {/* Clean Square Cover (`aspect-square rounded-xl overflow-hidden`) with subtle corner Play badge */}
               <div
                 className={`relative w-full aspect-square rounded-xl overflow-hidden bg-[var(--bg-elevated)] shadow-sm transition-all duration-200 ${
                   isSelected || isPlaylistActive
@@ -154,21 +154,10 @@ export const CuratedPlaylistsList: React.FC<CuratedPlaylistsListProps> = ({
                   region={pl.region === 'All' ? undefined : pl.region}
                   alt={pl.title}
                   className="w-full h-full rounded-xl"
-                  imgClassName="w-full h-full object-cover group-hover:scale-[1.28] transition-transform duration-500"
+                  imgClassName="w-full h-full object-cover object-center scale-105 group-hover:scale-110 transition-transform duration-300"
                 />
 
-                {/* Subtle bottom gradient for crisp corner badge & play button legibility */}
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/55 via-black/10 to-transparent"
-                />
-
-                {/* Clean Track Count Pill (Top-Left) */}
-                <span className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-black/58 backdrop-blur-md text-[9.5px] font-bold uppercase tracking-wider text-white kafal-tabular">
-                  {trackCount} {trackCount === 1 ? 'SONG' : 'SONGS'}
-                </span>
-
-                {/* Corner Play / Equalizer Trigger (Bottom-Right) */}
+                {/* Subtle Bottom-Right Circular Play / Equalizer Badge */}
                 <button
                   type="button"
                   onClick={(e) => {
@@ -184,10 +173,10 @@ export const CuratedPlaylistsList: React.FC<CuratedPlaylistsListProps> = ({
                       ? `Pause ${pl.title}`
                       : `Play ${pl.title}`
                   }
-                  className={`absolute bottom-2 right-2 w-8 h-8 rounded-full flex items-center justify-center shadow-lg cursor-pointer kafal-press ${
+                  className={`absolute bottom-2 right-2 w-8 h-8 rounded-full flex items-center justify-center shadow-md transition-all duration-150 cursor-pointer kafal-press ${
                     isPlaylistActive
-                      ? 'bg-[#E36414] text-white'
-                      : 'bg-white/95 text-[#0F172A] hover:bg-white'
+                      ? 'kafal-btn-primary opacity-100 scale-100'
+                      : 'bg-[#0D1318]/85 hover:bg-[var(--accent-primary)] text-white ring-1 ring-white/20 opacity-95 group-hover:opacity-100 group-hover:scale-105'
                   }`}
                 >
                   {isPlaylistActive ? (

@@ -14,6 +14,8 @@ import { canSaveTrackOffline } from '../utils/trackLicensing';
 import { TrackArtwork } from './TrackArtwork';
 import { PulsingHeartIcon } from './PulsingHeartIcon';
 import { parseTrackEntities } from '../utils/trackMetadataParser';
+import { SourceBadge } from './SourceBadge';
+import { isCopyrightFreeTrack } from '../services/audioSourceEngine';
 
 interface EditorialTrackGridCardProps {
   track: Track;
@@ -187,7 +189,7 @@ export const EditorialTrackGridCard: React.FC<EditorialTrackGridCardProps> = ({
                 <span>NEW</span>
               </span>
             )}
-            <span className="px-2 py-0.5 rounded-md bg-black/70 backdrop-blur-md text-[10px] font-bold text-white font-mono tabular-nums">
+            <span className="px-2 py-0.5 rounded-md bg-black/80 text-[10px] font-bold text-white font-mono tabular-nums">
               {yearLabel}
             </span>
           </div>
@@ -199,7 +201,7 @@ export const EditorialTrackGridCard: React.FC<EditorialTrackGridCardProps> = ({
               e.stopPropagation();
               onToggleFavorite(e);
             }}
-            className={`absolute top-2 right-2 w-8 h-8 rounded-full backdrop-blur-md flex items-center justify-center transition-transform active:scale-90 cursor-pointer ${
+            className={`absolute top-2 right-2 w-8 h-8 rounded-full flex items-center justify-center transition-transform active:scale-90 cursor-pointer ${
               isFavorite
                 ? 'bg-rose-500 text-white shadow-sm'
                 : 'bg-black/50 text-white/85 hover:bg-black/75'
@@ -256,10 +258,14 @@ export const EditorialTrackGridCard: React.FC<EditorialTrackGridCardProps> = ({
           <span className="px-2 py-0.5 rounded-full kafal-elevated text-[10px] font-bold kafal-text-secondary truncate">
             {languageLabel}
           </span>
-          {track.folkForm && (
-            <span className="text-[10px] kafal-text-muted truncate hidden sm:inline">
-              · {track.folkForm}
-            </span>
+          {isCopyrightFreeTrack(track) ? (
+            <SourceBadge track={track} compact />
+          ) : (
+            track.folkForm && (
+              <span className="text-[10px] kafal-text-muted truncate hidden sm:inline">
+                · {track.folkForm}
+              </span>
+            )
           )}
         </div>
 

@@ -225,7 +225,7 @@ export const ARTISTS: ArtistProfile[] = [
     region: 'Garhwali',
     roleTitle: 'Iconic Folk Poet & Social Voice of Garhwal',
     bio: 'Renowned for profound social commentary and melodic Garhwali folk anthems addressing mountain migration, unity, and Uttarakhand culture.',
-    photoVideoId: 'JnLqkI-88Qo',
+    photoVideoId: 'Kub8sqAq9FA',
     monogram: 'HR',
     searchKeywords: ['Hira Singh Rana', 'Heera Singh Rana'],
   },
@@ -236,7 +236,7 @@ export const ARTISTS: ArtistProfile[] = [
     region: 'Garhwali',
     roleTitle: 'Legendary Archivist & Custodian of Traditional Folk',
     bio: 'Dedicated his entire life to archiving over 500 traditional folk songs, ballads, and folk forms of Garhwal and Kumaon.',
-    photoVideoId: 'dTFiRCnj2Sc',
+    photoVideoId: 'SyToSKGVo68',
     monogram: 'CR',
     searchKeywords: ['Chander Singh Rahi'],
   },
@@ -247,7 +247,7 @@ export const ARTISTS: ArtistProfile[] = [
     region: 'Garhwali',
     roleTitle: 'Padma Shri • First Female Jagar Singer',
     bio: 'Pioneered female exposition of sacred Jagar ritual chants, earning the Padma Shri for her spiritual dedication to Uttarakhand musical heritage.',
-    photoVideoId: 'm2E_0XLNLLw',
+    photoVideoId: 'Ti9klGxvl6A',
     monogram: 'BB',
     searchKeywords: ['Basanti Bisht'],
   },
@@ -258,7 +258,7 @@ export const ARTISTS: ArtistProfile[] = [
     region: 'Garhwali',
     roleTitle: 'Melodic Voice of Garhwali Romantics & Ballads',
     bio: 'Celebrated for emotive vocal renditions and evergreen duet hits that captured the hearts of generations across Uttarakhand.',
-    photoVideoId: 'Q2qgdDjxCcA',
+    photoVideoId: 'nKjE_RgNipY',
     monogram: 'GS',
     searchKeywords: ['Girish Sundriyal'],
   },
@@ -269,7 +269,7 @@ export const ARTISTS: ArtistProfile[] = [
     region: 'Garhwali',
     roleTitle: 'Contemporary Folk Pop & Wedding Anthems Star',
     bio: 'Viral sensation known for high-energy wedding and folk-pop tracks that dominate modern celebrations across Dehradun and Delhi.',
-    photoVideoId: '4cw3x0tU-pk',
+    photoVideoId: 'ekPAcX-QwZA',
     monogram: 'AR',
     searchKeywords: ['Anisha Ranghar'],
   },
@@ -280,7 +280,7 @@ export const ARTISTS: ArtistProfile[] = [
     region: 'Kumaoni',
     roleTitle: 'Champawat-Born Uttarakhand Cultural Ambassador & Multi-Instrumentalist',
     bio: 'Celebrated vocalist and multi-instrumentalist from Champawat, Kumaon who brought Uttarakhandi folk melodies, Chholiya rhythms, and Pahadi acoustic sessions to national and global stages.',
-    photoVideoId: 'qJO9LL_KofY',
+    photoVideoId: '9C1jDCrULwo',
     monogram: 'PR',
     searchKeywords: ['Pawandeep Rajan', 'Pawandeep Rajan Pahadi', 'Champawat'],
   },
@@ -356,6 +356,7 @@ export interface Track {
   instruments: string[];
   youtubeId: string;
   audioUrl?: string;
+  audioSource?: 'cc0-starter' | 'audius' | 'archive' | 'stream';
   license?: TrackLicenseType | string;
   licenseUrl?: string;
   artistChannelUrl?: string;
@@ -625,7 +626,7 @@ export const TRACKS: Track[] = [
     region: 'Garhwali',
     folkForm: 'Festive Dance Folk',
     instruments: ['Dhol-Damau', 'Bansuri', 'Masakbeen', 'Folk Synth'],
-    youtubeId: 'A4tzOVhGGpc',
+    youtubeId: 'VsO5D3uSJpI',
     durationSeconds: 242,
     moods: ['wedding', 'roadtrip'],
     culturalNote:
@@ -2344,8 +2345,8 @@ export const TRACKS: Track[] = [
   }),
   createRichTrack({
     id: 'pawandeep-rajan-chholiya-dhun',
-    title: 'Champawat Chholiya & Pahadi Folk Session',
-    devanagariTitle: 'चंपावत छोलिया एवं पहाड़ी लोक धुन — पवनदीप राजन',
+    title: 'Pyari Janmabhoomi (Mero Pahad)',
+    devanagariTitle: 'प्यारी जन्मभूमि (मेरो पहाड़) — पवनदीप राजन',
     artist: 'Pawandeep Rajan',
     artistId: 'pawandeep-rajan',
     albumId: 'album-heritage-legends',
@@ -2356,7 +2357,7 @@ export const TRACKS: Track[] = [
     region: 'Kumaoni',
     folkForm: 'Kumaoni Acoustic Folk & Chholiya',
     instruments: ['Dhol-Damau', 'Acoustic Guitar', 'Bansuri', 'Hurka'],
-    youtubeId: 'qJO9LL_KofY',
+    youtubeId: '9C1jDCrULwo',
     durationSeconds: 248,
     moods: ['roadtrip', 'wedding'],
     culturalNote:

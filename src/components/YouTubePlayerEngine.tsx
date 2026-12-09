@@ -43,6 +43,11 @@ import {
   isNativeCapacitorPlatform,
   mediaSessionService,
 } from '../services/mediaSessionService';
+import {
+  resolveArchiveDirectMp3Url,
+  resolvePlayableAudioSource,
+} from '../services/audioSourceEngine';
+import { updatePlaybackProgress } from '../utils/playbackProgressStore';
 
 export type PlaybackMode = 'direct-audio' | 'clean-embed';
 
@@ -236,6 +241,9 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
   const [recoveredVideoId, setRecoveredVideoId] = useState<string | null>(null);
   const [recoveringEmbed, setRecoveringEmbed] = useState(false);
   const [resolvedDirectAudioUrl, setResolvedDirectAudioUrl] = useState<
+    string | null
+  >(null);
+  const [resolvedArchiveMp3Url, setResolvedArchiveMp3Url] = useState<
     string | null
   >(null);
   const [directAudioFailed, setDirectAudioFailed] = useState(false);
@@ -470,12 +478,18 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
     clearBackgroundResumeTimers();
   }, [clearBackgroundResumeTimers]);
 
-  const hasOpenAudio = Boolean(
-    currentTrack.audioUrl &&
-      (currentTrack.audioUrl.startsWith('http') ||
-        currentTrack.audioUrl.startsWith('blob:') ||
-        currentTrack.audioUrl.startsWith('data:audio/'))
+  const resolvedAudioSource = useMemo(
+    () => resolvePlayableAudioSource(currentTrack),
+    [currentTrack]
   );
+
+  const hasOpenAudio = Boolean(
+    resolvedAudioSource.engine === 'html5-audio' &&
+      (resolvedAudioSource.streamUrl || resolvedArchiveMp3Url)
+  );
+
+  const openAudioStreamUrl =
+    resolvedAudioSource.streamUrl || resolvedArchiveMp3Url || null;
 
   const hasItunesPreview = Boolean(
     currentTrack.previewUrl && currentTrack.previewUrl.startsWith('http')
@@ -493,13 +507,13 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
     isOffline && cachedTrackEntry?.audioDataUri
   );
 
-  // Persistent HTML5 <audio> element handles offline cache, open audio, resolved direct
-  // audio-only streams (so Android's foreground mediaPlayback service keeps audio alive when
-  // minimized or screen-locked), and preview fallbacks. Falls back cleanly to the single
+  // Persistent HTML5 <audio> element handles offline cache, CC0/Audius/Archive direct MP3s,
+  // resolved direct audio-only streams, and preview fallbacks. Falls back cleanly to the single
   // persistent YouTube iframe whenever Video Mode is selected or no direct audio URL is available.
   const isDirectAudioStreamActive = Boolean(
     playbackMode === 'direct-audio' &&
       !hasOpenAudio &&
+      !resolvedAudioSource.needsLazyArchiveResolve &&
       !isPlayingCachedOfflineWav &&
       !isOffline &&
       !directAudioFailed &&
@@ -510,7 +524,7 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
   const effectiveAudioStream = isPlayingCachedOfflineWav
     ? cachedTrackEntry!.audioDataUri
     : hasOpenAudio
-      ? currentTrack.audioUrl!
+      ? openAudioStreamUrl
       : isDirectAudioStreamActive
         ? resolvedDirectAudioUrl!
         : usingPreviewFallback && hasItunesPreview
@@ -523,6 +537,7 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
 
   const useYouTubeIframe = Boolean(
     !useNativeAudioElement &&
+      !resolvedAudioSource.needsLazyArchiveResolve &&
       !isOffline &&
       !allSourcesFailed &&
       effectiveVideoId
@@ -835,6 +850,7 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
 
     setRecoveredVideoId(null);
     setResolvedDirectAudioUrl(null);
+    setResolvedArchiveMp3Url(null);
     setDirectAudioFailed(false);
     setUsingPreviewFallback(false);
     setStreamError(false);
@@ -846,7 +862,8 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
     failedVideoIdsRef.current = [];
     candidateVideoIdsRef.current = [];
 
-    // Immediately report 0:00 elapsed time for the newly loaded track
+    // Immediately report 0:00 elapsed time to the isolated progress store
+    updatePlaybackProgress(0, currentTrack.durationSeconds || 240);
     latestHandlersRef.current.onTimeUpdate(0, currentTrack.durationSeconds || 240);
 
     // Release teardown lock on next microtask so new track events are accepted cleanly
@@ -856,7 +873,35 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
       }
     });
 
-    if (hasOpenAudio || isOffline) {
+    // Lazily resolve archive://{identifier} direct MP3 streams into native HTML5 <audio>
+    if (
+      resolvedAudioSource.needsLazyArchiveResolve &&
+      resolvedAudioSource.archiveIdentifier &&
+      !isOffline
+    ) {
+      setRecoveringEmbed(true);
+      resolveArchiveDirectMp3Url(resolvedAudioSource.archiveIdentifier)
+        .then((mp3Url) => {
+          if (cancelled || transitionId !== trackTransitionIdRef.current) return;
+          if (mp3Url) {
+            setResolvedArchiveMp3Url(mp3Url);
+          } else {
+            setAllSourcesFailed(true);
+            latestHandlersRef.current.onSetPlaying?.(false);
+            showStatusNotice('Archive MP3 unavailable right now');
+          }
+        })
+        .finally(() => {
+          if (!cancelled && transitionId === trackTransitionIdRef.current) {
+            setRecoveringEmbed(false);
+          }
+        });
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    if (hasOpenAudio || resolvedAudioSource.engine === 'html5-audio' || isOffline) {
       setRecoveringEmbed(false);
       return;
     }
@@ -1423,6 +1468,10 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
             ) {
               lastYtClockSyncAtRef.current = Date.now();
               embedTimeRef.current = data.info.currentTime;
+              updatePlaybackProgress(
+                data.info.currentTime,
+                embedDurationRef.current
+              );
               latestHandlersRef.current.onTimeUpdate(
                 data.info.currentTime,
                 embedDurationRef.current
@@ -2466,6 +2515,7 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
       const nextTime = embedTimeRef.current + deltaSec;
       if (nextTime <= totalDur) {
         embedTimeRef.current = nextTime;
+        updatePlaybackProgress(nextTime, totalDur);
         latestHandlersRef.current.onTimeUpdate(nextTime, totalDur);
         syncMediaSessionPosition(nextTime, totalDur);
       } else {
@@ -2745,6 +2795,7 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
               const nextTime = embedTimeRef.current + deltaSec;
               if (nextTime < totalDur - 0.5) {
                 embedTimeRef.current = nextTime;
+                updatePlaybackProgress(nextTime, totalDur);
                 latestHandlersRef.current.onTimeUpdate(nextTime, totalDur);
                 syncMediaSessionPosition(nextTime, totalDur);
               } else {
@@ -2845,6 +2896,7 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
             Number.isFinite(el.duration)
           ) {
             embedDurationRef.current = el.duration;
+            updatePlaybackProgress(el.currentTime, el.duration);
             latestHandlersRef.current.onTimeUpdate(
               el.currentTime,
               el.duration
@@ -2909,6 +2961,7 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
               ? el.duration
               : embedDurationRef.current || currentTrack.durationSeconds;
           embedDurationRef.current = dur;
+          updatePlaybackProgress(el.currentTime, dur);
           latestHandlersRef.current.onTimeUpdate(el.currentTime, dur);
           syncMediaSessionPosition(el.currentTime, dur);
         }}
