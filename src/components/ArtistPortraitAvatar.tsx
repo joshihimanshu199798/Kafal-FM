@@ -41,8 +41,12 @@ export const ArtistPortraitAvatar: React.FC<ArtistPortraitAvatarProps> = ({
     : null;
 
   const resolvedSrc = useMemo(
-    () => coverImageUrl || extendedMeta?.coverImageUrl || '',
-    [coverImageUrl, extendedMeta?.coverImageUrl]
+    () =>
+      coverImageUrl ||
+      extendedMeta?.coverImageUrl ||
+      artist?.photoUrl ||
+      '',
+    [coverImageUrl, extendedMeta?.coverImageUrl, artist?.photoUrl]
   );
 
   const resolvedVideoId = useMemo(

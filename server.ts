@@ -3375,8 +3375,28 @@ ${JSON.stringify(compactCatalog)}`;
   });
 
   if (process.env.NODE_ENV !== 'production') {
-    app.use((_req, res, next) => {
-      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    app.use((req, res, next) => {
+      const origSetHeader = res.setHeader.bind(res);
+      res.setHeader = ((name: string, value: number | string | readonly string[]) => {
+        if (
+          name.toLowerCase() === 'cache-control' &&
+          (req.path === '/' ||
+            req.path.endsWith('.html') ||
+            req.path.startsWith('/src/') ||
+            req.path.endsWith('.tsx') ||
+            req.path.endsWith('.ts'))
+        ) {
+          return origSetHeader(
+            name,
+            'no-store, no-cache, must-revalidate, proxy-revalidate'
+          );
+        }
+        return origSetHeader(name, value);
+      }) as typeof res.setHeader;
+      res.setHeader(
+        'Cache-Control',
+        'no-store, no-cache, must-revalidate, proxy-revalidate'
+      );
       next();
     });
     const vite = await createViteServer({

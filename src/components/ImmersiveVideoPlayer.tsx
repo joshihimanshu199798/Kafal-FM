@@ -1,11 +1,13 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
   ArrowLeft,
+  AudioLines,
   ChevronRight,
   Lock,
-  Unlock,
   Maximize2,
   Minimize2,
+  Music,
   Pause,
   PictureInPicture2,
   Play,
@@ -16,14 +18,12 @@ import {
   Subtitles,
   Sun,
   Timer,
+  Unlock,
+  Upload,
   Volume2,
   VolumeX,
   X,
-  AlertCircle,
-  Upload,
   ZoomIn,
-  Music,
-  AudioLines,
 } from 'lucide-react';
 import {
   LocalMediaItem,
@@ -60,13 +60,13 @@ interface ImmersiveVideoPlayerProps {
 }
 
 const SPEED_OPTIONS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
-const ASPECT_OPTIONS: Array<{ id: AspectRatioMode; label: string }> = [
-  { id: 'fit', label: 'Fit' },
-  { id: 'cover', label: 'Fill / Crop' },
-  { id: 'stretch', label: 'Stretch' },
-  { id: 'original', label: 'Original' },
-  { id: '16:9', label: '16:9' },
-  { id: '4:3', label: '4:3' },
+const ASPECT_OPTIONS: Array<{ id: AspectRatioMode; label: string; shortLabel: string }> = [
+  { id: 'fit', label: 'Fit to Screen', shortLabel: 'Fit' },
+  { id: 'cover', label: 'Fill / Crop', shortLabel: 'Fill' },
+  { id: 'stretch', label: 'Stretch', shortLabel: 'Stretch' },
+  { id: 'original', label: 'Original Size', shortLabel: '1:1' },
+  { id: '16:9', label: '16:9', shortLabel: '16:9' },
+  { id: '4:3', label: '4:3', shortLabel: '4:3' },
 ];
 const SUB_COLORS = ['#FFFFFF', '#FFE066', '#72EFDD', '#F472B6', '#C4B5FD'];
 
@@ -79,13 +79,32 @@ export const ImmersiveVideoPlayer: React.FC<ImmersiveVideoPlayerProps> = ({
   onAttachMissingFile,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const subInputRef = useRef<HTMLInputElement>(null);
   const relinkInputRef = useRef<HTMLInputElement>(null);
-  const hideTimerRef = useRef<number | null>(null);
-  const lastTapRef = useRef<{ time: number; side: 'left' | 'right' } | null>(null);
 
-  // Gesture state refs
+  const hideTimerRef = useRef<number | null>(null);
+  const unlockHideTimerRef = useRef<number | null>(null);
+  const hudTimerRef = useRef<number | null>(null);
+  const lastTapRef = useRef<{ time: number; side: 'left' | 'right' } | null>(null);
+  const hasRestoredPosRef = useRef(false);
+  const lastSavedPosRef = useRef(0);
+  const isSeekingRef = useRef(false);
+
+  // Latest-value refs to avoid stale closures in timers / unmount cleanup
+  const onProgressRef = useRef(onProgress);
+  const currentTimeRef = useRef(item.playbackPosSec || 0);
+  const durationRef = useRef(item.durationSec || 0);
+  const isPlayingRef = useRef(false);
+  const activeSheetRef = useRef<'none' | 'settings' | 'subtitles' | 'tracks'>('none');
+  const lockedRef = useRef(false);
+
+  useEffect(() => {
+    onProgressRef.current = onProgress;
+  }, [onProgress]);
+
+  // Gesture state ref
   const gestureRef = useRef<{
     active: boolean;
     pointerId: number;
@@ -105,6 +124,11 @@ export const ImmersiveVideoPlayer: React.FC<ImmersiveVideoPlayerProps> = ({
   });
 
   const mediaUrl = useMemo(() => getSessionPlaybackUrl(item), [item]);
+  const [stageSize, setStageSize] = useState<{ width: number; height: number }>({
+    width: typeof window !== 'undefined' ? window.innerWidth : 1280,
+    height: typeof window !== 'undefined' ? window.innerHeight : 720,
+  });
+
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(item.playbackPosSec || 0);
   const [duration, setDuration] = useState(item.durationSec || 0);
@@ -116,6 +140,7 @@ export const ImmersiveVideoPlayer: React.FC<ImmersiveVideoPlayerProps> = ({
   const [zoom, setZoom] = useState(1);
   const [controlsVisible, setControlsVisible] = useState(true);
   const [locked, setLocked] = useState(false);
+  const [unlockVisible, setUnlockVisible] = useState(true);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [backgroundAudio, setBackgroundAudio] = useState(false);
   const [decodeError, setDecodeError] = useState<string | null>(null);
@@ -128,46 +153,131 @@ export const ImmersiveVideoPlayer: React.FC<ImmersiveVideoPlayerProps> = ({
   const [activeSubTrackId, setActiveSubTrackId] = useState<string | null>(null);
   const [subStyle, setSubStyle] = useState<SubtitleStyleSettings>(() => loadSubtitleStyle());
 
-  // Embedded audio tracks (only populated when browser exposes audioTracks API)
+  // Embedded audio tracks
   const [audioTracks, setAudioTracks] = useState<AudioTrackLike[]>([]);
 
   // Sleep timer
   const [sleepEndAt, setSleepEndAt] = useState<number | null>(null);
   const [sleepMinutesLeft, setSleepMinutesLeft] = useState<number | null>(null);
 
-  // Gesture HUD overlay
+  // Gesture / Action HUD
   const [hudOverlay, setHudOverlay] = useState<{
-    type: 'brightness' | 'volume' | 'seek' | 'skip-back' | 'skip-fwd' | 'resume';
+    type: 'brightness' | 'volume' | 'seek' | 'skip-back' | 'skip-fwd' | 'info' | 'lock';
     label: string;
     pct?: number;
   } | null>(null);
-  const hudTimerRef = useRef<number | null>(null);
 
-  const hasRestoredPosRef = useRef(false);
-  const lastSavedPosRef = useRef(0);
+  // Keep refs synced
+  useEffect(() => {
+    currentTimeRef.current = currentTime;
+  }, [currentTime]);
+  useEffect(() => {
+    durationRef.current = duration;
+  }, [duration]);
+  useEffect(() => {
+    isPlayingRef.current = isPlaying;
+  }, [isPlaying]);
+  useEffect(() => {
+    activeSheetRef.current = activeSheet;
+  }, [activeSheet]);
+  useEffect(() => {
+    lockedRef.current = locked;
+  }, [locked]);
 
-  const showHud = (
-    type: 'brightness' | 'volume' | 'seek' | 'skip-back' | 'skip-fwd' | 'resume',
-    label: string,
-    pct?: number,
-    autoClearMs = 950
-  ) => {
-    setHudOverlay({ type, label, pct });
-    if (hudTimerRef.current) window.clearTimeout(hudTimerRef.current);
-    if (autoClearMs > 0) {
-      hudTimerRef.current = window.setTimeout(() => setHudOverlay(null), autoClearMs);
+  // Measure actual video stage size for pixel-accurate 16:9 / 4:3 sizing
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const updateSize = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        setStageSize({ width: rect.width, height: rect.height });
+      }
+    };
+    updateSize();
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(updateSize);
+      ro.observe(el);
+      return () => ro.disconnect();
     }
-  };
+    window.addEventListener('resize', updateSize);
+    return () => window.removeEventListener('resize', updateSize);
+  }, []);
 
-  const resetHideTimer = (keepOpen = false) => {
-    if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current);
+  const showHud = useCallback(
+    (
+      type: 'brightness' | 'volume' | 'seek' | 'skip-back' | 'skip-fwd' | 'info' | 'lock',
+      label: string,
+      pct?: number,
+      autoClearMs = 1000
+    ) => {
+      setHudOverlay({ type, label, pct });
+      if (hudTimerRef.current) window.clearTimeout(hudTimerRef.current);
+      if (autoClearMs > 0) {
+        hudTimerRef.current = window.setTimeout(() => setHudOverlay(null), autoClearMs);
+      }
+    },
+    []
+  );
+
+  const clearHideTimer = useCallback(() => {
+    if (hideTimerRef.current) {
+      window.clearTimeout(hideTimerRef.current);
+      hideTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleHideControls = useCallback(
+    (delayMs = 3400) => {
+      clearHideTimer();
+      setControlsVisible(true);
+      if (
+        !lockedRef.current &&
+        activeSheetRef.current === 'none' &&
+        isPlayingRef.current &&
+        !isSeekingRef.current
+      ) {
+        hideTimerRef.current = window.setTimeout(() => {
+          if (!lockedRef.current && activeSheetRef.current === 'none' && !isSeekingRef.current) {
+            setControlsVisible(false);
+          }
+        }, delayMs);
+      }
+    },
+    [clearHideTimer]
+  );
+
+  const flashUnlockButton = useCallback(() => {
+    setUnlockVisible(true);
+    if (unlockHideTimerRef.current) window.clearTimeout(unlockHideTimerRef.current);
+    unlockHideTimerRef.current = window.setTimeout(() => {
+      if (lockedRef.current) setUnlockVisible(false);
+    }, 3500);
+  }, []);
+
+  const handleLock = useCallback(() => {
+    clearHideTimer();
+    lockedRef.current = true;
+    setLocked(true);
+    setActiveSheet('none');
+    setControlsVisible(false);
+    flashUnlockButton();
+    showHud('lock', 'Screen locked — tap to unlock', undefined, 1200);
+  }, [clearHideTimer, flashUnlockButton, showHud]);
+
+  const handleUnlock = useCallback(() => {
+    if (unlockHideTimerRef.current) window.clearTimeout(unlockHideTimerRef.current);
+    lockedRef.current = false;
+    setLocked(false);
+    setUnlockVisible(true);
     setControlsVisible(true);
-    if (!keepOpen && activeSheet === 'none' && !locked && isPlaying) {
-      hideTimerRef.current = window.setTimeout(() => {
+    showHud('lock', 'Controls unlocked', undefined, 900);
+    hideTimerRef.current = window.setTimeout(() => {
+      if (!lockedRef.current && activeSheetRef.current === 'none' && isPlayingRef.current && !isSeekingRef.current) {
         setControlsVisible(false);
-      }, 3400);
-    }
-  };
+      }
+    }, 3400);
+  }, [showHud]);
 
   useEffect(() => {
     saveSubtitleStyle(subStyle);
@@ -186,22 +296,42 @@ export const ImmersiveVideoPlayer: React.FC<ImmersiveVideoPlayerProps> = ({
     }
   }, [volume, isMuted]);
 
-  // Reset restore state when switching videos
+  // Reset restore state ONLY when switching to a different video item
   useEffect(() => {
     hasRestoredPosRef.current = false;
     lastSavedPosRef.current = 0;
     setDecodeError(null);
     setCurrentTime(item.playbackPosSec || 0);
     setDuration(item.durationSec || 0);
-  }, [item.id, item.durationSec, item.playbackPosSec]);
+    setControlsVisible(true);
+    setLocked(false);
+    setActiveSheet('none');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [item.id]);
 
-  // Fullscreen change listener
+  // Flush final playback progress ONLY on unmount or switching video ID
+  useEffect(() => {
+    const activeId = item.id;
+    return () => {
+      if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current);
+      if (unlockHideTimerRef.current) window.clearTimeout(unlockHideTimerRef.current);
+      if (hudTimerRef.current) window.clearTimeout(hudTimerRef.current);
+      onProgressRef.current(activeId, currentTimeRef.current, durationRef.current);
+    };
+  }, [item.id]);
+
+  // Fullscreen change listener (standard + webkit)
   useEffect(() => {
     const onFsChange = () => {
-      setIsFullscreen(Boolean(document.fullscreenElement));
+      const doc = document as Document & { webkitFullscreenElement?: Element | null };
+      setIsFullscreen(Boolean(document.fullscreenElement || doc.webkitFullscreenElement));
     };
     document.addEventListener('fullscreenchange', onFsChange);
-    return () => document.removeEventListener('fullscreenchange', onFsChange);
+    document.addEventListener('webkitfullscreenchange', onFsChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFsChange);
+      document.removeEventListener('webkitfullscreenchange', onFsChange);
+    };
   }, []);
 
   // Sleep timer tick
@@ -216,7 +346,7 @@ export const ImmersiveVideoPlayer: React.FC<ImmersiveVideoPlayerProps> = ({
         videoRef.current?.pause();
         setSleepEndAt(null);
         setSleepMinutesLeft(null);
-        showHud('resume', 'Sleep timer paused playback');
+        showHud('info', 'Sleep timer paused playback');
       } else {
         setSleepMinutesLeft(Math.ceil(rem / 60000));
       }
@@ -224,7 +354,7 @@ export const ImmersiveVideoPlayer: React.FC<ImmersiveVideoPlayerProps> = ({
     tick();
     const id = window.setInterval(tick, 10000);
     return () => window.clearInterval(id);
-  }, [sleepEndAt]);
+  }, [sleepEndAt, showHud]);
 
   // Handle tab visibility when background audio is OFF
   useEffect(() => {
@@ -237,7 +367,177 @@ export const ImmersiveVideoPlayer: React.FC<ImmersiveVideoPlayerProps> = ({
     return () => document.removeEventListener('visibilitychange', onVis);
   }, [backgroundAudio]);
 
-  // Media Session API for lock-screen controls
+  // Keep controls shown when paused or when a drawer is open
+  useEffect(() => {
+    if (locked) {
+      clearHideTimer();
+      return;
+    }
+    if (!isPlaying || activeSheet !== 'none') {
+      clearHideTimer();
+      setControlsVisible(true);
+    } else {
+      scheduleHideControls(3200);
+    }
+  }, [isPlaying, activeSheet, locked, clearHideTimer, scheduleHideControls]);
+
+  const skipBy = useCallback(
+    (deltaSec: number) => {
+      const v = videoRef.current;
+      if (!v) return;
+      const maxD = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : durationRef.current;
+      const next = Math.max(0, Math.min(maxD || 0, v.currentTime + deltaSec));
+      v.currentTime = next;
+      setCurrentTime(next);
+      showHud(deltaSec < 0 ? 'skip-back' : 'skip-fwd', `${deltaSec > 0 ? '+' : ''}${deltaSec}s`);
+      scheduleHideControls();
+    },
+    [showHud, scheduleHideControls]
+  );
+
+  const togglePlay = useCallback(() => {
+    const v = videoRef.current;
+    if (!v || !mediaUrl) return;
+    if (v.paused) {
+      void v.play().catch(() => {
+        setDecodeError('Playback could not start. This browser may not support the file codec.');
+      });
+      scheduleHideControls();
+    } else {
+      v.pause();
+      clearHideTimer();
+      setControlsVisible(true);
+    }
+  }, [mediaUrl, scheduleHideControls, clearHideTimer]);
+
+  const toggleFullscreen = useCallback(async () => {
+    const el = containerRef.current as (HTMLDivElement & {
+      webkitRequestFullscreen?: () => Promise<void> | void;
+    }) | null;
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => Promise<void> | void;
+    };
+    if (!el) return;
+    try {
+      if (document.fullscreenElement || doc.webkitFullscreenElement) {
+        if (document.exitFullscreen) await document.exitFullscreen();
+        else await doc.webkitExitFullscreen?.();
+        try {
+          (screen.orientation as ScreenOrientation & { unlock?: () => void }).unlock?.();
+        } catch {
+          // ignore
+        }
+        showHud('info', 'Exited fullscreen');
+      } else {
+        if (el.requestFullscreen) {
+          await el.requestFullscreen();
+        } else if (el.webkitRequestFullscreen) {
+          await el.webkitRequestFullscreen();
+        } else {
+          showHud('info', 'Fullscreen not supported on this device');
+          return;
+        }
+        try {
+          await (screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> }).lock?.('landscape');
+        } catch {
+          // orientation lock unsupported on desktop / portrait WebViews
+        }
+      }
+    } catch {
+      showHud('info', 'Fullscreen was blocked by browser');
+    }
+    scheduleHideControls();
+  }, [showHud, scheduleHideControls]);
+
+  const cycleAspectRatio = useCallback(() => {
+    setAspectMode((prev) => {
+      const idx = ASPECT_OPTIONS.findIndex((a) => a.id === prev);
+      const next = ASPECT_OPTIONS[(idx + 1) % ASPECT_OPTIONS.length];
+      showHud('info', `Aspect: ${next.label}`);
+      return next.id;
+    });
+    scheduleHideControls();
+  }, [showHud, scheduleHideControls]);
+
+  const selectAspectRatio = useCallback(
+    (mode: AspectRatioMode) => {
+      setAspectMode(mode);
+      const meta = ASPECT_OPTIONS.find((a) => a.id === mode);
+      showHud('info', `Aspect: ${meta?.label || mode}`);
+    },
+    [showHud]
+  );
+
+  const togglePip = useCallback(async () => {
+    const v = videoRef.current as (HTMLVideoElement & {
+      requestPictureInPicture?: () => Promise<PictureInPictureWindow>;
+    }) | null;
+    if (!v) return;
+    try {
+      if (document.pictureInPictureElement) {
+        await document.exitPictureInPicture();
+      } else if (typeof v.requestPictureInPicture === 'function') {
+        await v.requestPictureInPicture();
+      } else {
+        showHud('info', 'PiP is not supported in this browser');
+      }
+    } catch {
+      showHud('info', 'Picture-in-Picture unavailable');
+    }
+    scheduleHideControls();
+  }, [showHud, scheduleHideControls]);
+
+  // Keyboard shortcuts (desktop / external keyboard)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (e.key.toLowerCase() === 'l') {
+        e.preventDefault();
+        if (lockedRef.current) handleUnlock();
+        else handleLock();
+        return;
+      }
+      if (lockedRef.current) return;
+      if (e.key === ' ' || e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        togglePlay();
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        skipBy(-10);
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        skipBy(10);
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setVolume((v) => {
+          const next = Math.min(1, Math.round((v + 0.05) * 100) / 100);
+          showHud('volume', `Volume ${Math.round(next * 100)}%`, Math.round(next * 100));
+          return next;
+        });
+        setIsMuted(false);
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setVolume((v) => {
+          const next = Math.max(0, Math.round((v - 0.05) * 100) / 100);
+          showHud('volume', `Volume ${Math.round(next * 100)}%`, Math.round(next * 100));
+          return next;
+        });
+      } else if (e.key.toLowerCase() === 'm') {
+        e.preventDefault();
+        setIsMuted((m) => !m);
+      } else if (e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        void toggleFullscreen();
+      } else if (e.key === 'Escape' && activeSheetRef.current !== 'none') {
+        setActiveSheet('none');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleLock, handleUnlock, togglePlay, skipBy, showHud, toggleFullscreen]);
+
+  // Media Session API
   useEffect(() => {
     if (!('mediaSession' in navigator)) return;
     try {
@@ -269,100 +569,14 @@ export const ImmersiveVideoPlayer: React.FC<ImmersiveVideoPlayerProps> = ({
         }
       }
     };
-  }, [item.title, item.folder, onNext, onPrev]);
-
-  useEffect(() => {
-    return () => {
-      if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current);
-      if (hudTimerRef.current) window.clearTimeout(hudTimerRef.current);
-      const v = videoRef.current;
-      if (v) {
-        onProgress(item.id, v.currentTime || 0, v.duration || duration);
-      }
-    };
-  }, [item.id, duration, onProgress]);
-
-  // Auto-hide when playing starts
-  useEffect(() => {
-    if (isPlaying && activeSheet === 'none' && !locked) {
-      if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current);
-      hideTimerRef.current = window.setTimeout(() => setControlsVisible(false), 3200);
-    } else {
-      setControlsVisible(true);
-    }
-  }, [isPlaying, activeSheet, locked]);
-
-  const togglePlay = () => {
-    const v = videoRef.current;
-    if (!v || !mediaUrl) return;
-    if (v.paused) {
-      void v.play().catch(() => {
-        setDecodeError('Playback could not start. This browser may not support the file codec.');
-      });
-    } else {
-      v.pause();
-    }
-    resetHideTimer();
-  };
-
-  const skipBy = (deltaSec: number) => {
-    const v = videoRef.current;
-    if (!v) return;
-    const maxD = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : duration;
-    const next = Math.max(0, Math.min(maxD || 0, v.currentTime + deltaSec));
-    v.currentTime = next;
-    setCurrentTime(next);
-    showHud(deltaSec < 0 ? 'skip-back' : 'skip-fwd', `${deltaSec > 0 ? '+' : ''}${deltaSec}s`);
-  };
+  }, [item.title, item.folder, onNext, onPrev, skipBy]);
 
   const handleSeekChange = (val: number) => {
     const v = videoRef.current;
     if (!v) return;
     v.currentTime = val;
     setCurrentTime(val);
-    resetHideTimer();
-  };
-
-  const toggleFullscreen = async () => {
-    const el = containerRef.current;
-    if (!el) return;
-    try {
-      if (document.fullscreenElement) {
-        await document.exitFullscreen();
-        try {
-          (screen.orientation as ScreenOrientation & { unlock?: () => void }).unlock?.();
-        } catch {
-          // ignore
-        }
-      } else {
-        await el.requestFullscreen();
-        try {
-          await (screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> }).lock?.('landscape');
-        } catch {
-          // orientation lock unsupported on desktop
-        }
-      }
-    } catch {
-      // fullscreen blocked
-    }
-  };
-
-  const togglePip = async () => {
-    const v = videoRef.current as (HTMLVideoElement & {
-      requestPictureInPicture?: () => Promise<PictureInPictureWindow>;
-    }) | null;
-    if (!v) return;
-    try {
-      if (document.pictureInPictureElement) {
-        await document.exitPictureInPicture();
-      } else if (typeof v.requestPictureInPicture === 'function') {
-        await v.requestPictureInPicture();
-      } else {
-        showHud('resume', 'PiP is not supported in this browser');
-      }
-    } catch {
-      showHud('resume', 'Picture-in-Picture unavailable');
-    }
+    scheduleHideControls();
   };
 
   const handleImportSubtitle = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -373,15 +587,15 @@ export const ImmersiveVideoPlayer: React.FC<ImmersiveVideoPlayerProps> = ({
       const text = await file.text();
       const parsed = parseSubtitleFile(file.name, text);
       if (parsed.cues.length === 0) {
-        showHud('resume', 'No subtitle cues found in file');
+        showHud('info', 'No subtitle cues found in file');
         return;
       }
       setSubtitleTracks((prev) => [...prev, parsed]);
       setActiveSubTrackId(parsed.id);
       setSubStyle((prev) => ({ ...prev, enabled: true }));
-      showHud('resume', `Loaded ${parsed.cues.length} cues (${parsed.format.toUpperCase()})`);
+      showHud('info', `Loaded ${parsed.cues.length} cues (${parsed.format.toUpperCase()})`);
     } catch {
-      showHud('resume', 'Could not read subtitle file');
+      showHud('info', 'Could not read subtitle file');
     }
   };
 
@@ -394,7 +608,12 @@ export const ImmersiveVideoPlayer: React.FC<ImmersiveVideoPlayerProps> = ({
     for (let i = 0; i < v.audioTracks.length; i++) {
       const t = v.audioTracks[i];
       t.enabled = t.id === trackId;
-      next.push({ id: t.id, label: t.label || `Track ${i + 1}`, language: t.language || '', enabled: t.enabled });
+      next.push({
+        id: t.id,
+        label: t.label || `Track ${i + 1}`,
+        language: t.language || '',
+        enabled: t.enabled,
+      });
     }
     setAudioTracks(next);
   };
@@ -409,42 +628,71 @@ export const ImmersiveVideoPlayer: React.FC<ImmersiveVideoPlayerProps> = ({
     return getActiveSubtitleCue(activeSubTrack.cues, currentTime, subStyle.delaySec);
   }, [subStyle.enabled, subStyle.delaySec, activeSubTrack, currentTime]);
 
+  // Exact pixel-accurate aspect ratio calculation for Fit / Fill / Stretch / Original / 16:9 / 4:3
   const videoStyle = useMemo<React.CSSProperties>(() => {
     let objectFit: React.CSSProperties['objectFit'] = 'contain';
-    let aspectRatio: string | undefined;
-    let width = '100%';
-    let height = '100%';
+    let width: string = '100%';
+    let height: string = '100%';
+    let maxWidth: string | undefined = '100%';
+    let maxHeight: string | undefined = '100%';
 
-    if (aspectMode === 'cover') objectFit = 'cover';
-    else if (aspectMode === 'stretch') objectFit = 'fill';
-    else if (aspectMode === 'original') {
+    if (aspectMode === 'fit') {
+      objectFit = 'contain';
+    } else if (aspectMode === 'cover') {
+      objectFit = 'cover';
+    } else if (aspectMode === 'stretch') {
+      objectFit = 'fill';
+    } else if (aspectMode === 'original') {
       objectFit = 'none';
-    } else if (aspectMode === '16:9') {
-      objectFit = 'fill';
-      aspectRatio = '16 / 9';
+      width = 'auto';
       height = 'auto';
-    } else if (aspectMode === '4:3') {
+      maxWidth = 'none';
+      maxHeight = 'none';
+    } else if (aspectMode === '16:9' || aspectMode === '4:3') {
+      const targetRatio = aspectMode === '16:9' ? 16 / 9 : 4 / 3;
+      const stageRatio = stageSize.width / Math.max(1, stageSize.height);
+      if (stageRatio > targetRatio) {
+        const h = stageSize.height;
+        width = `${Math.round(h * targetRatio)}px`;
+        height = `${Math.round(h)}px`;
+      } else {
+        const w = stageSize.width;
+        width = `${Math.round(w)}px`;
+        height = `${Math.round(w / targetRatio)}px`;
+      }
       objectFit = 'fill';
-      aspectRatio = '4 / 3';
-      height = 'auto';
     }
 
     return {
       objectFit,
-      aspectRatio,
       width,
       height,
-      maxWidth: aspectMode === 'original' ? 'none' : '100%',
-      maxHeight: aspectMode === 'original' ? 'none' : '100%',
+      maxWidth,
+      maxHeight,
       transform: zoom !== 1 ? `scale(${zoom})` : undefined,
+      transformOrigin: 'center center',
       filter: brightness !== 1 ? `brightness(${brightness.toFixed(2)})` : undefined,
       transition: 'transform 140ms ease-out',
+      pointerEvents: 'none',
     };
-  }, [aspectMode, zoom, brightness]);
+  }, [aspectMode, stageSize.width, stageSize.height, zoom, brightness]);
 
-  // Pointer/Touch gesture handlers on the video stage
+  // Isolated bare-surface gesture handlers (never receive events from controls/drawers!)
   const handleStagePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (activeSheet !== 'none' || locked || e.button > 0) return;
+    if (e.button > 0) return;
+    if (locked) {
+      flashUnlockButton();
+      return;
+    }
+    if (activeSheet !== 'none') {
+      setActiveSheet('none');
+      return;
+    }
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore if unsupported
+    }
     gestureRef.current = {
       active: true,
       pointerId: e.pointerId,
@@ -465,7 +713,7 @@ export const ImmersiveVideoPlayer: React.FC<ImmersiveVideoPlayerProps> = ({
     const rect = e.currentTarget.getBoundingClientRect();
 
     if (g.mode === 'none') {
-      if (Math.abs(dx) < 18 && Math.abs(dy) < 18) return;
+      if (Math.abs(dx) < 16 && Math.abs(dy) < 16) return;
       if (Math.abs(dx) > Math.abs(dy)) {
         g.mode = 'seek';
         g.startVal = currentTime;
@@ -505,56 +753,63 @@ export const ImmersiveVideoPlayer: React.FC<ImmersiveVideoPlayerProps> = ({
 
   const handleStagePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
     const g = gestureRef.current;
-    if (!g.active) return;
+    if (!g.active || g.pointerId !== e.pointerId) return;
     gestureRef.current.active = false;
+
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
 
     if (g.mode === 'seek' && videoRef.current) {
       videoRef.current.currentTime = g.previewSeek;
       setCurrentTime(g.previewSeek);
       if (hudTimerRef.current) window.clearTimeout(hudTimerRef.current);
-      hudTimerRef.current = window.setTimeout(() => setHudOverlay(null), 500);
+      hudTimerRef.current = window.setTimeout(() => setHudOverlay(null), 550);
       return;
     }
 
     if (g.mode === 'brightness' || g.mode === 'volume') {
       if (hudTimerRef.current) window.clearTimeout(hudTimerRef.current);
-      hudTimerRef.current = window.setTimeout(() => setHudOverlay(null), 600);
+      hudTimerRef.current = window.setTimeout(() => setHudOverlay(null), 650);
       return;
     }
 
-    // Tap / Double-tap detection
+    // Single tap / double tap on bare video surface
     const now = Date.now();
     const rect = e.currentTarget.getBoundingClientRect();
     const side: 'left' | 'right' = e.clientX < rect.left + rect.width * 0.5 ? 'left' : 'right';
 
-    if (!locked && lastTapRef.current && now - lastTapRef.current.time < 280 && lastTapRef.current.side === side) {
+    if (
+      lastTapRef.current &&
+      now - lastTapRef.current.time < 280 &&
+      lastTapRef.current.side === side
+    ) {
       skipBy(side === 'left' ? -10 : 10);
       lastTapRef.current = null;
       return;
     }
     lastTapRef.current = { time: now, side };
 
-    if (activeSheet !== 'none') {
-      setActiveSheet('none');
-      return;
-    }
-
     if (controlsVisible) {
-      if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current);
+      clearHideTimer();
       setControlsVisible(false);
     } else {
-      resetHideTimer();
+      scheduleHideControls();
     }
   };
 
   const resLabel = formatResolutionLabel(item.width, item.height);
+  const currentAspectOption =
+    ASPECT_OPTIONS.find((a) => a.id === aspectMode) || ASPECT_OPTIONS[0];
 
   return (
     <div
       ref={containerRef}
-      className="fixed inset-0 z-[1200] bg-black text-white flex flex-col select-none overflow-hidden"
+      className="fixed inset-0 z-[1200] bg-black text-white select-none overflow-hidden"
     >
-      {/* Hidden subtitle & relink file pickers */}
+      {/* Hidden subtitle & relink pickers */}
       <input
         ref={subInputRef}
         type="file"
@@ -574,15 +829,10 @@ export const ImmersiveVideoPlayer: React.FC<ImmersiveVideoPlayerProps> = ({
         }}
       />
 
-      {/* Video Stage */}
+      {/* LAYER 0: Video Rendering Surface */}
       <div
-        className="relative flex-1 w-full h-full flex items-center justify-center overflow-hidden touch-none"
-        onPointerDown={handleStagePointerDown}
-        onPointerMove={handleStagePointerMove}
-        onPointerUp={handleStagePointerUp}
-        onPointerCancel={() => {
-          gestureRef.current.active = false;
-        }}
+        ref={stageRef}
+        className="absolute inset-0 flex items-center justify-center overflow-hidden bg-black"
       >
         {mediaUrl ? (
           <video
@@ -597,6 +847,9 @@ export const ImmersiveVideoPlayer: React.FC<ImmersiveVideoPlayerProps> = ({
               };
               const dur = Number.isFinite(v.duration) ? v.duration : 0;
               setDuration(dur);
+              v.playbackRate = speed;
+              v.volume = volume;
+              v.muted = isMuted;
               if (v.audioTracks && v.audioTracks.length > 0) {
                 const tracks: AudioTrackLike[] = [];
                 for (let i = 0; i < v.audioTracks.length; i++) {
@@ -610,10 +863,15 @@ export const ImmersiveVideoPlayer: React.FC<ImmersiveVideoPlayerProps> = ({
                 }
                 setAudioTracks(tracks);
               }
-              if (!hasRestoredPosRef.current && item.playbackPosSec > 3 && dur > 8 && item.playbackPosSec < dur - 5) {
+              if (
+                !hasRestoredPosRef.current &&
+                item.playbackPosSec > 3 &&
+                dur > 8 &&
+                item.playbackPosSec < dur - 5
+              ) {
                 v.currentTime = item.playbackPosSec;
                 setCurrentTime(item.playbackPosSec);
-                showHud('resume', `Resumed from ${formatDurationClock(item.playbackPosSec)}`, undefined, 1600);
+                showHud('info', `Resumed from ${formatDurationClock(item.playbackPosSec)}`, undefined, 1500);
               }
               hasRestoredPosRef.current = true;
             }}
@@ -624,20 +882,29 @@ export const ImmersiveVideoPlayer: React.FC<ImmersiveVideoPlayerProps> = ({
             onPause={() => {
               setIsPlaying(false);
               if (videoRef.current) {
-                onProgress(item.id, videoRef.current.currentTime, videoRef.current.duration || duration);
+                onProgressRef.current(
+                  item.id,
+                  videoRef.current.currentTime,
+                  videoRef.current.duration || durationRef.current
+                );
               }
             }}
             onTimeUpdate={(e) => {
+              if (isSeekingRef.current) return;
               const t = e.currentTarget.currentTime;
               setCurrentTime(t);
               if (Math.abs(t - lastSavedPosRef.current) >= 4) {
                 lastSavedPosRef.current = t;
-                onProgress(item.id, t, e.currentTarget.duration || duration);
+                onProgressRef.current(
+                  item.id,
+                  t,
+                  e.currentTarget.duration || durationRef.current
+                );
               }
             }}
             onEnded={() => {
               setIsPlaying(false);
-              onProgress(item.id, duration, duration, true);
+              onProgressRef.current(item.id, durationRef.current, durationRef.current, true);
               if (onNext) onNext();
             }}
             onError={() => {
@@ -646,8 +913,26 @@ export const ImmersiveVideoPlayer: React.FC<ImmersiveVideoPlayerProps> = ({
               );
             }}
           />
-        ) : (
-          <div className="max-w-sm px-6 text-center space-y-4">
+        ) : null}
+      </div>
+
+      {/* LAYER 1: Isolated Touch / Mouse Gesture Surface (SIBLING of all buttons & drawers!) */}
+      {mediaUrl && !decodeError && (
+        <div
+          className="absolute inset-0 z-10 touch-none"
+          onPointerDown={handleStagePointerDown}
+          onPointerMove={handleStagePointerMove}
+          onPointerUp={handleStagePointerUp}
+          onPointerCancel={() => {
+            gestureRef.current.active = false;
+          }}
+        />
+      )}
+
+      {/* Missing File Relink Prompt */}
+      {!mediaUrl && (
+        <div className="absolute inset-0 z-30 flex items-center justify-center bg-black px-6">
+          <div className="max-w-sm text-center space-y-4">
             <div className="w-16 h-16 mx-auto rounded-2xl bg-purple-500/15 border border-purple-400/30 flex items-center justify-center">
               <Upload className="w-7 h-7 text-purple-300" />
             </div>
@@ -660,630 +945,689 @@ export const ImmersiveVideoPlayer: React.FC<ImmersiveVideoPlayerProps> = ({
             <div className="flex items-center justify-center gap-3 pt-1">
               <button
                 type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  relinkInputRef.current?.click();
-                }}
-                className="px-4 py-2 rounded-full bg-gradient-to-r from-purple-600 to-pink-500 text-xs font-bold text-white shadow-lg"
+                onClick={() => relinkInputRef.current?.click()}
+                className="px-4 py-2 rounded-full bg-gradient-to-r from-purple-600 to-pink-500 text-xs font-bold text-white shadow-lg cursor-pointer"
               >
                 Locate File
               </button>
               <button
                 type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onClose();
-                }}
-                className="px-4 py-2 rounded-full bg-white/10 text-xs font-semibold text-white/85"
+                onClick={onClose}
+                className="px-4 py-2 rounded-full bg-white/10 text-xs font-semibold text-white/85 cursor-pointer"
               >
                 Back
               </button>
             </div>
           </div>
-        )}
+        </div>
+      )}
 
-        {/* Decode Error Overlay */}
-        {decodeError && (
-          <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/80 px-6">
-            <div className="max-w-md rounded-2xl bg-zinc-900/95 border border-pink-500/30 p-5 text-center space-y-3">
-              <AlertCircle className="w-8 h-8 text-pink-400 mx-auto" />
-              <h4 className="text-sm font-bold text-white">Decoder Unavailable</h4>
-              <p className="text-xs text-white/70 leading-relaxed">{decodeError}</p>
+      {/* Decode Error Overlay */}
+      {decodeError && (
+        <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/85 px-6">
+          <div className="max-w-md rounded-2xl bg-zinc-900/95 border border-pink-500/30 p-5 text-center space-y-3">
+            <AlertCircle className="w-8 h-8 text-pink-400 mx-auto" />
+            <h4 className="text-sm font-bold text-white">Decoder Unavailable</h4>
+            <p className="text-xs text-white/70 leading-relaxed">{decodeError}</p>
+            <button
+              type="button"
+              onClick={onClose}
+              className="mt-1 px-4 py-2 rounded-full bg-white/10 hover:bg-white/20 text-xs font-semibold cursor-pointer"
+            >
+              Close Player
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Synchronized Subtitle Overlay */}
+      {activeCue && (
+        <div
+          className="pointer-events-none absolute left-4 right-4 flex justify-center z-20"
+          style={{ bottom: `${subStyle.bottomOffsetPct}%` }}
+        >
+          <div
+            className="px-3 py-1 rounded-lg text-center whitespace-pre-line font-semibold leading-snug max-w-[90%]"
+            style={{
+              fontSize: `${subStyle.fontSizePx}px`,
+              color: subStyle.color,
+              backgroundColor: `rgba(0, 0, 0, ${subStyle.bgOpacity})`,
+              textShadow: '0 1px 3px rgba(0,0,0,0.9)',
+            }}
+          >
+            {activeCue.text}
+          </div>
+        </div>
+      )}
+
+      {/* Gesture / Status HUD */}
+      {hudOverlay && (
+        <div className="pointer-events-none absolute inset-0 z-40 flex items-center justify-center">
+          <div className="rounded-2xl bg-black/78 backdrop-blur-md border border-white/15 px-5 py-3 flex flex-col items-center gap-2 min-w-[150px] shadow-2xl">
+            {hudOverlay.type === 'brightness' && <Sun className="w-5 h-5 text-amber-300" />}
+            {hudOverlay.type === 'volume' && <Volume2 className="w-5 h-5 text-pink-300" />}
+            {hudOverlay.type === 'skip-back' && <RotateCcw className="w-5 h-5 text-purple-300" />}
+            {hudOverlay.type === 'skip-fwd' && <RotateCw className="w-5 h-5 text-purple-300" />}
+            {hudOverlay.type === 'lock' && (
+              locked ? <Lock className="w-5 h-5 text-purple-300" /> : <Unlock className="w-5 h-5 text-pink-300" />
+            )}
+            <span className="text-xs font-bold tracking-wide text-white text-center">{hudOverlay.label}</span>
+            {typeof hudOverlay.pct === 'number' && (
+              <div className="w-28 h-1.5 rounded-full bg-white/20 overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-purple-500 to-pink-500"
+                  style={{ width: `${Math.max(0, Math.min(100, hudOverlay.pct))}%` }}
+                />
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Floating Unlock Button when Screen is Locked */}
+      {locked && unlockVisible && (
+        <button
+          type="button"
+          onClick={handleUnlock}
+          className="absolute top-[max(1.25rem,env(safe-area-inset-top))] left-5 z-50 px-4 py-2.5 rounded-full bg-black/80 hover:bg-purple-600/80 border border-purple-400/60 flex items-center gap-2 text-purple-100 text-xs font-bold backdrop-blur-md shadow-xl cursor-pointer transition"
+          aria-label="Unlock controls"
+        >
+          <Lock className="w-4 h-4 text-pink-400" />
+          <span>Unlock</span>
+        </button>
+      )}
+
+      {/* LAYER 2: Interactive Chrome (Top / Center / Bottom — OUTSIDE gesture stage!) */}
+      {!locked && controlsVisible && !decodeError && mediaUrl && (
+        <div className="pointer-events-none absolute inset-0 z-30 flex flex-col justify-between bg-gradient-to-b from-black/80 via-transparent to-black/85">
+          {/* Top Bar */}
+          <div className="pointer-events-auto flex items-center justify-between gap-2 px-3 sm:px-4 pt-[max(0.85rem,env(safe-area-inset-top))] pb-3">
+            <div className="flex items-center gap-2 min-w-0">
               <button
                 type="button"
                 onClick={onClose}
-                className="mt-1 px-4 py-2 rounded-full bg-white/10 hover:bg-white/20 text-xs font-semibold"
+                className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 active:scale-95 flex items-center justify-center shrink-0 cursor-pointer transition"
+                aria-label="Back"
               >
-                Close Player
+                <ArrowLeft className="w-5 h-5" />
               </button>
-            </div>
-          </div>
-        )}
-
-        {/* Synchronized Subtitle Overlay */}
-        {activeCue && (
-          <div
-            className="pointer-events-none absolute left-4 right-4 flex justify-center z-10"
-            style={{ bottom: `${subStyle.bottomOffsetPct}%` }}
-          >
-            <div
-              className="px-3 py-1 rounded-lg text-center whitespace-pre-line font-semibold leading-snug max-w-[90%]"
-              style={{
-                fontSize: `${subStyle.fontSizePx}px`,
-                color: subStyle.color,
-                backgroundColor: `rgba(0, 0, 0, ${subStyle.bgOpacity})`,
-                textShadow: '0 1px 3px rgba(0,0,0,0.9)',
-              }}
-            >
-              {activeCue.text}
-            </div>
-          </div>
-        )}
-
-        {/* Gesture HUD */}
-        {hudOverlay && (
-          <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center">
-            <div className="rounded-2xl bg-black/75 backdrop-blur-md border border-white/15 px-5 py-3 flex flex-col items-center gap-2 min-w-[140px]">
-              {hudOverlay.type === 'brightness' && <Sun className="w-5 h-5 text-amber-300" />}
-              {hudOverlay.type === 'volume' && <Volume2 className="w-5 h-5 text-pink-300" />}
-              {hudOverlay.type === 'skip-back' && <RotateCcw className="w-5 h-5 text-purple-300" />}
-              {hudOverlay.type === 'skip-fwd' && <RotateCw className="w-5 h-5 text-purple-300" />}
-              <span className="text-xs font-bold tracking-wide text-white">{hudOverlay.label}</span>
-              {typeof hudOverlay.pct === 'number' && (
-                <div className="w-28 h-1.5 rounded-full bg-white/20 overflow-hidden">
-                  <div
-                    className="h-full rounded-full bg-gradient-to-r from-purple-500 to-pink-500"
-                    style={{ width: `${Math.max(0, Math.min(100, hudOverlay.pct))}%` }}
-                  />
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* Minimal Lock Toggle when Locked */}
-        {locked && (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              setLocked(false);
-              resetHideTimer();
-            }}
-            className="absolute top-5 left-5 z-40 w-11 h-11 rounded-full bg-black/70 border border-purple-400/50 flex items-center justify-center text-purple-200 backdrop-blur-md"
-            aria-label="Unlock controls"
-          >
-            <Lock className="w-5 h-5" />
-          </button>
-        )}
-
-        {/* Controls Chrome */}
-        {!locked && controlsVisible && (
-          <div
-            className="pointer-events-none absolute inset-0 z-20 flex flex-col justify-between bg-gradient-to-b from-black/80 via-transparent to-black/85 transition-opacity"
-          >
-            {/* Top Bar */}
-            <div
-              className="pointer-events-auto flex items-center justify-between gap-2 px-4 pt-4 pb-3"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="flex items-center gap-2.5 min-w-0">
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center shrink-0"
-                  aria-label="Back"
-                >
-                  <ArrowLeft className="w-5 h-5" />
-                </button>
-                <div className="min-w-0">
-                  <h2 className="text-sm font-bold truncate leading-tight">{item.title}</h2>
-                  <p className="text-[11px] text-white/65 truncate">
-                    {resLabel ? `${resLabel} · ` : ''}
-                    {item.codecLabel} · {formatFileSize(item.size)}
-                    {sleepMinutesLeft ? ` · Sleep ${sleepMinutesLeft}m` : ''}
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => subInputRef.current?.click()}
-                  className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center"
-                  title="Load external subtitles (.srt, .vtt, .ass, .ssa)"
-                >
-                  <Subtitles className={`w-4 h-4 ${activeSubTrack ? 'text-pink-400' : 'text-white/85'}`} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveSheet((s) => (s === 'subtitles' ? 'none' : 'subtitles'))}
-                  className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center"
-                  title="Subtitle settings"
-                >
-                  <SlidersHorizontal className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={togglePip}
-                  className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center"
-                  title="Picture in Picture"
-                >
-                  <PictureInPicture2 className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLocked(true);
-                    setActiveSheet('none');
-                  }}
-                  className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center"
-                  title="Lock screen controls"
-                >
-                  <Unlock className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveSheet((s) => (s === 'settings' ? 'none' : 'settings'))}
-                  className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center"
-                  title="Player settings"
-                >
-                  <Settings className="w-4 h-4" />
-                </button>
+              <div className="min-w-0">
+                <h2 className="text-sm font-bold truncate leading-tight">{item.title}</h2>
+                <p className="text-[11px] text-white/65 truncate">
+                  {resLabel ? `${resLabel} · ` : ''}
+                  {item.codecLabel} · {formatFileSize(item.size)}
+                  {sleepMinutesLeft ? ` · Sleep ${sleepMinutesLeft}m` : ''}
+                </p>
               </div>
             </div>
 
-            {/* Center Transport Controls */}
-            {mediaUrl && !decodeError && (
-              <div
-                className="pointer-events-auto flex items-center justify-center gap-8"
-                onClick={(e) => e.stopPropagation()}
-              >
-                <button
-                  type="button"
-                  onClick={() => skipBy(-10)}
-                  className="w-12 h-12 rounded-full bg-black/45 border border-white/15 backdrop-blur-sm flex items-center justify-center hover:bg-white/15 transition"
-                  aria-label="Back 10 seconds"
-                >
-                  <RotateCcw className="w-5 h-5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={togglePlay}
-                  className="w-16 h-16 rounded-full bg-gradient-to-br from-purple-500 to-pink-500 flex items-center justify-center shadow-[0_0_30px_rgba(168,85,247,0.5)] hover:scale-105 transition"
-                  aria-label={isPlaying ? 'Pause' : 'Play'}
-                >
-                  {isPlaying ? <Pause className="w-7 h-7 fill-white" /> : <Play className="w-7 h-7 fill-white ml-0.5" />}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => skipBy(10)}
-                  className="w-12 h-12 rounded-full bg-black/45 border border-white/15 backdrop-blur-sm flex items-center justify-center hover:bg-white/15 transition"
-                  aria-label="Forward 10 seconds"
-                >
-                  <RotateCw className="w-5 h-5" />
-                </button>
-              </div>
-            )}
-
-            {/* Bottom Bar */}
-            <div
-              className="pointer-events-auto px-4 pb-5 pt-3 space-y-2.5"
-              onClick={(e) => e.stopPropagation()}
-            >
-              {/* Seek Bar */}
-              <div className="flex items-center gap-3">
-                <span className="text-[11px] font-mono text-white/80 w-11 text-right">
-                  {formatDurationClock(currentTime)}
-                </span>
-                <input
-                  type="range"
-                  min={0}
-                  max={duration || 1}
-                  step={0.1}
-                  value={Math.min(currentTime, duration || 1)}
-                  onChange={(e) => handleSeekChange(parseFloat(e.target.value))}
-                  className="flex-1 h-1.5 accent-pink-500 cursor-pointer"
-                />
-                <span className="text-[11px] font-mono text-white/65 w-11">
-                  {formatDurationClock(duration)}
-                </span>
-              </div>
-
-              {/* Bottom Actions */}
-              <div className="flex items-center justify-between gap-2 text-xs">
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setIsMuted((m) => !m)}
-                    className="px-2.5 py-1.5 rounded-full bg-white/10 hover:bg-white/20 flex items-center gap-1.5"
-                  >
-                    {isMuted || volume === 0 ? <VolumeX className="w-3.5 h-3.5 text-pink-400" /> : <Volume2 className="w-3.5 h-3.5" />}
-                    <span className="text-[11px] font-semibold">{isMuted ? 'Muted' : `${Math.round(volume * 100)}%`}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setActiveSheet((s) => (s === 'settings' ? 'none' : 'settings'))}
-                    className="px-2.5 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-[11px] font-semibold"
-                  >
-                    {speed}x
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const idx = ASPECT_OPTIONS.findIndex((a) => a.id === aspectMode);
-                      setAspectMode(ASPECT_OPTIONS[(idx + 1) % ASPECT_OPTIONS.length].id);
-                      resetHideTimer();
-                    }}
-                    className="px-2.5 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-[11px] font-semibold"
-                  >
-                    {ASPECT_OPTIONS.find((a) => a.id === aspectMode)?.label}
-                  </button>
-                  {audioTracks.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={() => setActiveSheet('tracks')}
-                      className="px-2.5 py-1.5 rounded-full bg-purple-500/25 border border-purple-400/40 text-[11px] font-semibold flex items-center gap-1"
-                    >
-                      <AudioLines className="w-3 h-3" />
-                      Tracks
-                    </button>
-                  )}
-                </div>
-
-                <div className="flex items-center gap-2">
-                  {onNext && (
-                    <button
-                      type="button"
-                      onClick={onNext}
-                      className="px-2.5 py-1.5 rounded-full bg-white/10 hover:bg-white/20 flex items-center gap-1 text-[11px] font-semibold"
-                    >
-                      Next <ChevronRight className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={toggleFullscreen}
-                    className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center"
-                    aria-label="Toggle fullscreen"
-                  >
-                    {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Settings Drawer */}
-        {activeSheet === 'settings' && (
-          <div
-            className="absolute right-0 top-0 bottom-0 z-40 w-[300px] max-w-[88vw] bg-zinc-950/95 backdrop-blur-xl border-l border-white/10 p-4 overflow-y-auto space-y-5"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold flex items-center gap-2">
-                <Settings className="w-4 h-4 text-purple-400" />
-                Video Settings
-              </h3>
+            <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
-                onClick={() => setActiveSheet('none')}
-                className="w-7 h-7 rounded-full bg-white/10 flex items-center justify-center"
+                onClick={() => subInputRef.current?.click()}
+                className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 active:scale-95 flex items-center justify-center cursor-pointer transition"
+                title="Load external subtitles (.srt, .vtt, .ass, .ssa)"
+                aria-label="Load external subtitles"
               >
-                <X className="w-4 h-4" />
+                <Subtitles className={`w-4 h-4 ${activeSubTrack ? 'text-pink-400' : 'text-white/90'}`} />
               </button>
-            </div>
-
-            {/* Playback Speed */}
-            <div className="space-y-2">
-              <span className="text-[11px] uppercase tracking-wider text-white/50 font-semibold">Playback Speed</span>
-              <div className="grid grid-cols-3 gap-1.5">
-                {SPEED_OPTIONS.map((sp) => (
-                  <button
-                    key={sp}
-                    type="button"
-                    onClick={() => setSpeed(sp)}
-                    className={`py-1.5 rounded-lg text-xs font-semibold transition ${
-                      speed === sp
-                        ? 'bg-gradient-to-r from-purple-600 to-pink-500 text-white'
-                        : 'bg-white/8 text-white/75 hover:bg-white/15'
-                    }`}
-                  >
-                    {sp}x
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Aspect Ratio */}
-            <div className="space-y-2">
-              <span className="text-[11px] uppercase tracking-wider text-white/50 font-semibold">Aspect Ratio</span>
-              <div className="grid grid-cols-2 gap-1.5">
-                {ASPECT_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => setAspectMode(opt.id)}
-                    className={`py-1.5 rounded-lg text-xs font-semibold transition ${
-                      aspectMode === opt.id
-                        ? 'bg-purple-600 text-white'
-                        : 'bg-white/8 text-white/75 hover:bg-white/15'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Zoom */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between text-xs">
-                <span className="flex items-center gap-1.5 text-white/75">
-                  <ZoomIn className="w-3.5 h-3.5 text-pink-400" /> Zoom
-                </span>
-                <span className="font-mono text-white">{zoom.toFixed(2)}x</span>
-              </div>
-              <input
-                type="range"
-                min={1}
-                max={2.5}
-                step={0.05}
-                value={zoom}
-                onChange={(e) => setZoom(parseFloat(e.target.value))}
-                className="w-full accent-purple-500"
-              />
-            </div>
-
-            {/* Brightness */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between text-xs">
-                <span className="flex items-center gap-1.5 text-white/75">
-                  <Sun className="w-3.5 h-3.5 text-amber-300" /> Brightness
-                </span>
-                <span className="font-mono text-white">{Math.round(((brightness - 0.35) / 1.05) * 100)}%</span>
-              </div>
-              <input
-                type="range"
-                min={0.35}
-                max={1.4}
-                step={0.02}
-                value={brightness}
-                onChange={(e) => setBrightness(parseFloat(e.target.value))}
-                className="w-full accent-amber-400"
-              />
-            </div>
-
-            {/* Background Audio Mode */}
-            <div className="flex items-center justify-between rounded-xl bg-white/6 border border-white/10 p-3">
-              <div className="flex items-center gap-2">
-                <Music className="w-4 h-4 text-purple-300" />
-                <div>
-                  <div className="text-xs font-semibold">Background Audio</div>
-                  <div className="text-[10px] text-white/50">Keep playing when tab hidden</div>
-                </div>
-              </div>
               <button
                 type="button"
-                onClick={() => setBackgroundAudio((b) => !b)}
-                className={`w-10 h-6 rounded-full p-0.5 transition ${backgroundAudio ? 'bg-pink-500' : 'bg-white/20'}`}
+                onClick={() => setActiveSheet((s) => (s === 'subtitles' ? 'none' : 'subtitles'))}
+                className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 active:scale-95 flex items-center justify-center cursor-pointer transition"
+                title="Subtitle settings"
+                aria-label="Subtitle settings"
               >
-                <div className={`w-5 h-5 rounded-full bg-white transition-transform ${backgroundAudio ? 'translate-x-4' : ''}`} />
+                <SlidersHorizontal className="w-4 h-4" />
               </button>
-            </div>
-
-            {/* Sleep Timer */}
-            <div className="space-y-2">
-              <span className="text-[11px] uppercase tracking-wider text-white/50 font-semibold flex items-center gap-1.5">
-                <Timer className="w-3.5 h-3.5" /> Sleep Timer
-              </span>
-              <div className="grid grid-cols-4 gap-1.5">
-                {[0, 15, 30, 60].map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    onClick={() => {
-                      setSleepEndAt(m === 0 ? null : Date.now() + m * 60000);
-                      showHud('resume', m === 0 ? 'Sleep timer off' : `Sleep timer: ${m}m`);
-                    }}
-                    className={`py-1.5 rounded-lg text-[11px] font-semibold ${
-                      (m === 0 && !sleepEndAt) ? 'bg-white/20 text-white' : 'bg-white/8 text-white/75 hover:bg-white/15'
-                    }`}
-                  >
-                    {m === 0 ? 'Off' : `${m}m`}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="text-[10px] text-white/45 leading-relaxed pt-1 border-t border-white/10">
-              Gestures: drag left side for brightness, right side for volume, horizontally to seek, double-tap left/right to skip ±10s.
+              <button
+                type="button"
+                onClick={() => void togglePip()}
+                className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 active:scale-95 flex items-center justify-center cursor-pointer transition"
+                title="Picture in Picture"
+                aria-label="Picture in Picture"
+              >
+                <PictureInPicture2 className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={handleLock}
+                className="w-9 h-9 rounded-full bg-white/10 hover:bg-purple-600/50 active:scale-95 flex items-center justify-center cursor-pointer transition"
+                title="Lock screen controls"
+                aria-label="Lock screen controls"
+              >
+                <Unlock className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveSheet((s) => (s === 'settings' ? 'none' : 'settings'))}
+                className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 active:scale-95 flex items-center justify-center cursor-pointer transition"
+                title="Player settings"
+                aria-label="Player settings"
+              >
+                <Settings className="w-4 h-4" />
+              </button>
             </div>
           </div>
-        )}
 
-        {/* Subtitles Drawer */}
-        {activeSheet === 'subtitles' && (
-          <div
-            className="absolute right-0 top-0 bottom-0 z-40 w-[310px] max-w-[90vw] bg-zinc-950/95 backdrop-blur-xl border-l border-white/10 p-4 overflow-y-auto space-y-4"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold flex items-center gap-2">
-                <Subtitles className="w-4 h-4 text-pink-400" />
-                Subtitles (SRT / VTT / ASS)
-              </h3>
-              <button
-                type="button"
-                onClick={() => setActiveSheet('none')}
-                className="w-7 h-7 rounded-full bg-white/10 flex items-center justify-center"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
+          {/* Center Transport Controls */}
+          <div className="pointer-events-auto self-center flex items-center justify-center gap-7 sm:gap-9">
             <button
               type="button"
-              onClick={() => subInputRef.current?.click()}
-              className="w-full py-2.5 rounded-xl bg-gradient-to-r from-purple-600/80 to-pink-500/80 hover:from-purple-600 hover:to-pink-500 text-xs font-bold flex items-center justify-center gap-2"
+              onClick={() => skipBy(-10)}
+              className="w-12 h-12 rounded-full bg-black/50 border border-white/15 backdrop-blur-sm flex items-center justify-center hover:bg-white/15 active:scale-95 cursor-pointer transition"
+              aria-label="Back 10 seconds"
             >
-              <Upload className="w-4 h-4" /> Attach Subtitle File
+              <RotateCcw className="w-5 h-5" />
             </button>
+            <button
+              type="button"
+              onClick={togglePlay}
+              className="w-16 h-16 rounded-full bg-gradient-to-br from-purple-500 to-pink-500 flex items-center justify-center shadow-[0_0_30px_rgba(168,85,247,0.5)] hover:scale-105 active:scale-95 cursor-pointer transition"
+              aria-label={isPlaying ? 'Pause' : 'Play'}
+            >
+              {isPlaying ? <Pause className="w-7 h-7 fill-white" /> : <Play className="w-7 h-7 fill-white ml-0.5" />}
+            </button>
+            <button
+              type="button"
+              onClick={() => skipBy(10)}
+              className="w-12 h-12 rounded-full bg-black/50 border border-white/15 backdrop-blur-sm flex items-center justify-center hover:bg-white/15 active:scale-95 cursor-pointer transition"
+              aria-label="Forward 10 seconds"
+            >
+              <RotateCw className="w-5 h-5" />
+            </button>
+          </div>
 
-            <div className="flex items-center justify-between rounded-xl bg-white/6 px-3 py-2">
-              <span className="text-xs font-semibold">Show Subtitles</span>
-              <button
-                type="button"
-                onClick={() => setSubStyle((s) => ({ ...s, enabled: !s.enabled }))}
-                className={`w-10 h-6 rounded-full p-0.5 transition ${subStyle.enabled ? 'bg-pink-500' : 'bg-white/20'}`}
-              >
-                <div className={`w-5 h-5 rounded-full bg-white transition-transform ${subStyle.enabled ? 'translate-x-4' : ''}`} />
-              </button>
-            </div>
-
-            {subtitleTracks.length > 0 && (
-              <div className="space-y-1.5">
-                <span className="text-[11px] uppercase tracking-wider text-white/50 font-semibold">Loaded Tracks</span>
-                {subtitleTracks.map((tr) => (
-                  <button
-                    key={tr.id}
-                    type="button"
-                    onClick={() => setActiveSubTrackId(tr.id)}
-                    className={`w-full text-left px-3 py-2 rounded-lg text-xs flex items-center justify-between ${
-                      activeSubTrackId === tr.id ? 'bg-purple-600/35 border border-purple-400/50' : 'bg-white/6'
-                    }`}
-                  >
-                    <span className="truncate">{tr.name}</span>
-                    <span className="text-[10px] text-white/60 ml-2 uppercase">{tr.format}</span>
-                  </button>
-                ))}
-              </div>
-            )}
-
-            {/* Delay */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-xs">
-                <span className="text-white/75">Sync Delay</span>
-                <span className="font-mono">{subStyle.delaySec > 0 ? `+${subStyle.delaySec.toFixed(1)}` : subStyle.delaySec.toFixed(1)}s</span>
-              </div>
-              <input
-                type="range"
-                min={-10}
-                max={10}
-                step={0.1}
-                value={subStyle.delaySec}
-                onChange={(e) => setSubStyle((s) => ({ ...s, delaySec: parseFloat(e.target.value) }))}
-                className="w-full accent-pink-500"
-              />
-            </div>
-
-            {/* Font Size */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-xs">
-                <span className="text-white/75">Font Size</span>
-                <span className="font-mono">{subStyle.fontSizePx}px</span>
-              </div>
-              <input
-                type="range"
-                min={12}
-                max={34}
-                step={1}
-                value={subStyle.fontSizePx}
-                onChange={(e) => setSubStyle((s) => ({ ...s, fontSizePx: parseInt(e.target.value, 10) }))}
-                className="w-full accent-purple-500"
-              />
-            </div>
-
-            {/* Background Opacity */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-xs">
-                <span className="text-white/75">Background Opacity</span>
-                <span className="font-mono">{Math.round(subStyle.bgOpacity * 100)}%</span>
-              </div>
+          {/* Bottom Bar */}
+          <div className="pointer-events-auto px-3 sm:px-4 pb-[max(1.1rem,env(safe-area-inset-bottom))] pt-3 space-y-2.5">
+            {/* Seek Bar */}
+            <div className="flex items-center gap-3">
+              <span className="text-[11px] font-mono text-white/85 w-11 text-right tabular-nums">
+                {formatDurationClock(currentTime)}
+              </span>
               <input
                 type="range"
                 min={0}
-                max={0.95}
-                step={0.05}
-                value={subStyle.bgOpacity}
-                onChange={(e) => setSubStyle((s) => ({ ...s, bgOpacity: parseFloat(e.target.value) }))}
-                className="w-full accent-purple-500"
+                max={duration || 1}
+                step={0.1}
+                value={Math.min(currentTime, duration || 1)}
+                onPointerDown={() => {
+                  isSeekingRef.current = true;
+                  clearHideTimer();
+                }}
+                onPointerUp={() => {
+                  isSeekingRef.current = false;
+                  scheduleHideControls();
+                }}
+                onChange={(e) => handleSeekChange(parseFloat(e.target.value))}
+                className="flex-1 h-2 accent-pink-500 cursor-pointer"
+                aria-label="Seek video"
               />
+              <span className="text-[11px] font-mono text-white/65 w-11 tabular-nums">
+                {formatDurationClock(duration)}
+              </span>
             </div>
 
-            {/* Vertical Position */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-xs">
-                <span className="text-white/75">Bottom Position</span>
-                <span className="font-mono">{subStyle.bottomOffsetPct}%</span>
-              </div>
-              <input
-                type="range"
-                min={4}
-                max={45}
-                step={1}
-                value={subStyle.bottomOffsetPct}
-                onChange={(e) => setSubStyle((s) => ({ ...s, bottomOffsetPct: parseInt(e.target.value, 10) }))}
-                className="w-full accent-pink-500"
-              />
-            </div>
+            {/* Bottom Action Buttons */}
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsMuted((m) => {
+                      const next = !m;
+                      showHud('volume', next ? 'Muted' : `Volume ${Math.round(volume * 100)}%`);
+                      return next;
+                    });
+                    scheduleHideControls();
+                  }}
+                  className="px-2.5 py-1.5 rounded-full bg-white/10 hover:bg-white/20 active:scale-95 flex items-center gap-1.5 cursor-pointer transition"
+                  aria-label="Toggle mute"
+                >
+                  {isMuted || volume === 0 ? (
+                    <VolumeX className="w-3.5 h-3.5 text-pink-400" />
+                  ) : (
+                    <Volume2 className="w-3.5 h-3.5" />
+                  )}
+                  <span className="text-[11px] font-semibold tabular-nums">
+                    {isMuted ? 'Muted' : `${Math.round(volume * 100)}%`}
+                  </span>
+                </button>
 
-            {/* Color */}
-            <div className="space-y-2">
-              <span className="text-[11px] uppercase tracking-wider text-white/50 font-semibold">Text Color</span>
-              <div className="flex items-center gap-2.5">
-                {SUB_COLORS.map((hex) => (
+                <button
+                  type="button"
+                  onClick={() => setActiveSheet((s) => (s === 'settings' ? 'none' : 'settings'))}
+                  className="px-2.5 py-1.5 rounded-full bg-white/10 hover:bg-white/20 active:scale-95 text-[11px] font-semibold cursor-pointer transition"
+                  aria-label="Playback speed"
+                >
+                  {speed}x
+                </button>
+
+                <button
+                  type="button"
+                  onClick={cycleAspectRatio}
+                  className="px-2.5 py-1.5 rounded-full bg-purple-600/35 hover:bg-purple-600/55 border border-purple-400/40 active:scale-95 text-[11px] font-semibold cursor-pointer transition"
+                  title={`Current: ${currentAspectOption.label} (tap to cycle)`}
+                  aria-label="Cycle screen fit and aspect ratio"
+                >
+                  {currentAspectOption.shortLabel}
+                </button>
+
+                {audioTracks.length > 1 && (
                   <button
-                    key={hex}
                     type="button"
-                    onClick={() => setSubStyle((s) => ({ ...s, color: hex }))}
-                    className={`w-7 h-7 rounded-full border-2 transition ${
-                      subStyle.color === hex ? 'border-pink-400 scale-110' : 'border-white/25'
-                    }`}
-                    style={{ backgroundColor: hex }}
-                    aria-label={`Subtitle color ${hex}`}
-                  />
-                ))}
+                    onClick={() => setActiveSheet('tracks')}
+                    className="px-2.5 py-1.5 rounded-full bg-purple-500/25 border border-purple-400/40 text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+                  >
+                    <AudioLines className="w-3 h-3" />
+                    Tracks
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                {onNext && (
+                  <button
+                    type="button"
+                    onClick={onNext}
+                    className="px-2.5 py-1.5 rounded-full bg-white/10 hover:bg-white/20 active:scale-95 flex items-center gap-1 text-[11px] font-semibold cursor-pointer transition"
+                  >
+                    Next <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void toggleFullscreen()}
+                  className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 active:scale-95 flex items-center justify-center cursor-pointer transition"
+                  aria-label="Toggle fullscreen"
+                >
+                  {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+                </button>
               </div>
             </div>
           </div>
-        )}
+        </div>
+      )}
 
-        {/* Audio Tracks Drawer */}
-        {activeSheet === 'tracks' && (
-          <div
-            className="absolute right-0 top-0 bottom-0 z-40 w-[280px] max-w-[85vw] bg-zinc-950/95 backdrop-blur-xl border-l border-white/10 p-4 space-y-3"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold flex items-center gap-2">
-                <AudioLines className="w-4 h-4 text-purple-400" />
-                Audio Tracks
-              </h3>
-              <button
-                type="button"
-                onClick={() => setActiveSheet('none')}
-                className="w-7 h-7 rounded-full bg-white/10 flex items-center justify-center"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            {audioTracks.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => selectEmbeddedAudioTrack(t.id)}
-                className={`w-full text-left px-3 py-2.5 rounded-xl text-xs font-semibold ${
-                  t.enabled ? 'bg-purple-600/35 border border-purple-400/50 text-white' : 'bg-white/6 text-white/75'
-                }`}
-              >
-                {t.label} {t.language ? `(${t.language.toUpperCase()})` : ''}
-              </button>
-            ))}
+      {/* LAYER 4: Settings Drawer (SIBLING of gesture stage — scrolling & sliders work smoothly!) */}
+      {activeSheet === 'settings' && (
+        <div className="absolute right-0 top-0 bottom-0 z-50 w-[305px] max-w-[90vw] bg-zinc-950/96 backdrop-blur-xl border-l border-white/10 p-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1.25rem,env(safe-area-inset-bottom))] overflow-y-auto space-y-5 shadow-2xl">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-bold flex items-center gap-2">
+              <Settings className="w-4 h-4 text-purple-400" />
+              Video Settings
+            </h3>
+            <button
+              type="button"
+              onClick={() => setActiveSheet('none')}
+              className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer"
+              aria-label="Close settings"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
-        )}
-      </div>
+
+          {/* Aspect Ratio / Screen Fit */}
+          <div className="space-y-2">
+            <span className="text-[11px] uppercase tracking-wider text-white/50 font-semibold">
+              Screen Fit / Aspect Ratio
+            </span>
+            <div className="grid grid-cols-2 gap-1.5">
+              {ASPECT_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => selectAspectRatio(opt.id)}
+                  className={`py-2 px-2 rounded-lg text-xs font-semibold cursor-pointer transition ${
+                    aspectMode === opt.id
+                      ? 'bg-gradient-to-r from-purple-600 to-pink-500 text-white'
+                      : 'bg-white/8 text-white/75 hover:bg-white/15'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Zoom */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between text-xs">
+              <span className="flex items-center gap-1.5 text-white/75">
+                <ZoomIn className="w-3.5 h-3.5 text-pink-400" /> Zoom
+              </span>
+              <div className="flex items-center gap-2">
+                <span className="font-mono text-white">{zoom.toFixed(2)}x</span>
+                {zoom !== 1 && (
+                  <button
+                    type="button"
+                    onClick={() => setZoom(1)}
+                    className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[10px] font-semibold cursor-pointer"
+                  >
+                    Reset
+                  </button>
+                )}
+              </div>
+            </div>
+            <input
+              type="range"
+              min={1}
+              max={2.5}
+              step={0.05}
+              value={zoom}
+              onChange={(e) => setZoom(parseFloat(e.target.value))}
+              className="w-full accent-purple-500 cursor-pointer"
+            />
+          </div>
+
+          {/* Playback Speed */}
+          <div className="space-y-2">
+            <span className="text-[11px] uppercase tracking-wider text-white/50 font-semibold">
+              Playback Speed
+            </span>
+            <div className="grid grid-cols-3 gap-1.5">
+              {SPEED_OPTIONS.map((sp) => (
+                <button
+                  key={sp}
+                  type="button"
+                  onClick={() => {
+                    setSpeed(sp);
+                    showHud('info', `Speed: ${sp}x`);
+                  }}
+                  className={`py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition ${
+                    speed === sp
+                      ? 'bg-gradient-to-r from-purple-600 to-pink-500 text-white'
+                      : 'bg-white/8 text-white/75 hover:bg-white/15'
+                  }`}
+                >
+                  {sp}x
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Brightness */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between text-xs">
+              <span className="flex items-center gap-1.5 text-white/75">
+                <Sun className="w-3.5 h-3.5 text-amber-300" /> Brightness
+              </span>
+              <div className="flex items-center gap-2">
+                <span className="font-mono text-white">
+                  {Math.round(((brightness - 0.35) / 1.05) * 100)}%
+                </span>
+                {brightness !== 1 && (
+                  <button
+                    type="button"
+                    onClick={() => setBrightness(1)}
+                    className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[10px] font-semibold cursor-pointer"
+                  >
+                    Reset
+                  </button>
+                )}
+              </div>
+            </div>
+            <input
+              type="range"
+              min={0.35}
+              max={1.4}
+              step={0.02}
+              value={brightness}
+              onChange={(e) => setBrightness(parseFloat(e.target.value))}
+              className="w-full accent-amber-400 cursor-pointer"
+            />
+          </div>
+
+          {/* Background Audio Mode */}
+          <div className="flex items-center justify-between rounded-xl bg-white/6 border border-white/10 p-3">
+            <div className="flex items-center gap-2">
+              <Music className="w-4 h-4 text-purple-300" />
+              <div>
+                <div className="text-xs font-semibold">Background Audio</div>
+                <div className="text-[10px] text-white/50">Keep playing when tab hidden</div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setBackgroundAudio((b) => !b)}
+              className={`w-10 h-6 rounded-full p-0.5 cursor-pointer transition ${
+                backgroundAudio ? 'bg-pink-500' : 'bg-white/20'
+              }`}
+              aria-label="Toggle background audio"
+            >
+              <div
+                className={`w-5 h-5 rounded-full bg-white transition-transform ${
+                  backgroundAudio ? 'translate-x-4' : ''
+                }`}
+              />
+            </button>
+          </div>
+
+          {/* Sleep Timer */}
+          <div className="space-y-2">
+            <span className="text-[11px] uppercase tracking-wider text-white/50 font-semibold flex items-center gap-1.5">
+              <Timer className="w-3.5 h-3.5" /> Sleep Timer
+            </span>
+            <div className="grid grid-cols-4 gap-1.5">
+              {[0, 15, 30, 60].map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => {
+                    setSleepEndAt(m === 0 ? null : Date.now() + m * 60000);
+                    showHud('info', m === 0 ? 'Sleep timer off' : `Sleep timer: ${m}m`);
+                  }}
+                  className={`py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer ${
+                    m === 0 && !sleepEndAt
+                      ? 'bg-purple-600 text-white'
+                      : 'bg-white/8 text-white/75 hover:bg-white/15'
+                  }`}
+                >
+                  {m === 0 ? 'Off' : `${m}m`}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="text-[10px] text-white/45 leading-relaxed pt-2 border-t border-white/10">
+            Gestures: drag left side for brightness, right side for volume, horizontally to seek, double-tap left/right to skip ±10s. Keys: Space, Arrows, F, L, M.
+          </div>
+        </div>
+      )}
+
+      {/* Subtitles Drawer */}
+      {activeSheet === 'subtitles' && (
+        <div className="absolute right-0 top-0 bottom-0 z-50 w-[310px] max-w-[90vw] bg-zinc-950/96 backdrop-blur-xl border-l border-white/10 p-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1.25rem,env(safe-area-inset-bottom))] overflow-y-auto space-y-4 shadow-2xl">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-bold flex items-center gap-2">
+              <Subtitles className="w-4 h-4 text-pink-400" />
+              Subtitles (SRT / VTT / ASS)
+            </h3>
+            <button
+              type="button"
+              onClick={() => setActiveSheet('none')}
+              className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer"
+              aria-label="Close subtitles"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => subInputRef.current?.click()}
+            className="w-full py-2.5 rounded-xl bg-gradient-to-r from-purple-600/85 to-pink-500/85 hover:from-purple-600 hover:to-pink-500 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
+          >
+            <Upload className="w-4 h-4" /> Attach Subtitle File
+          </button>
+
+          <div className="flex items-center justify-between rounded-xl bg-white/6 px-3 py-2">
+            <span className="text-xs font-semibold">Show Subtitles</span>
+            <button
+              type="button"
+              onClick={() => setSubStyle((s) => ({ ...s, enabled: !s.enabled }))}
+              className={`w-10 h-6 rounded-full p-0.5 cursor-pointer transition ${
+                subStyle.enabled ? 'bg-pink-500' : 'bg-white/20'
+              }`}
+              aria-label="Toggle subtitles"
+            >
+              <div
+                className={`w-5 h-5 rounded-full bg-white transition-transform ${
+                  subStyle.enabled ? 'translate-x-4' : ''
+                }`}
+              />
+            </button>
+          </div>
+
+          {subtitleTracks.length > 0 && (
+            <div className="space-y-1.5">
+              <span className="text-[11px] uppercase tracking-wider text-white/50 font-semibold">
+                Loaded Tracks
+              </span>
+              {subtitleTracks.map((tr) => (
+                <button
+                  key={tr.id}
+                  type="button"
+                  onClick={() => setActiveSubTrackId(tr.id)}
+                  className={`w-full text-left px-3 py-2 rounded-lg text-xs flex items-center justify-between cursor-pointer ${
+                    activeSubTrackId === tr.id
+                      ? 'bg-purple-600/35 border border-purple-400/50'
+                      : 'bg-white/6'
+                  }`}
+                >
+                  <span className="truncate">{tr.name}</span>
+                  <span className="text-[10px] text-white/60 ml-2 uppercase">{tr.format}</span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* Delay */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-xs">
+              <span className="text-white/75">Sync Delay</span>
+              <span className="font-mono">
+                {subStyle.delaySec > 0 ? `+${subStyle.delaySec.toFixed(1)}` : subStyle.delaySec.toFixed(1)}s
+              </span>
+            </div>
+            <input
+              type="range"
+              min={-10}
+              max={10}
+              step={0.1}
+              value={subStyle.delaySec}
+              onChange={(e) => setSubStyle((s) => ({ ...s, delaySec: parseFloat(e.target.value) }))}
+              className="w-full accent-pink-500 cursor-pointer"
+            />
+          </div>
+
+          {/* Font Size */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-xs">
+              <span className="text-white/75">Font Size</span>
+              <span className="font-mono">{subStyle.fontSizePx}px</span>
+            </div>
+            <input
+              type="range"
+              min={12}
+              max={34}
+              step={1}
+              value={subStyle.fontSizePx}
+              onChange={(e) => setSubStyle((s) => ({ ...s, fontSizePx: parseInt(e.target.value, 10) }))}
+              className="w-full accent-purple-500 cursor-pointer"
+            />
+          </div>
+
+          {/* Background Opacity */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-xs">
+              <span className="text-white/75">Background Opacity</span>
+              <span className="font-mono">{Math.round(subStyle.bgOpacity * 100)}%</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={0.95}
+              step={0.05}
+              value={subStyle.bgOpacity}
+              onChange={(e) => setSubStyle((s) => ({ ...s, bgOpacity: parseFloat(e.target.value) }))}
+              className="w-full accent-purple-500 cursor-pointer"
+            />
+          </div>
+
+          {/* Vertical Position */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-xs">
+              <span className="text-white/75">Bottom Position</span>
+              <span className="font-mono">{subStyle.bottomOffsetPct}%</span>
+            </div>
+            <input
+              type="range"
+              min={4}
+              max={45}
+              step={1}
+              value={subStyle.bottomOffsetPct}
+              onChange={(e) => setSubStyle((s) => ({ ...s, bottomOffsetPct: parseInt(e.target.value, 10) }))}
+              className="w-full accent-pink-500 cursor-pointer"
+            />
+          </div>
+
+          {/* Color */}
+          <div className="space-y-2">
+            <span className="text-[11px] uppercase tracking-wider text-white/50 font-semibold">
+              Text Color
+            </span>
+            <div className="flex items-center gap-2.5">
+              {SUB_COLORS.map((hex) => (
+                <button
+                  key={hex}
+                  type="button"
+                  onClick={() => setSubStyle((s) => ({ ...s, color: hex }))}
+                  className={`w-7 h-7 rounded-full border-2 cursor-pointer transition ${
+                    subStyle.color === hex ? 'border-pink-400 scale-110' : 'border-white/25'
+                  }`}
+                  style={{ backgroundColor: hex }}
+                  aria-label={`Subtitle color ${hex}`}
+                />
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Audio Tracks Drawer */}
+      {activeSheet === 'tracks' && (
+        <div className="absolute right-0 top-0 bottom-0 z-50 w-[280px] max-w-[85vw] bg-zinc-950/96 backdrop-blur-xl border-l border-white/10 p-4 pt-[max(1rem,env(safe-area-inset-top))] space-y-3 shadow-2xl">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-bold flex items-center gap-2">
+              <AudioLines className="w-4 h-4 text-purple-400" />
+              Audio Tracks
+            </h3>
+            <button
+              type="button"
+              onClick={() => setActiveSheet('none')}
+              className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer"
+              aria-label="Close audio tracks"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          {audioTracks.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => selectEmbeddedAudioTrack(t.id)}
+              className={`w-full text-left px-3 py-2.5 rounded-xl text-xs font-semibold cursor-pointer ${
+                t.enabled
+                  ? 'bg-purple-600/35 border border-purple-400/50 text-white'
+                  : 'bg-white/6 text-white/75'
+              }`}
+            >
+              {t.label} {t.language ? `(${t.language.toUpperCase()})` : ''}
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 };

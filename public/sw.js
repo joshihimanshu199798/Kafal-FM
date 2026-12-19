@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kafal-fm-cache-v29';
+const CACHE_NAME = 'kafal-fm-cache-v30';
 const MEDIA_ART_CACHE = 'kafal-fm-media-art-v2';
 const PLAYBACK_CHANNEL_NAME = 'kafal-fm-playback-sw';
 

@@ -103,6 +103,7 @@ export interface ArtistProfile {
   roleTitle: string;
   bio: string;
   photoVideoId: string;
+  photoUrl?: string;
   monogram: string;
   searchKeywords: string[];
   channelUrl?: string;

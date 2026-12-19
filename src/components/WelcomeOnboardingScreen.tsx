@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { ArrowRight, Mountain } from 'lucide-react';
 import { ArtistProfile } from '../data/tracks';
 import {
@@ -17,7 +17,8 @@ interface WelcomeOnboardingScreenProps {
   allArtists?: ArtistProfile[];
   onComplete: (
     selectedLanguages: LanguageId[],
-    selectedArtists: string[]
+    selectedArtists: string[],
+    addedCustomArtists?: ArtistProfile[]
   ) => void;
 }
 
@@ -36,6 +37,22 @@ export const WelcomeOnboardingScreen: React.FC<
   const [draftArtists, setDraftArtists] = useState<string[]>(
     initialSelectedArtists
   );
+  const [draftCustomArtists, setDraftCustomArtists] = useState<ArtistProfile[]>(
+    []
+  );
+
+  // Merge catalog artists with any live-searched custom artists added during onboarding
+  const mergedArtists = useMemo(() => {
+    if (draftCustomArtists.length === 0) return allArtists;
+    const map = new Map<string, ArtistProfile>();
+    for (const a of allArtists) {
+      if (a?.id) map.set(a.id, a);
+    }
+    for (const a of draftCustomArtists) {
+      if (a?.id && !map.has(a.id)) map.set(a.id, a);
+    }
+    return Array.from(map.values());
+  }, [allArtists, draftCustomArtists]);
 
   const pruneArtistsForLanguages = (
     artistIds: string[],
@@ -43,12 +60,14 @@ export const WelcomeOnboardingScreen: React.FC<
   ): string[] => {
     if (!artistIds.length || !languages.length) return [];
     const byId = new Map<string, ArtistProfile>();
-    for (const artist of allArtists) {
+    for (const artist of mergedArtists) {
       if (artist?.id) byId.set(artist.id, artist);
     }
+    const customIdSet = new Set(draftCustomArtists.map((a) => a.id));
     return Array.from(
       new Set(
         artistIds.filter((id) => {
+          if (customIdSet.has(id)) return true;
           const profile = byId.get(id);
           return (
             !!profile && artistMatchesSelectedLanguages(profile, languages)
@@ -67,25 +86,30 @@ export const WelcomeOnboardingScreen: React.FC<
   const canContinue = selectedCount > 0;
 
   if (step === 'artists') {
-    const validDraftArtists = pruneArtistsForLanguages(
-      draftArtists,
-      draftLanguages
-    );
     return (
       <ArtistSelectionScreen
         variant="onboarding"
         selectedLanguages={draftLanguages}
         customLanguages={customLanguages}
-        allArtists={allArtists}
-        initialSelectedArtists={validDraftArtists}
+        allArtists={mergedArtists}
+        initialSelectedArtists={draftArtists}
         onBack={() => setStep('languages')}
-        onConfirm={(pickedArtists) => {
-          const strictPicked = pruneArtistsForLanguages(
-            pickedArtists,
-            draftLanguages
+        onConfirm={(pickedArtists, addedCustomArtists = []) => {
+          // Keep every artist the user explicitly picked (including cross-language & live-searched artists)
+          const uniquePicked = Array.from(new Set(pickedArtists));
+          const mergedCustomMap = new Map<string, ArtistProfile>();
+          for (const a of draftCustomArtists) {
+            if (a?.id) mergedCustomMap.set(a.id, a);
+          }
+          for (const a of addedCustomArtists) {
+            if (a?.id) mergedCustomMap.set(a.id, a);
+          }
+          const finalCustomArtists = Array.from(mergedCustomMap.values()).filter(
+            (a) => uniquePicked.includes(a.id)
           );
-          setDraftArtists(strictPicked);
-          onComplete(draftLanguages, strictPicked);
+          setDraftCustomArtists(finalCustomArtists);
+          setDraftArtists(uniquePicked);
+          onComplete(draftLanguages, uniquePicked, finalCustomArtists);
         }}
       />
     );

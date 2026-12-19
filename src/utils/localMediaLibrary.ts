@@ -451,6 +451,7 @@ export async function importLocalMediaFiles(
   options?: {
     fallbackFolder?: string;
     onProgress?: (progress: ImportProgress) => void;
+    shouldCancel?: () => boolean;
   }
 ): Promise<{
   items: LocalMediaItem[];
@@ -458,6 +459,7 @@ export async function importLocalMediaFiles(
   importedCount: number;
   relinkedCount: number;
   skippedCount: number;
+  canceled: boolean;
 }> {
   const files = Array.from(fileList);
   const existingMap = new Map(existingItems.map((i) => [i.id, i]));
@@ -465,8 +467,13 @@ export async function importLocalMediaFiles(
   let importedCount = 0;
   let relinkedCount = 0;
   let skippedCount = 0;
+  let canceled = false;
 
   for (let idx = 0; idx < files.length; idx++) {
+    if (options?.shouldCancel?.()) {
+      canceled = true;
+      break;
+    }
     const file = files[idx];
     options?.onProgress?.({ done: idx, total: files.length, currentName: file.name });
 
@@ -547,6 +554,7 @@ export async function importLocalMediaFiles(
     importedCount,
     relinkedCount,
     skippedCount,
+    canceled,
   };
 }
 

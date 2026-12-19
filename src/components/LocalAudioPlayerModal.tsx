@@ -6,6 +6,7 @@ import {
   Disc3,
   Heart,
   ListMusic,
+  Loader2,
   Mic2,
   Pause,
   Pencil,
@@ -19,10 +20,13 @@ import {
   SkipForward,
   Sliders,
   Speaker,
+  Sparkles,
   Timer,
   Upload,
   X,
 } from 'lucide-react';
+import { Track } from '../data/tracks';
+import { fetchTrackLyrics } from '../services/lyricsService';
 import {
   LocalMediaItem,
   formatDurationClock,
@@ -106,6 +110,10 @@ export const LocalAudioPlayerModal: React.FC<LocalAudioPlayerModalProps> = ({
   const [editArtist, setEditArtist] = useState(item?.artist || '');
   const [editAlbum, setEditAlbum] = useState(item?.album || '');
 
+  // Live online synced lyrics search state
+  const [lyricsLoading, setLyricsLoading] = useState(false);
+  const [lyricsStatus, setLyricsStatus] = useState<string | null>(null);
+
   const mediaUrl = useMemo(() => (item ? getSessionPlaybackUrl(item) : null), [item]);
 
   useEffect(() => {
@@ -113,6 +121,8 @@ export const LocalAudioPlayerModal: React.FC<LocalAudioPlayerModalProps> = ({
     setEditTitle(item.title);
     setEditArtist(item.artist);
     setEditAlbum(item.album);
+    setLyricsStatus(null);
+    setLyricsLoading(false);
     setDuration(item.durationSec || 0);
     setCurrentTime(0);
     setPointA(null);
@@ -818,18 +828,97 @@ export const LocalAudioPlayerModal: React.FC<LocalAudioPlayerModalProps> = ({
 
         {tab === 'lyrics' && (
           <div className="max-w-md w-full mx-auto flex-1 flex flex-col gap-3 pb-6">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
               <h3 className="text-sm font-bold flex items-center gap-2">
                 <Mic2 className="w-4 h-4 text-pink-400" /> Lyrics
               </h3>
-              <button
-                type="button"
-                onClick={() => lyricsInputRef.current?.click()}
-                className="px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-[11px] font-semibold flex items-center gap-1"
-              >
-                <Upload className="w-3 h-3" /> Load .lrc / .txt
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={lyricsLoading}
+                  onClick={async () => {
+                    if (!item) return;
+                    setLyricsLoading(true);
+                    setLyricsStatus(null);
+                    try {
+                      const cleanArtist =
+                        item.artist &&
+                        !/^(unknown artist|local audio|various)$/i.test(item.artist.trim())
+                          ? item.artist.trim()
+                          : '';
+                      const trackShell = {
+                        id: `local-${item.id}`,
+                        title: item.title,
+                        devanagariTitle: item.title,
+                        artist: cleanArtist,
+                        artistId: '',
+                        albumId: '',
+                        albumTitle: item.album || '',
+                        releaseYear: '',
+                        valley: '',
+                        era: 'contemporary' as Track['era'],
+                        region: 'hindi' as Track['region'],
+                        folkForm: '',
+                        instruments: [],
+                        youtubeId: '',
+                        durationSeconds: Math.round(duration || item.durationSec || 0),
+                        moods: [],
+                        culturalNote: '',
+                        lyrics: { devanagari: [], roman: [], meaning: '' },
+                      } as unknown as Track;
+
+                      const payload = await fetchTrackLyrics(trackShell, {
+                        forceRefresh: true,
+                      });
+
+                      if (payload.syncedLines && payload.syncedLines.length > 0) {
+                        const lrcText = payload.syncedLines
+                          .map((line) => {
+                            const mins = Math.floor(line.timeSec / 60);
+                            const secs = line.timeSec - mins * 60;
+                            const mm = String(mins).padStart(2, '0');
+                            const ss = secs.toFixed(2).padStart(5, '0');
+                            return `[${mm}:${ss}] ${line.text}`;
+                          })
+                          .join('\n');
+                        onUpdateMeta(item.id, { lyrics: lrcText });
+                        setLyricsStatus(`Saved ${payload.syncedLines.length} synced lines offline.`);
+                      } else if (payload.plainLines && payload.plainLines.length > 0) {
+                        onUpdateMeta(item.id, { lyrics: payload.plainLines.join('\n') });
+                        setLyricsStatus('Saved lyrics offline.');
+                      } else {
+                        setLyricsStatus('No lyrics found online. Try editing title/artist or load an .lrc file.');
+                      }
+                    } catch {
+                      setLyricsStatus('Could not reach lyrics service right now.');
+                    } finally {
+                      setLyricsLoading(false);
+                    }
+                  }}
+                  className="px-3 py-1.5 rounded-full bg-gradient-to-r from-purple-600 to-pink-500 text-white text-[11px] font-bold flex items-center gap-1 disabled:opacity-60 cursor-pointer"
+                >
+                  {lyricsLoading ? (
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                  ) : (
+                    <Sparkles className="w-3 h-3" />
+                  )}
+                  <span>{lyricsLoading ? 'Searching...' : 'Find Lyrics'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => lyricsInputRef.current?.click()}
+                  className="px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+                >
+                  <Upload className="w-3 h-3" /> Load .lrc
+                </button>
+              </div>
             </div>
+
+            {lyricsStatus && (
+              <div className="text-[11px] text-purple-200 bg-purple-500/15 border border-purple-400/30 rounded-xl px-3 py-2">
+                {lyricsStatus}
+              </div>
+            )}
 
             {lrcLines.length > 0 ? (
               <div className="space-y-2.5 py-2">
@@ -860,8 +949,8 @@ export const LocalAudioPlayerModal: React.FC<LocalAudioPlayerModalProps> = ({
             ) : (
               <div className="flex-1 flex flex-col items-center justify-center text-center space-y-3 py-16">
                 <Mic2 className="w-10 h-10 text-white/25" />
-                <p className="text-xs text-white/55 max-w-[240px]">
-                  No lyrics attached to this local track yet. Upload a synced <span className="text-white">.lrc</span> or plain text file.
+                <p className="text-xs text-white/55 max-w-[260px]">
+                  Tap <span className="text-white font-semibold">Find Lyrics</span> to fetch synced lyrics online and save them offline, or load a local <span className="text-white">.lrc</span> file.
                 </p>
               </div>
             )}

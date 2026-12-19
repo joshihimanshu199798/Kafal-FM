@@ -14,6 +14,7 @@ import {
   Settings,
   Sliders,
   Trash2,
+  Upload,
   Users,
   X,
 } from 'lucide-react';
@@ -74,6 +75,19 @@ interface AdminAndProfileTabProps {
   onOpenDownloads?: () => void;
   onOpenSettings?: () => void;
   onOpenEqualizer?: () => void;
+  // One-tap local backup & restore
+  onExportBackup?: () => void;
+  onParseBackupJson?: (jsonText: string) => {
+    ok: boolean;
+    error?: string;
+    data?: Record<string, unknown>;
+  };
+  onApplyBackupPayload?: (
+    parsed: Record<string, unknown>,
+    mode: 'merge' | 'replace'
+  ) => { ok: boolean; message: string };
+  backupFeedback?: { ok: boolean; message: string } | null;
+  onDismissBackupFeedback?: () => void;
 }
 
 const INITIAL_SUBMISSIONS: CommunitySubmission[] = [
@@ -209,7 +223,13 @@ export const AdminAndProfileTab: React.FC<AdminAndProfileTabProps> = ({
   onOpenDownloads,
   onOpenSettings,
   onOpenEqualizer,
+  onExportBackup,
+  onParseBackupJson,
+  onApplyBackupPayload,
+  backupFeedback,
+  onDismissBackupFeedback,
 }) => {
+  const backupFileInputRef = useRef<HTMLInputElement>(null);
   const [adminSubTab, setAdminSubTab] = useState<
     'overview' | 'artists' | 'upload' | 'albums' | 'moderation'
   >('overview');
@@ -711,6 +731,87 @@ export const AdminAndProfileTab: React.FC<AdminAndProfileTabProps> = ({
           </button>
         </div>
       </section>
+
+      {/* One-Tap Library Backup & Restore */}
+      {(onExportBackup || (onParseBackupJson && onApplyBackupPayload)) && (
+        <section className="kafal-card rounded-3xl p-4 sm:p-5 space-y-3">
+          <input
+            ref={backupFileInputRef}
+            type="file"
+            accept=".json,application/json"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = '';
+              if (!file || !onParseBackupJson || !onApplyBackupPayload) return;
+              const reader = new FileReader();
+              reader.onload = () => {
+                const text = String(reader.result || '');
+                const parsed = onParseBackupJson(text);
+                if (!parsed.ok || !parsed.data) {
+                  showToast(parsed.error || 'Invalid backup JSON file.');
+                  return;
+                }
+                const applied = onApplyBackupPayload(parsed.data, 'merge');
+                showToast(applied.message);
+              };
+              reader.readAsText(file);
+            }}
+          />
+
+          <div className="flex items-center justify-between gap-3 flex-wrap">
+            <div className="min-w-0">
+              <h3 className="font-display font-extrabold text-sm sm:text-base kafal-text-primary">
+                Library Backup &amp; Restore
+              </h3>
+              <p className="text-[11px] kafal-text-muted">
+                Saved locally on this device. Export a copy or restore anytime in one tap.
+              </p>
+            </div>
+
+            <div className="flex items-center gap-2 flex-wrap">
+              {onExportBackup && (
+                <button
+                  type="button"
+                  onClick={onExportBackup}
+                  className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-purple-600 to-pink-500 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Backup (.json)</span>
+                </button>
+              )}
+              {onParseBackupJson && onApplyBackupPayload && (
+                <button
+                  type="button"
+                  onClick={() => backupFileInputRef.current?.click()}
+                  className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-hairline)] hover:border-purple-400/50 text-xs font-bold kafal-text-primary flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Upload className="w-3.5 h-3.5 text-purple-400" />
+                  <span>Restore</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {backupFeedback && (
+            <div className="rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-hairline)] px-3 py-2 text-xs flex items-center justify-between gap-2">
+              <span className={backupFeedback.ok ? 'kafal-text-primary' : 'text-pink-400'}>
+                {backupFeedback.message}
+              </span>
+              {onDismissBackupFeedback && (
+                <button
+                  type="button"
+                  onClick={onDismissBackupFeedback}
+                  className="kafal-text-muted hover:kafal-text-primary cursor-pointer"
+                  aria-label="Dismiss backup notice"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Catalog Management Studio — ONLY visible to server-verified administrators */}
       {isAuthorizedAdmin && (

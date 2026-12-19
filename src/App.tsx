@@ -229,7 +229,6 @@ import {
 import { SettingsScreen } from './components/SettingsScreen';
 import {
   SavedCustomPlaylist,
-  VaultScreen,
   VaultSubTab,
 } from './components/VaultScreen';
 import { MediaPlayerScreen } from './components/MediaPlayerScreen';
@@ -252,6 +251,7 @@ import {
 } from './services/spotifyImport';
 import { WelcomeOnboardingScreen } from './components/WelcomeOnboardingScreen';
 import { ArtistSelectionScreen } from './components/ArtistSelectionScreen';
+import { LiveArtistSearchResults } from './components/LiveArtistSearchResults';
 import { LanguageMultiSelectPicker } from './components/LanguageMultiSelectPicker';
 import { SpotlightCarousel } from './components/SpotlightCarousel';
 import { CuratedPlaylistsList } from './components/CuratedPlaylistsList';
@@ -6448,6 +6448,7 @@ export function App() {
       exportedAt: new Date().toISOString(),
       favorites,
       followedArtists,
+      selectedArtists,
       recentTrackIds,
       playCounts,
       customTracks,
@@ -6484,6 +6485,7 @@ export function App() {
   }, [
     favorites,
     followedArtists,
+    selectedArtists,
     recentTrackIds,
     playCounts,
     customTracks,
@@ -6653,6 +6655,22 @@ export function App() {
             : cleanFollowed
         );
         restoredParts.push(`${cleanFollowed.length} artists`);
+      }
+
+      if (Array.isArray(parsed.selectedArtists)) {
+        const cleanSelected = Array.from(
+          new Set(
+            parsed.selectedArtists.filter(
+              (id): id is string =>
+                typeof id === 'string' && id.trim().length > 0
+            )
+          )
+        );
+        setSelectedArtists(
+          mode === 'merge'
+            ? Array.from(new Set([...selectedArtists, ...cleanSelected]))
+            : cleanSelected
+        );
       }
 
       if (Array.isArray(parsed.recentTrackIds)) {
@@ -7216,7 +7234,12 @@ export function App() {
         initialSelectedArtists={selectedArtists}
         customLanguages={customLanguages}
         allArtists={allArtists}
-        onComplete={(pickedLanguages, pickedArtists) => {
+        onComplete={(pickedLanguages, pickedArtists, addedCustomArtists = []) => {
+          if (addedCustomArtists.length > 0) {
+            setCustomArtists((prev) =>
+              mergeUniqueArtists(prev, addedCustomArtists)
+            );
+          }
           completeOnboarding(pickedLanguages);
           setSelectedArtists(pickedArtists);
           if (pickedArtists.length > 0) {
@@ -8722,6 +8745,41 @@ export function App() {
                   );
                   })()}
 
+                  {/* Live Search & Follow Any Artist from the Artists Tab */}
+                  <LiveArtistSearchResults
+                    query={artistQuery}
+                    existingArtists={allArtists}
+                    followedArtistIds={followedArtists}
+                    selectedLanguages={selectedLanguages}
+                    customLanguages={customLanguages}
+                    onFollowArtist={(artist) => {
+                      setCustomArtists((prev) =>
+                        mergeUniqueArtists(prev, [artist])
+                      );
+                      setFollowedArtists((prev) =>
+                        prev.includes(artist.id)
+                          ? prev.filter((id) => id !== artist.id)
+                          : [artist.id, ...prev]
+                      );
+                      setSelectedArtists(
+                        selectedArtists.includes(artist.id)
+                          ? selectedArtists
+                          : [...selectedArtists, artist.id]
+                      );
+                      showToast(
+                        followedArtists.includes(artist.id)
+                          ? `Unfollowed ${artist.name}`
+                          : `Following ${artist.name}`
+                      );
+                    }}
+                    onOpenArtist={(artist) => {
+                      setCustomArtists((prev) =>
+                        mergeUniqueArtists(prev, [artist])
+                      );
+                      setSelectedArtist(artist);
+                    }}
+                  />
+
                   {/* Fetch Songs for Any Artist or Genre directly from Artists Tab */}
                   <FetchSongsByArtistGenre
                     artists={modeArtists}
@@ -8744,127 +8802,29 @@ export function App() {
           {/* TAB 3: MEDIA PLAYER (Local Audio/Video + Preserved Vault)      */}
           {/* ============================================================== */}
           {activeTab === 'media-player' && (() => {
-            const syncEligiblePool =
-              scopedEligibleLicensedTracks.length > 0
-                ? scopedEligibleLicensedTracks
-                : eligibleLicensedTracks;
-            const totalEligibleCount = syncEligiblePool.length;
-            const syncedLicensedCount = syncEligiblePool.filter((t) =>
-              cachedTrackIds.has(t.id)
-            ).length;
-            const allFollowedArtistProfiles = allArtists.filter((a) =>
-              followedArtists.includes(a.id)
+            const downloadedTracks = [...sessionLocalTracks, ...allTracks].filter(
+              (t) => cachedTrackIds.has(t.id)
             );
-
-            const vaultElement = (
-              <VaultScreen
-                activeSubTab={vaultSubTab}
-                onChangeSubTab={setVaultSubTab}
-                allTracks={[...sessionLocalTracks, ...allTracks]}
-                likedTracks={scopedLikedTracks}
-                recentlyPlayedTracks={scopedRecentlyPlayedTracks}
-                customPlaylists={scopedCustomPlaylists}
-                curatedPlaylists={modePlaylists}
-                allAlbums={allAlbums}
-                followedArtists={allFollowedArtistProfiles}
-                customSongNames={customSongNames}
-                favorites={favorites}
-                playCounts={playCounts}
-                cachedTrackIds={cachedTrackIds}
-                offlineEntries={scopedOfflineEntriesList}
-                offlineSyncProgress={offlineSyncProgress}
-                totalEligibleOfflineCount={totalEligibleCount}
-                syncedLicensedCount={syncedLicensedCount}
-                currentTrack={resolvedCurrentTrack}
-                isPlaying={isPlaying}
-                playbackRate={playbackRate}
-                selectedCuratedPlaylist={selectedPlaylist}
-                activeCuratedPlaylistId={activePlaylistId}
-                selectedAlbumId={selectedAlbumId}
-                onSelectCuratedPlaylist={setSelectedPlaylist}
-                onSelectAlbumId={setSelectedAlbumId}
-                onPlayTrack={(t, q) => handleSelectTrack(t, q)}
-                onPlayPause={handlePlayPause}
-                onShuffleTracks={handleShuffleQueue}
-                onPlayNext={handlePlayNext}
-                onAddToQueue={handleAddToQueue}
-                onToggleFavorite={handleToggleFavorite}
-                onToggleCacheTrack={handleToggleCacheTrack}
-                onToggleTrackInPlaylist={handleToggleTrackInPlaylist}
-                onCreateCustomPlaylist={handleCreateCustomPlaylist}
-                onRenameCustomPlaylist={handleRenameCustomPlaylist}
-                onDeleteCustomPlaylist={handleDeleteCustomPlaylist}
-                onRenameSong={handleRenameSong}
-                onRemoveFromHistory={handleRemoveFromHistory}
-                onClearHistory={() => {
-                  setRecentTrackIds([]);
-                  showToast('Cleared listening history');
-                }}
-                onToggleFollowArtist={handleToggleFollowArtist}
-                onOpenArtist={(artist) => {
-                  setSelectedArtist(artist);
-                  setActiveTab('artists');
-                }}
-                onPlayCuratedPlaylist={(pl, tracks) => {
-                  setActivePlaylistId(pl.id);
-                  if (tracks[0]) handleSelectTrack(tracks[0], tracks);
-                }}
-                onShuffleCuratedPlaylist={(pl, tracks) => {
-                  setActivePlaylistId(pl.id);
-                  handleShuffleQueue(tracks);
-                }}
-                onSyncOfflineStash={() => {
-                  if (!offlineSyncProgress.active) {
-                    void handleSyncFavoritePlaylistsOffline();
-                  }
-                }}
-                onGoToExplore={() => setActiveTab('explore')}
-                onGoToArtists={() => setActiveTab('artists')}
-                savedAlbums={savedCatalogAlbums}
-                allScopedAlbums={allScopedAlbums}
-                savedAlbumIds={savedAlbumIds}
-                onOpenCatalogAlbum={(album) => setActiveDetailAlbum(album)}
-                onPlayCatalogAlbum={(album) =>
-                  handlePlayCatalogAlbum(album, 0)
-                }
-                onToggleSaveAlbum={handleToggleSaveAlbum}
-                onOpenCreateAlbum={() => setIsCreateAlbumOpen(true)}
-                selectedLanguages={exploreScopedLanguages}
-                scopedDiscoveryTracks={exploreScopedTracks}
-                tasteDna={tasteDna}
-                localAudioTracks={sessionLocalTracks}
-                onImportLocalAudioFiles={handleImportLocalAudioFiles}
-                onRemoveLocalAudioTrack={handleRemoveLocalAudioTrack}
-                onOpenImportPlaylist={() => setIsImportPlaylistOpen(true)}
-                onExportPlaylistFeedback={(msg) => showToast(msg)}
-                highlightedPlaylistId={highlightedImportedPlaylistId}
-                importedPlaylists={importedPlaylists}
-                refreshingImportedPlaylistId={refreshingImportedPlaylistId}
-                onOpenImportedPlaylist={(pl) => setActiveImportedPlaylist(pl)}
-                onPlayImportedPlaylist={handlePlayImportedPlaylist}
-                onRefreshImportedPlaylist={handleRefreshImportedPlaylist}
-                onDeleteImportedPlaylist={handleDeleteImportedPlaylist}
-                spotifySyncProps={{
-                  spotifySession,
-                  spotifySyncState,
-                  isConnectingSpotify,
-                  isSyncingSpotify,
-                  isImportingPublicLink: isImportingPublicSpotify,
-                  feedback: spotifyFeedback,
-                  onDismissFeedback: () => setSpotifyFeedback(null),
-                  onConnectSpotify: handleConnectSpotify,
-                  onSyncSpotifyNow: handleSyncSpotifyNow,
-                  onDisconnectSpotify: handleDisconnectSpotify,
-                  onImportPublicSpotifyUrl: handleImportPublicSpotifyUrl,
-                }}
-              />
-            );
-
             return (
               <MediaPlayerScreen
-                vaultContent={vaultElement}
                 preferredFocus={mediaPlayerFocus}
                 onOpenGlobalEqualizer={() => setIsEqualizerOpen(true)}
+                streamingLibrary={{
+                  recentTracks: scopedRecentlyPlayedTracks,
+                  likedTracks: scopedLikedTracks,
+                  recommendedTracks: exploreScopedTracks,
+                  downloadedTracks,
+                  savedAlbums: savedCatalogAlbums,
+                  playlists: scopedCustomPlaylists,
+                  allTracks: [...sessionLocalTracks, ...allTracks],
+                  onPlayTrack: (t, q) => handleSelectTrack(t, q),
+                  onPlayAlbum: (album) => handlePlayCatalogAlbum(album, 0),
+                  onOpenAlbum: (album) => setActiveDetailAlbum(album),
+                  onPlayPlaylist: (_pl, tracks) => {
+                    if (tracks[0]) handleSelectTrack(tracks[0], tracks);
+                  },
+                  onGoToExplore: () => setActiveTab('explore'),
+                }}
               />
             );
           })()}
@@ -9165,7 +9125,6 @@ export function App() {
                       setActiveTab('media-player');
                     }}
                     onOpenDownloads={() => {
-                      setVaultSubTab('liked');
                       setMediaPlayerFocus({
                         mode: 'music',
                         musicSource: 'streaming',
@@ -9175,6 +9134,11 @@ export function App() {
                     }}
                     onOpenSettings={() => setProfileSubTab('settings')}
                     onOpenEqualizer={() => setIsEqualizerOpen(true)}
+                    onExportBackup={handleExportBackup}
+                    onParseBackupJson={handleParseBackupJson}
+                    onApplyBackupPayload={handleApplyBackupPayload}
+                    backupFeedback={backupFeedback}
+                    onDismissBackupFeedback={() => setBackupFeedback(null)}
                   />
 
                   {/* 100% Free & Community-First Card */}
@@ -10018,7 +9982,12 @@ export function App() {
           allArtists={allArtists}
           initialSelectedArtists={selectedArtists}
           onClose={() => setIsArtistPickerOpen(false)}
-          onConfirm={(pickedArtists) => {
+          onConfirm={(pickedArtists, addedCustomArtists = []) => {
+            if (addedCustomArtists.length > 0) {
+              setCustomArtists((prev) =>
+                mergeUniqueArtists(prev, addedCustomArtists)
+              );
+            }
             setSelectedArtists(pickedArtists);
             if (pickedArtists.length > 0) {
               setFollowedArtists((prev) =>
