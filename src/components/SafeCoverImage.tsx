@@ -69,13 +69,9 @@ export const SafeCoverImage: React.FC<SafeCoverImageProps> = ({
   // Stable identity key so identical resolved YouTube URLs do not reset isLoaded to false
   const artworkIdentityKey = `${trackId || ''}|${cleanInitialVideoId}|${sanitizedNonYtSrc}`;
 
-  // Bind cacheKey strictly to BOTH trackId and its exact videoId so stale blobs never cross-bind
-  const cacheKey =
-    trackId && cleanInitialVideoId
-      ? `${trackId}:${cleanInitialVideoId}`
-      : cleanInitialVideoId
-        ? `yt:${cleanInitialVideoId}`
-        : trackId || '';
+  // Use the canonical track ID shared with offlineCache across every artwork surface.
+  // The previous compound key missed blobs saved by cacheTrackThumbnailBlob(track.id).
+  const cacheKey = trackId || (cleanInitialVideoId ? `yt:${cleanInitialVideoId}` : '');
 
   const [cachedBlobUrl, setCachedBlobUrl] = useState<string | null>(() =>
     variant === 'avatar' ? null : getCachedThumbnailBlobUrl(cacheKey)
