@@ -3586,7 +3586,6 @@ export function App() {
       scopedRecentSeedIds,
       scopedPlayCountsForExplore,
       scopedFollowedArtistIdsForExplore,
-      exploreScopedLanguages,
     ]
   );
 
