@@ -690,3 +690,8 @@ export function clearAllOfflineCache(): void {
   }
   void clearAllCachedThumbnailBlobs();
 }
+
+// Start IndexedDB artwork hydration as soon as the media cache module loads.
+// SafeCoverImage subscribes to the completion event, so cached covers replace remote
+// requests immediately on app startup instead of waiting for the first image download.
+void hydrateThumbnailBlobsFromIdb();
