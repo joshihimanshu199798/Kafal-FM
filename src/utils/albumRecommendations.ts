@@ -63,7 +63,7 @@ export function computeRecommendedAlbums({
     const moodScore = albumTracks.reduce((sum, track) =>
       sum + track.moods.reduce((m, mood) => sum + (moodWeights.get(key(mood)) || 0), 0), 0
     ) / Math.max(1, albumTracks.length);
-    const followedBonus = followed.has(artist) || albumTracks.some((track) => followed.has(artistOf(track))) ? 8 : 0;
+    const followedBonus = followed.has(artist) || albumTracks.some((track) => followed.has(key(track.artistId)) || followed.has(artistOf(track))) ? 8 : 0;
     const playedBonus = albumTracks.reduce((sum, track) => sum + Math.min(4, playCounts[track.id] || 0), 0);
     const likedBonus = albumTracks.some((track) => likedIds.includes(track.id)) ? 5 : 0;
     const score = artistScore * 1.2 + genreScore + moodScore * 0.65 + followedBonus + playedBonus + likedBonus;
