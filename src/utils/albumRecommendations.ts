@@ -15,7 +15,6 @@ interface Input {
   recentTrackIds: string[];
   playCounts: Record<string, number>;
   followedArtists?: string[];
-  selectedLanguages?: string[];
   limit?: number;
 }
 
@@ -23,7 +22,7 @@ const key = (value?: string) => (value || '').trim().toLowerCase();
 
 export function computeRecommendedAlbums({
   albums, tracks, likedIds, recentTrackIds, playCounts,
-  followedArtists = [], selectedLanguages = [], limit = 10,
+  followedArtists = [], limit = 10,
 }: Input): RecommendedAlbumItem[] {
   // `tracks` is supplied by Explore after its canonical strict language filter.
   // Do not re-interpret language IDs here: aliases/labels may differ while the parent
