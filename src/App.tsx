@@ -3578,7 +3578,6 @@ export function App() {
       recentTrackIds: scopedRecentSeedIds,
       playCounts: scopedPlayCountsForExplore,
       followedArtists: scopedFollowedArtistIdsForExplore,
-      selectedLanguages: exploreScopedLanguages,
       limit: 10,
     }),
     [
