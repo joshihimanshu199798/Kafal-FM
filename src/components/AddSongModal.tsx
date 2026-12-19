@@ -89,7 +89,7 @@ export const AddSongModal: React.FC<AddSongModalProps> = ({
       },
       credits: {
         leadSingers: artist.trim(),
-        coSingers: 'Ensemble',
+        coSingers: '',
         lyricist: 'Traditional / Original',
         composer: artist.trim(),
         arranger: 'Uttarakhand Studio',

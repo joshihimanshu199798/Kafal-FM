@@ -325,12 +325,14 @@ export function buildArtworkCandidateChain({
 
   const pushYouTubeCandidates = () => {
     if (!cleanVideoId) return;
+    const maxResUrl = `https://i.ytimg.com/vi/${cleanVideoId}/maxresdefault.jpg`;
+    const sdUrl = `https://i.ytimg.com/vi/${cleanVideoId}/sddefault.jpg`;
     const hqUrl = `https://i.ytimg.com/vi/${cleanVideoId}/hqdefault.jpg`;
     const mqUrl = `https://i.ytimg.com/vi/${cleanVideoId}/mqdefault.jpg`;
-    const defaultUrl = `https://i.ytimg.com/vi/${cleanVideoId}/default.jpg`;
+    const tiers = preferHighRes ? [maxResUrl, sdUrl, hqUrl, mqUrl] : [sdUrl, hqUrl, mqUrl];
 
-    // Multi-step YouTube thumbnail cascade: hqdefault.jpg -> mqdefault.jpg -> default.jpg
-    for (const ytUrl of [hqUrl, mqUrl, defaultUrl]) {
+    // Crisp YouTube thumbnail cascade (omits blurry 120x90 default.jpg in favor of clean monogram fallback)
+    for (const ytUrl of tiers) {
       pushUnique({
         src: ytUrl,
         kind: 'youtube',
@@ -339,7 +341,7 @@ export function buildArtworkCandidateChain({
     }
 
     // Same-origin proxy fallback on web for restricted networks (skipped in Capacitor native APK)
-    for (const ytUrl of [hqUrl, mqUrl, defaultUrl]) {
+    for (const ytUrl of tiers) {
       const proxyUrl = buildProxiedImageUrl(ytUrl);
       if (proxyUrl) {
         pushUnique({

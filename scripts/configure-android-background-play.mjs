@@ -51,8 +51,20 @@ for (const perm of requiredPermissions) {
     );
   }
 }
+if (!manifestXml.includes('android:scheme="kafalfm"')) {
+  manifestXml = manifestXml.replace(
+    /<\/activity>/,
+    `            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="kafalfm" android:host="callback" />
+            </intent-filter>
+        </activity>`
+  );
+}
 fs.writeFileSync(manifestPath, manifestXml, 'utf8');
-console.log('Verified AndroidManifest.xml background playback & notification permissions.');
+console.log('Verified AndroidManifest.xml background playback permissions and kafalfm://callback deep link.');
 
 // 2. Write BackgroundCapacitorWebView.java so Chromium WebView does not pause media or freeze
 //    YouTube/HTML5 audio playback when the user minimizes Kafal FM or locks the screen.

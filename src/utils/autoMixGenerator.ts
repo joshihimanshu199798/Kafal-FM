@@ -438,13 +438,13 @@ export function generateAutoMixShelves({
     } else if (isPeerArtist) {
       boostArtist(key, 5.5, 'played');
     }
-    // Mild baseline catalog depth + freshness score so brand-new users still get rich top artists
+    // Mild baseline catalog depth + freshness score (capped tightly so deep mainstream catalogs do not drown regional artists)
     const newestYear = Math.max(
       ...bucket.tracks.map((t) =>
         new Date(parseTrackReleaseTimestamp(t)).getUTCFullYear()
       )
     );
-    bucket.score += Math.min(3.5, bucket.tracks.length * 0.55) + (newestYear >= 2026 ? 1.2 : 0);
+    bucket.score += Math.min(1.6, bucket.tracks.length * 0.22) + (newestYear >= 2026 ? 1.0 : 0);
   }
 
   const rankedArtists: RankedArtistSeed[] = Array.from(artistBuckets.entries())
@@ -485,11 +485,43 @@ export function generateAutoMixShelves({
   // ============================================================================
   const editorialHitMixes: AutoMixCard[] = [];
 
-  // 1. "Today's biggest hits" across active selected languages
+  // 1. "Today's biggest hits" across active selected languages (artist-capped & language-interleaved)
   const hitsSorted = [...strictPool].sort(
     (a, b) => scoreTrackForHits(b, 0) - scoreTrackForHits(a, 0)
   );
-  const biggestHitsTracks = pickMixTracks(hitsSorted, usedKeys, 12, 4);
+  const hitsByLang = new Map<string, Track[]>();
+  for (const t of hitsSorted) {
+    const lId = getTrackLanguageId(t) || 'music';
+    const arr = hitsByLang.get(lId) || [];
+    arr.push(t);
+    hitsByLang.set(lId, arr);
+  }
+  const hitLangKeys = Array.from(hitsByLang.keys());
+  const diversifiedHits: Track[] = [];
+  const hitArtistCounts = new Map<string, number>();
+  let hitsRound = true;
+  while (hitsRound && diversifiedHits.length < 36) {
+    hitsRound = false;
+    for (const lId of hitLangKeys) {
+      const bucket = hitsByLang.get(lId);
+      while (bucket && bucket.length > 0) {
+        const cand = bucket.shift()!;
+        const aKey = getCleanArtistName(cand).toLowerCase();
+        const cnt = hitArtistCounts.get(aKey) || 0;
+        if (cnt >= 2) continue;
+        hitArtistCounts.set(aKey, cnt + 1);
+        diversifiedHits.push(cand);
+        hitsRound = true;
+        break;
+      }
+    }
+  }
+  const biggestHitsTracks = pickMixTracks(
+    diversifiedHits.length >= 6 ? diversifiedHits : hitsSorted,
+    usedKeys,
+    12,
+    4
+  );
   if (biggestHitsTracks.length > 0) {
     const coverTrack = pickDistinctCoverTrack(
       biggestHitsTracks,
@@ -610,7 +642,24 @@ export function generateAutoMixShelves({
             r.tracks.some((t) => t.artistId && selectedIdSet.has(t.artistId))
         )
       : [];
-  const seedPool = pickedSeeds.length > 0 ? pickedSeeds : rankedArtists;
+  const rawSeedPool = pickedSeeds.length > 0 ? pickedSeeds : rankedArtists;
+  // Diversify top seeds by language so multi-language listeners don't get 2 shelves anchored in the exact same language scene
+  const seedPool: RankedArtistSeed[] = [];
+  if (rawSeedPool.length > 1) {
+    const first = rawSeedPool[0];
+    seedPool.push(first);
+    const diffLangSeed = rawSeedPool.find(
+      (s, i) => i > 0 && s.primaryLanguageId !== first.primaryLanguageId
+    );
+    if (diffLangSeed) {
+      seedPool.push(diffLangSeed);
+    }
+    for (const s of rawSeedPool) {
+      if (!seedPool.includes(s)) seedPool.push(s);
+    }
+  } else {
+    seedPool.push(...rawSeedPool);
+  }
 
   const maxShelves = seedPool.length >= 2 ? 2 : seedPool.length >= 1 ? 1 : 0;
 

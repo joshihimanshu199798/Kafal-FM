@@ -237,7 +237,7 @@ export const LANGUAGE_REGISTRY: LanguageRegistryEntry[] = [
     dialects: ['Jaunsari', 'Bawari', 'Rawain'],
     accentHex: '#6B4E9B',
     badgeClasses:
-      'bg-violet-600/12 text-violet-800 dark:bg-violet-400/15 dark:text-violet-300 border border-violet-600/25',
+      'bg-[#FF3B5C]/12 text-[#FF6B81] border border-[#FF3B5C]/25',
     searchKeywords: [
       'jaunsari',
       'jaunsar',
@@ -715,7 +715,7 @@ export const LANGUAGE_REGISTRY: LanguageRegistryEntry[] = [
     dialects: ['Coastal Andhra', 'Telangana', 'Rayalaseema'],
     accentHex: '#7C3AED',
     badgeClasses:
-      'bg-purple-600/12 text-purple-800 dark:bg-purple-400/15 dark:text-purple-300 border border-purple-600/25',
+      'bg-[#E11D48]/12 text-[#FF6B81] border border-[#E11D48]/25',
     searchKeywords: [
       'telugu',
       'tollywood',
@@ -859,7 +859,7 @@ export const LANGUAGE_REGISTRY: LanguageRegistryEntry[] = [
     originRegion: 'South Korea',
     accentHex: '#7C3AED',
     badgeClasses:
-      'bg-violet-500/12 text-violet-800 dark:bg-violet-400/15 dark:text-violet-300 border border-violet-500/25',
+      'bg-[#FF3B5C]/12 text-[#FF6B81] border border-[#FF3B5C]/25',
     searchKeywords: ['korean', 'k-pop', 'kpop', 'k-indie', 'seoul', 'iu', 'bts'],
     defaultCoverVideoId: '4NRXx6U8ABQ',
   },
@@ -2596,26 +2596,30 @@ export function isValidTrackForLanguages(
     }
   }
 
-  // 5. Reject any track whose title/artist/tags mention another language not in `selectedLanguages`
-  for (const { langId, regex } of EXPLICIT_LANGUAGE_MENTION_PATTERNS) {
-    if (regex.test(inspectionFields)) {
-      if (!isMentionedLanguageAllowedBySelection(langId, normalizedSelected)) {
-        return false;
+  // 5 & 6. For live internet-discovered tracks (which lack curated language verification),
+  // reject any track whose title/artist/tags explicitly mention or resolve to an unselected language.
+  // Curated catalog tracks have already passed strict primary language checks above, so
+  // authentic artist surnames (e.g., "Raju Punjabi" singing Haryanvi) are never falsely dropped.
+  if (track.isInternetDiscovered) {
+    for (const { langId, regex } of EXPLICIT_LANGUAGE_MENTION_PATTERNS) {
+      if (regex.test(inspectionFields)) {
+        if (!isMentionedLanguageAllowedBySelection(langId, normalizedSelected)) {
+          return false;
+        }
       }
     }
-  }
 
-  // 6. Reject if artist/title keywords explicitly resolve to an unselected language
-  const detectedExplicit = detectExplicitLanguageFromText(
-    `${track.title} ${track.devanagariTitle || ''} ${track.artist} ${track.albumTitle || ''} ${track.folkForm || ''}`
-  );
-  if (detectedExplicit) {
-    const detectedId = normalizeLanguageId(detectedExplicit);
-    if (
-      detectedId &&
-      !isMentionedLanguageAllowedBySelection(detectedId, normalizedSelected)
-    ) {
-      return false;
+    const detectedExplicit = detectExplicitLanguageFromText(
+      `${track.title} ${track.devanagariTitle || ''} ${track.artist} ${track.albumTitle || ''} ${track.folkForm || ''}`
+    );
+    if (detectedExplicit) {
+      const detectedId = normalizeLanguageId(detectedExplicit);
+      if (
+        detectedId &&
+        !isMentionedLanguageAllowedBySelection(detectedId, normalizedSelected)
+      ) {
+        return false;
+      }
     }
   }
 
@@ -3013,23 +3017,6 @@ export const MULTI_LANGUAGE_ARTISTS: ArtistProfile[] = [
     searchKeywords: ['Sonali Dogra', 'Dogri', 'Jammu folk', 'Duggar'],
   },
   {
-    id: 'bipul-chettri',
-    name: 'Bipul Chettri',
-    devanagariName: 'बिपुल छेत्री',
-    region: 'Nepali',
-    language: 'Nepali',
-    languageId: 'nepali',
-    languageGroup: 'other',
-    languageLabel: 'Nepali',
-    dialect: 'Darjeeling Nepali',
-    origin: 'Kalimpong & Darjeeling, Eastern Himalayas',
-    roleTitle: 'Himalayan Folk-Acoustic Singer-Songwriter',
-    bio: 'Beloved Nepali acoustic storyteller weaving sarangi, madal, and warm guitar into nostalgic mountain anthems like Wildfire and Syndicate.',
-    photoVideoId: 'tELlvq18e4g',
-    monogram: 'BC',
-    searchKeywords: ['Bipul Chettri', 'Nepali folk', 'Darjeeling', 'Kalimpong'],
-  },
-  {
     id: 'faisal-ashoor',
     name: 'Faisal Ashoor',
     devanagariName: 'Faisal Ashoor',
@@ -3336,7 +3323,7 @@ export const MULTI_LANGUAGE_ARTISTS: ArtistProfile[] = [
     bio: 'Co-founder of Run-Up Records whose nocturnal synth-pop grooves and moody Punjabi hooks reshaped global South Asian music.',
     photoVideoId: 'vX2cDW8LUWk',
     monogram: 'AP',
-    searchKeywords: ['AP Dhillon', 'AP Dhillon Excuses Brown Munde'],
+    searchKeywords: ['AP Dhillon', 'AP Dhillon Excuses'],
   },
   {
     id: 'arjan-dhillon',
@@ -4156,17 +4143,6 @@ export const MULTI_LANGUAGE_ARTIST_META: Record<string, ArtistExtendedMeta> = {
     awards: ['Nati King of Himachal', 'Himachal Folk Excellence Award'],
     relatedArtistIds: ['priyanka-meher', 'nandlal-bharti', 'narendra-singh-negi'],
   },
-  'bipul-chettri': {
-    artistId: 'bipul-chettri',
-    verified: true,
-    followersCount: 920000,
-    monthlyListeners: '1.5M',
-    coverImageUrl: 'https://i.ytimg.com/vi/tELlvq18e4g/hqdefault.jpg',
-    languages: ['Nepali', 'Hindi'],
-    originDistrict: 'Kalimpong & Darjeeling, India',
-    awards: ['Hits FM Best Album', 'Himalayan Indie Acoustic Icon'],
-    relatedArtistIds: ['anuv-jain', 'priyanka-meher', 'papon'],
-  },
   'arijit-singh': {
     artistId: 'arijit-singh',
     verified: true,
@@ -4778,109 +4754,104 @@ export const MULTI_LANGUAGE_ARTIST_META: Record<string, ArtistExtendedMeta> = {
 export const ARTIST_PICKER_GROUPS: Record<string, string[]> = {
   hindi: [
     'arijit-singh',
-    'pritam',
-    'shreya-ghoshal',
     'anuv-jain',
     'aditya-rikhari',
-    'diljit-dosanjh',
-    'jubin-nautiyal',
-    'vishal-shekhar',
-    'atif-aslam',
+    'mitraz',
     'king',
     'darshan-raval',
+    'pritam',
+    'vishal-shekhar',
+    'shreya-ghoshal',
+    'jubin-nautiyal',
+    'atif-aslam',
     'sachet-parampara',
   ],
   punjabi: [
     'karan-aujla',
     'diljit-dosanjh',
     'shubh',
-    'ap-dhillon',
-    'talwiinder',
     'arjan-dhillon',
+    'talwiinder',
+    'gurinder-gill',
+    'prem-dhillon',
+    'nimrat-khaira',
     'sidhu-moose-wala',
     'ammy-virk',
     'guru-randhawa',
     'b-praak',
-    'harrdy-sandhu',
-    'parmish-verma',
   ],
   haryanvi: [
     'dhanda-nyoliwala',
     'masoom-sharma',
-    'banjaare',
+    'khasa-aala-chahar',
+    'renuka-panwar',
+    'raju-punjabi',
+    'sapna-choudhary',
     'vikram-sarkar',
-    'mitta-ror',
     'bintu-pabra',
     'ajay-hooda',
-    'kd-desirock',
     'gulzaar-chhaniwala',
-    'pranjal-dahiya',
   ],
   pahadi: [
-    'narendra-singh-negi',
-    'pritam-bhartwan',
-    'pawandeep-rajan',
-    'pandavaas',
-    'meena-rana',
     'inder-arya',
-    'bk-samant',
+    'pawandeep-rajan',
+    'priyanka-meher',
     'kishan-mahipal',
     'gajendra-rana',
+    'narendra-singh-negi',
+    'bk-samant',
+    'meena-rana',
+    'pritam-bhartwan',
+    'pandavaas',
   ],
   uttarakhandi: [
-    'narendra-singh-negi',
-    'pritam-bhartwan',
-    'pawandeep-rajan',
-    'pandavaas',
-    'meena-rana',
     'inder-arya',
-    'bk-samant',
+    'pawandeep-rajan',
+    'priyanka-meher',
     'kishan-mahipal',
     'gajendra-rana',
+    'narendra-singh-negi',
+    'bk-samant',
+    'meena-rana',
+    'pritam-bhartwan',
+    'pandavaas',
   ],
   garhwali: [
-    'narendra-singh-negi',
-    'pritam-bhartwan',
-    'pandavaas',
-    'meena-rana',
+    'priyanka-meher',
     'kishan-mahipal',
     'gajendra-rana',
-    'pawandeep-rajan',
-    'inder-arya',
-    'bk-samant',
+    'narendra-singh-negi',
+    'meena-rana',
+    'pritam-bhartwan',
+    'pandavaas',
+    'amit-saagar',
+    'anisha-ranghar',
+    'basanti-bisht',
+    'hira-singh-rana',
+    'chander-singh-rahi',
   ],
   kumaoni: [
-    'pawandeep-rajan',
     'inder-arya',
+    'pawandeep-rajan',
     'bk-samant',
-    'narendra-singh-negi',
-    'pritam-bhartwan',
-    'pandavaas',
-    'meena-rana',
-    'kishan-mahipal',
-    'gajendra-rana',
+    'pappu-karki',
+    'mohan-upreti-kalpana',
+    'priyanka-meher',
   ],
   jaunsari: [
     'nandlal-bharti',
-    'narendra-singh-negi',
-    'pritam-bhartwan',
-    'pawandeep-rajan',
-    'pandavaas',
-    'meena-rana',
-    'inder-arya',
-    'bk-samant',
-    'kishan-mahipal',
-    'gajendra-rana',
   ],
   english: [
     'the-weeknd',
     'sabrina-carpenter',
-    'djo',
+    'kendrick-lamar',
     'billie-eilish',
-    'bruno-mars',
-    'taylor-swift',
     'post-malone',
     'dua-lipa',
+    'coldplay',
+    'fred-again',
+    'bruno-mars',
+    'taylor-swift',
   ],
 };
 
@@ -4975,7 +4946,7 @@ function makeMultiLanguageTrack(input: {
     },
     credits: {
       leadSingers: input.artist,
-      coSingers: 'Featured Ensemble',
+      coSingers: '',
       lyricist: input.artist,
       composer: input.artist,
       arranger: 'Studio Production',
@@ -5029,26 +5000,6 @@ export const MULTI_LANGUAGE_TRACKS: Track[] = [
     moods: ['wedding', 'roadtrip'],
     culturalNote:
       'Iconic Himachali Nati dance anthem echoing through apple orchards and village fairs from Shimla to Mandi and Kullu.',
-  }),
-  makeMultiLanguageTrack({
-    id: 'ml-nepali-wildfire-dadheli',
-    title: 'Wildfire (Dadhelo)',
-    devanagariTitle: 'डढेलो (Wildfire)',
-    artist: 'Bipul Chettri',
-    artistId: 'bipul-chettri',
-    albumTitle: 'Sketches of Darjeeling',
-    releaseYear: '2014',
-    language: 'Nepali',
-    languageId: 'nepali',
-    dialect: 'Darjeeling Nepali',
-    genre: 'Himalayan Folk Acoustic',
-    youtubeId: 'tELlvq18e4g',
-    youtubeSearchQuery: 'Bipul Chettri Wildfire Dadhelo official audio',
-    durationSeconds: 245,
-    bpm: 106,
-    instruments: ['Acoustic Guitar', 'Sarangi', 'Madal', 'Bansuri'],
-    culturalNote:
-      'Beloved Nepali acoustic classic from Kalimpong evoking misty Darjeeling hills, pine breezes, and mountain longing.',
   }),
 
   // Hindi Hits, Bollywood Essentials & Indie Singles (Exact Verified Unique Video IDs)
@@ -5323,23 +5274,6 @@ export const MULTI_LANGUAGE_TRACKS: Track[] = [
     bpm: 96,
     culturalNote:
       'Tender acoustic indie gem built on minimal guitar strumming and heartfelt longing.',
-  }),
-  makeMultiLanguageTrack({
-    id: 'ml-hindi-jo-tum-mere-ho',
-    title: 'Jo Tum Mere Ho',
-    artist: 'Anuv Jain',
-    artistId: 'anuv-jain',
-    albumTitle: 'Jo Tum Mere Ho (Single)',
-    releaseYear: '2024',
-    language: 'Hindi',
-    languageId: 'hindi',
-    genre: 'Hindi Indie Ballad',
-    youtubeId: 'FvDSlbneJgg',
-    youtubeSearchQuery: 'Anuv Jain Jo Tum Mere Ho official video',
-    durationSeconds: 251,
-    bpm: 92,
-    culturalNote:
-      'Intimate modern Hindi indie love song celebrated for its warm acoustic arrangement.',
   }),
   makeMultiLanguageTrack({
     id: 'ml-hindi-ishq',
@@ -6630,21 +6564,21 @@ export const MULTI_LANGUAGE_TRACKS: Track[] = [
     id: 'ml-hindi-2026-jubin-naina',
     title: 'Tum Se',
     devanagariTitle: 'तुम से',
-    artist: 'Jubin Nautiyal',
-    artistId: 'jubin-nautiyal',
-    albumTitle: 'Tum Se - Single',
+    artist: 'Sachin-Jigar, Raghav Chaitanya & Varun Jain',
+    artistId: 'pritam',
+    albumTitle: 'Teri Baaton Mein Aisa Uljha Jiya',
     releaseYear: '2026',
     releaseDateTag: 'Feb 2026',
-    label: 'Sony Music India',
+    label: 'T-Series',
     language: 'Hindi',
     languageId: 'hindi',
     genre: 'Romantic Pop Ballad',
     youtubeId: '7yLWjCai4-s',
-    youtubeSearchQuery: 'Jubin Nautiyal Tum Se official audio',
-    durationSeconds: 224,
+    youtubeSearchQuery: 'Tum Se Sachin-Jigar Raghav Chaitanya Varun Jain official audio',
+    durationSeconds: 264,
     bpm: 94,
     culturalNote:
-      'Soulful single by Jubin Nautiyal balancing rich acoustic guitar arpeggios with heartfelt lyrical warmth.',
+      'Soulful romantic ballad by Sachin-Jigar, Raghav Chaitanya, and Varun Jain balancing lush acoustic guitar arpeggios with heartfelt lyrical warmth.',
   }),
   makeMultiLanguageTrack({
     id: 'ml-hindi-2026-king-saansein',
@@ -6729,26 +6663,6 @@ export const MULTI_LANGUAGE_TRACKS: Track[] = [
     bpm: 96,
     culturalNote:
       'Minimalist banger by Shubh anchored by crisp 808 percussion and cool, understated vocal delivery.',
-  }),
-  makeMultiLanguageTrack({
-    id: 'ml-punjabi-2026-ap-dhillon-old-money',
-    title: 'Old Money',
-    devanagariTitle: 'ਓਲਡ ਮਨੀ',
-    artist: 'AP Dhillon',
-    artistId: 'ap-dhillon',
-    albumTitle: 'Old Money - Single',
-    releaseYear: '2026',
-    releaseDateTag: 'Jan 2026',
-    label: 'Speed Records',
-    language: 'Punjabi',
-    languageId: 'punjabi',
-    genre: 'Alternative Trap Pop',
-    youtubeId: '7UBX7-W3pDY',
-    youtubeSearchQuery: 'AP Dhillon Old Money official audio',
-    durationSeconds: 169,
-    bpm: 100,
-    culturalNote:
-      'Sleek trap-pop cut by AP Dhillon pairing cinematic synth chords with confident hooks.',
   }),
 
   // =====================================================================
@@ -6898,21 +6812,18 @@ export interface MultiLanguagePodcastEpisode extends PodcastEpisode {
 export const OTHER_LANGUAGE_PLAYLISTS: MultiLanguagePlaylist[] = [
   {
     id: 'pl-other-himalayan-crossroads',
-    title: 'Himalayan Crossroads: Himachali & Nepali',
-    devanagariTitle: 'हिमालयी लोक संगम',
-    subtitle: 'Himachali Nati & Nepali acoustic folk',
+    title: 'Himachali Nati & Mountain Folk',
+    devanagariTitle: 'हिमाचली लोक संगम',
+    subtitle: 'Traditional Himachali Nati & Mandeali folk classics',
     description:
-      'A Himalayan journey uniting Himachali Nati and Darjeeling Nepali acoustic classics.',
+      'A Himalayan journey celebrating Himachali Nati rhythms and vibrant mountain melodies.',
     category: 'Regional',
     region: 'All',
     languageId: 'himachali',
     languageLabel: 'Himachali',
     coverVideoId: 'G3omcFwjBOg',
     accentColor: 'from-cyan-700 to-teal-600',
-    trackIds: [
-      'ml-himachali-rohru-jana',
-      'ml-nepali-wildfire-dadheli',
-    ],
+    trackIds: ['ml-himachali-rohru-jana'],
   },
   {
     id: 'pl-other-hindi-arijit-essentials',
@@ -7132,7 +7043,7 @@ export const OTHER_LANGUAGE_PLAYLISTS: MultiLanguagePlaylist[] = [
     coverVideoId: 'sElE_BfQ67s',
     accentColor: 'from-slate-800 to-teal-700',
     trackIds: [
-      'ml-hindi-jo-tum-mere-ho',
+      'cur26-hindi-anuv-alag-aasmaan',
       'ml-english-apocalypse',
       'ml-punjabi-wishes',
       'ml-urdu-pasoori',

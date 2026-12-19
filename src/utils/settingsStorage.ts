@@ -11,20 +11,26 @@ import {
   saveCustomLanguages,
 } from '../data/multiLanguageCatalog';
 
-export type ThemePreference = 'light' | 'dark' | 'system';
+export type ThemeMode = 'light' | 'dark';
+export type ThemePreference = ThemeMode;
 export type StreamQualityMode = 'auto' | 'data-saver' | 'high-clarity';
 export type LegacyAudioBitrate = '96kbps' | '192kbps' | '320kbps';
 export type AudioSourceFilterMode =
   | 'all'
   | 'copyright-free'
   | 'regional-mainstream';
+export type BottomNavStyle = 'full-docked' | 'floating-pill';
+export type CornerRadiusScale = 'compact' | 'rounded' | 'soft-pill';
 
-export const THEME_PREFERENCE_STORAGE_KEY = 'kafal_theme_preference';
+export const THEME_MODE_STORAGE_KEY = 'kafal_theme_mode';
+export const THEME_PREFERENCE_STORAGE_KEY = THEME_MODE_STORAGE_KEY;
 export const REGION_ACCENT_TINT_STORAGE_KEY = 'kafal_region_accent_tint';
 export const STREAM_QUALITY_STORAGE_KEY = 'kafal_stream_quality';
 export const CROSSFADE_ENABLED_STORAGE_KEY = 'kafal_crossfade_enabled';
 export const SHOW_CULTURAL_NOTES_STORAGE_KEY = 'kafal_show_cultural_notes';
 export const AUDIO_SOURCE_FILTER_STORAGE_KEY = 'kafal_audio_source_filter';
+export const BOTTOM_NAV_STYLE_STORAGE_KEY = 'kafal_bottom_nav_style';
+export const CORNER_RADIUS_STORAGE_KEY = 'kafal_corner_radius';
 
 const FAVORITES_AND_LIBRARY_KEYS = new Set([
   'kafal_fm_favorites_v2',
@@ -43,38 +49,47 @@ const LANGUAGE_AND_PREFERENCE_KEYS = new Set([
   CUSTOM_LANGUAGES_STORAGE_KEY,
   LANGUAGE_MODE_STORAGE_KEY,
   MULTI_LANGUAGE_STORAGE_KEY,
-  THEME_PREFERENCE_STORAGE_KEY,
+  THEME_MODE_STORAGE_KEY,
+  'kafal_theme_preference',
   REGION_ACCENT_TINT_STORAGE_KEY,
   STREAM_QUALITY_STORAGE_KEY,
   CROSSFADE_ENABLED_STORAGE_KEY,
   SHOW_CULTURAL_NOTES_STORAGE_KEY,
   AUDIO_SOURCE_FILTER_STORAGE_KEY,
+  BOTTOM_NAV_STYLE_STORAGE_KEY,
+  CORNER_RADIUS_STORAGE_KEY,
   'kafal_fm_theme_v2',
   'kafal_fm_visual_style_v1',
   'kafal_fm_audio_quality_v1',
   'kafal_fm_eq_preset_v1',
+  'kafal_fm_eq_bands_v1',
   'kafal_fm_background_play_v1',
   'kafal_fm_user_profile_v1',
   'kafal_fm_offline_auto_cache_v1',
+  'kafal_dynamic_thumbnail_accent_v1',
 ]);
 
-export function readThemePreference(): ThemePreference {
-  if (typeof window === 'undefined') return 'light';
+export function readThemePreference(): ThemeMode {
+  if (typeof window === 'undefined') return 'dark';
   try {
-    const raw = localStorage.getItem(THEME_PREFERENCE_STORAGE_KEY);
-    if (raw === 'light' || raw === 'dark' || raw === 'system') return raw;
+    const primary = localStorage.getItem(THEME_MODE_STORAGE_KEY);
+    if (primary === 'light' || primary === 'dark') return primary;
+    const legacyPref = localStorage.getItem('kafal_theme_preference');
+    if (legacyPref === 'light' || legacyPref === 'dark') return legacyPref;
     const legacy = localStorage.getItem('kafal_fm_theme_v2');
+    if (legacy === 'nanda-devi-light') return 'light';
     if (legacy === 'nanda-devi-dark') return 'dark';
-    return 'light';
+    return 'dark';
   } catch {
-    return 'light';
+    return 'dark';
   }
 }
 
-export function saveThemePreference(pref: ThemePreference): void {
+export function saveThemePreference(mode: ThemeMode): void {
   if (typeof window === 'undefined') return;
   try {
-    localStorage.setItem(THEME_PREFERENCE_STORAGE_KEY, pref);
+    localStorage.setItem(THEME_MODE_STORAGE_KEY, mode);
+    localStorage.setItem('kafal_theme_preference', mode);
   } catch {
     // ignore
   }
@@ -221,6 +236,48 @@ export function saveAudioSourceFilter(mode: AudioSourceFilterMode): void {
   }
 }
 
+export function readBottomNavStyle(): BottomNavStyle {
+  if (typeof window === 'undefined') return 'full-docked';
+  try {
+    const raw = localStorage.getItem(BOTTOM_NAV_STYLE_STORAGE_KEY);
+    if (raw === 'floating-pill' || raw === 'full-docked') return raw;
+    return 'full-docked';
+  } catch {
+    return 'full-docked';
+  }
+}
+
+export function saveBottomNavStyle(style: BottomNavStyle): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(BOTTOM_NAV_STYLE_STORAGE_KEY, style);
+  } catch {
+    // ignore
+  }
+}
+
+export function readCornerRadiusScale(): CornerRadiusScale {
+  if (typeof window === 'undefined') return 'rounded';
+  try {
+    const raw = localStorage.getItem(CORNER_RADIUS_STORAGE_KEY);
+    if (raw === 'compact' || raw === 'rounded' || raw === 'soft-pill') {
+      return raw;
+    }
+    return 'rounded';
+  } catch {
+    return 'rounded';
+  }
+}
+
+export function saveCornerRadiusScale(scale: CornerRadiusScale): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(CORNER_RADIUS_STORAGE_KEY, scale);
+  } catch {
+    // ignore
+  }
+}
+
 export interface LocalStorageBreakdown {
   totalBytes: number;
   quotaBytes: number;
@@ -358,7 +415,10 @@ export function resetAllPreferencesStorage(): void {
     saveAudioSourceFilter('all');
     saveCrossfadeEnabled(true);
     saveShowCulturalNotes(true);
-    localStorage.setItem('kafal_fm_eq_preset_v1', 'Balanced');
+    saveBottomNavStyle('full-docked');
+    saveCornerRadiusScale('rounded');
+    localStorage.setItem('kafal_fm_eq_preset_v1', 'Flat');
+    localStorage.setItem('kafal_fm_eq_bands_v1', JSON.stringify([0, 0, 0, 0, 0]));
     localStorage.setItem('kafal_fm_background_play_v1', 'true');
     saveCustomLanguages([]);
     clearSelectedArtists();

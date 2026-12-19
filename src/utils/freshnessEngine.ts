@@ -76,32 +76,29 @@ export function mapGlobalLanguageToMode(lang: GlobalLanguageFilter): LanguageMod
  */
 export function resolveCanonicalTrackLanguage(
   track: Track
-): 'Garhwali' | 'Kumaoni' | 'Jaunsari' | 'Hindi' | 'Punjabi' | 'English' {
+): 'Garhwali' | 'Kumaoni' | 'Jaunsari' | 'Hindi' | 'Punjabi' | 'English' | 'Other' {
+  const rawId = (track.languageId || '').trim().toLowerCase();
   const rawLang = (track.language || '').trim().toLowerCase();
   const rawLabel = (track.languageLabel || '').trim().toLowerCase();
   const rawRegion = (track.region || '').trim().toLowerCase();
+  const rawDialect = (track.dialect || '').trim().toLowerCase();
+  const tokens = [rawId, rawLang, rawLabel, rawRegion, rawDialect].filter(Boolean);
 
-  if (rawLang === 'hindi' || rawLabel === 'hindi' || rawRegion === 'hindi') {
-    return 'Hindi';
-  }
+  if (tokens.includes('hindi')) return 'Hindi';
+  if (tokens.includes('punjabi')) return 'Punjabi';
+  if (tokens.includes('english')) return 'English';
+  if (tokens.includes('kumaoni')) return 'Kumaoni';
+  if (tokens.includes('jaunsari')) return 'Jaunsari';
   if (
-    rawLang === 'punjabi' ||
-    rawLabel === 'punjabi' ||
-    rawRegion === 'punjabi'
+    tokens.includes('garhwali') ||
+    tokens.includes('pahadi') ||
+    tokens.includes('uttarakhandi') ||
+    track.languageGroup === 'pahadi'
   ) {
-    return 'Punjabi';
-  }
-  if (
-    rawLang === 'english' ||
-    rawLabel === 'english' ||
-    rawRegion === 'english'
-  ) {
-    return 'English';
+    return 'Garhwali';
   }
 
-  if (rawLabel === 'kumaoni' || rawRegion === 'kumaoni') return 'Kumaoni';
-  if (rawLabel === 'jaunsari' || rawRegion === 'jaunsari') return 'Jaunsari';
-  return 'Garhwali';
+  return 'Other';
 }
 
 export function matchesGlobalLanguageTrack(

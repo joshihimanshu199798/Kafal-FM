@@ -9,7 +9,7 @@ import {
   sanitizeTrackMetadata,
 } from './trackMetadataParser';
 
-export const LATEST_RELEASES_CACHE_KEY = 'kafal_latest_releases_cache_v6';
+export const LATEST_RELEASES_CACHE_KEY = 'kafal_catalog_v8_latest_releases';
 export const LATEST_RELEASES_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
 
 export interface LatestReleasesCacheEntry {
@@ -148,6 +148,7 @@ export function clearLatestReleasesCache(): void {
   if (typeof window === 'undefined') return;
   try {
     localStorage.removeItem(LATEST_RELEASES_CACHE_KEY);
+    localStorage.removeItem('kafal_latest_releases_cache_v6');
     localStorage.removeItem('kafal_latest_releases_cache_v5');
     localStorage.removeItem('kafal_latest_releases_cache_v4');
     localStorage.removeItem('kafal_latest_releases_cache_v3');

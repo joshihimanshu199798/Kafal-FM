@@ -5,6 +5,7 @@ import {
   CustomLanguageEntry,
   LanguageId,
   MULTI_LANGUAGE_ARTISTS,
+  artistMatchesSelectedLanguages,
 } from '../data/multiLanguageCatalog';
 import { LanguageMultiSelectPicker } from './LanguageMultiSelectPicker';
 import { ArtistSelectionScreen } from './ArtistSelectionScreen';
@@ -36,21 +37,55 @@ export const WelcomeOnboardingScreen: React.FC<
     initialSelectedArtists
   );
 
+  const pruneArtistsForLanguages = (
+    artistIds: string[],
+    languages: LanguageId[]
+  ): string[] => {
+    if (!artistIds.length || !languages.length) return [];
+    const byId = new Map<string, ArtistProfile>();
+    for (const artist of allArtists) {
+      if (artist?.id) byId.set(artist.id, artist);
+    }
+    return Array.from(
+      new Set(
+        artistIds.filter((id) => {
+          const profile = byId.get(id);
+          return (
+            !!profile && artistMatchesSelectedLanguages(profile, languages)
+          );
+        })
+      )
+    );
+  };
+
+  const handleChangeDraftLanguages = (nextLanguages: LanguageId[]) => {
+    setDraftLanguages(nextLanguages);
+    setDraftArtists((prev) => pruneArtistsForLanguages(prev, nextLanguages));
+  };
+
   const selectedCount = draftLanguages.length;
   const canContinue = selectedCount > 0;
 
   if (step === 'artists') {
+    const validDraftArtists = pruneArtistsForLanguages(
+      draftArtists,
+      draftLanguages
+    );
     return (
       <ArtistSelectionScreen
         variant="onboarding"
         selectedLanguages={draftLanguages}
         customLanguages={customLanguages}
         allArtists={allArtists}
-        initialSelectedArtists={draftArtists}
+        initialSelectedArtists={validDraftArtists}
         onBack={() => setStep('languages')}
         onConfirm={(pickedArtists) => {
-          setDraftArtists(pickedArtists);
-          onComplete(draftLanguages, pickedArtists);
+          const strictPicked = pruneArtistsForLanguages(
+            pickedArtists,
+            draftLanguages
+          );
+          setDraftArtists(strictPicked);
+          onComplete(draftLanguages, strictPicked);
         }}
       />
     );
@@ -81,7 +116,7 @@ export const WelcomeOnboardingScreen: React.FC<
             </p>
           </div>
         </div>
-        <span className="text-[11px] font-bold uppercase tracking-wider text-[#0F766E] dark:text-[#2DD4BF] kafal-tabular shrink-0">
+        <span className="text-[11px] font-bold uppercase tracking-wider text-[#E11D48] dark:text-[#FF3B5C] kafal-tabular shrink-0">
           Step 1 of 2
         </span>
       </header>
@@ -105,7 +140,7 @@ export const WelcomeOnboardingScreen: React.FC<
           <LanguageMultiSelectPicker
             selectedLanguages={draftLanguages}
             customLanguages={customLanguages}
-            onChangeSelected={setDraftLanguages}
+            onChangeSelected={handleChangeDraftLanguages}
             showBulkActions={false}
             listMaxHeightClass="max-h-[48dvh] sm:max-h-[380px]"
             emptySelectionHint="Select at least 1 language below to personalize Kafal FM."
@@ -128,7 +163,7 @@ export const WelcomeOnboardingScreen: React.FC<
               setStep('artists');
             }}
             disabled={!canContinue}
-            className="w-full sm:w-auto sm:min-w-[240px] min-h-[48px] px-6 py-3 rounded-2xl bg-[#0F766E] hover:bg-[#0d655e] dark:bg-[#2DD4BF] dark:hover:bg-[#22b8a5] text-white dark:text-[#0C161D] text-sm font-bold flex items-center justify-center gap-2 shadow-md transition-all cursor-pointer kafal-press disabled:opacity-45 disabled:cursor-not-allowed disabled:shadow-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F766E] dark:focus-visible:ring-[#2DD4BF] focus-visible:ring-offset-2"
+            className="w-full sm:w-auto sm:min-w-[240px] min-h-[48px] px-6 py-3 rounded-2xl bg-[#FF3B5C] hover:bg-[#e11d48] text-white text-sm font-bold flex items-center justify-center gap-2 shadow-md transition-all cursor-pointer kafal-press disabled:opacity-45 disabled:cursor-not-allowed disabled:shadow-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF3B5C] focus-visible:ring-offset-2"
           >
             <span className="kafal-tabular">
               Continue · {selectedCount} selected

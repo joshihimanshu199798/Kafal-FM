@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { memo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ChevronDown,
@@ -14,9 +14,85 @@ import { SourceBadge } from './SourceBadge';
 import { useDynamicTrackTheme } from '../utils/artworkAmbientGlow';
 import { parseTrackEntities } from '../utils/trackMetadataParser';
 import { usePlaybackProgress } from '../utils/playbackProgressStore';
+import { BottomNavStyle } from '../utils/settingsStorage';
+
+interface MiniPlayerProgressBarProps {
+  trackDurationSeconds?: number;
+  propCurrentTime?: number;
+  propDuration?: number;
+  trackBg: string;
+  accentSolid: string;
+  heightClass: string;
+  onSeek?: (newTimeSeconds: number) => void;
+}
+
+const MiniPlayerProgressBar: React.FC<MiniPlayerProgressBarProps> = memo(
+  ({
+    trackDurationSeconds,
+    propCurrentTime,
+    propDuration,
+    trackBg,
+    accentSolid,
+    heightClass,
+    onSeek,
+  }) => {
+    const progress = usePlaybackProgress(true);
+    const currentTime =
+      typeof propCurrentTime === 'number' ? propCurrentTime : progress.currentTime;
+    const duration =
+      typeof propDuration === 'number' ? propDuration : progress.duration;
+
+    const fullTrackDuration =
+      typeof trackDurationSeconds === 'number' && trackDurationSeconds >= 45
+        ? trackDurationSeconds
+        : 0;
+    const effectiveDuration =
+      duration > 0 && !(duration <= 35 && fullTrackDuration >= 45)
+        ? duration
+        : fullTrackDuration || 240;
+    const progressRatio = Math.min(
+      1,
+      Math.max(0, effectiveDuration > 0 ? currentTime / effectiveDuration : 0)
+    );
+    const progressPct = progressRatio * 100;
+
+    const handleClick = (e: React.MouseEvent<HTMLDivElement>) => {
+      if (!onSeek || effectiveDuration <= 0) return;
+      e.stopPropagation();
+      const rect = e.currentTarget.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+      onSeek(ratio * effectiveDuration);
+    };
+
+    return (
+      <div
+        onClick={handleClick}
+        role="progressbar"
+        aria-valuemin={0}
+        aria-valuemax={Math.round(effectiveDuration)}
+        aria-valuenow={Math.round(currentTime)}
+        aria-label="Track playback progress"
+        style={{ backgroundColor: trackBg }}
+        className={`w-full ${heightClass} cursor-pointer`}
+      >
+        <div
+          className="h-full transition-[width,background-color] duration-200 ease-linear"
+          style={{
+            width: `${progressPct}%`,
+            backgroundColor: accentSolid,
+          }}
+        />
+      </div>
+    );
+  }
+);
+
+MiniPlayerProgressBar.displayName = 'MiniPlayerProgressBar';
 
 interface FloatingMiniPlayerProps {
   isDark?: boolean;
+  bottomNavStyle?: BottomNavStyle;
   isNowPlayingOpen?: boolean;
   isMiniPlayerCollapsed?: boolean;
   onToggleCollapse?: (collapsed: boolean) => void;
@@ -43,6 +119,7 @@ const CAPSULE_SPRING = {
 
 export const FloatingMiniPlayer: React.FC<FloatingMiniPlayerProps> = ({
   isDark = false,
+  bottomNavStyle = 'full-docked',
   isNowPlayingOpen = false,
   isMiniPlayerCollapsed: controlledCollapsed,
   onToggleCollapse,
@@ -79,25 +156,11 @@ export const FloatingMiniPlayer: React.FC<FloatingMiniPlayerProps> = ({
   const [dragOffsetY, setDragOffsetY] = useState(0);
   const [isSwiping, setIsSwiping] = useState(false);
 
-  const progress = usePlaybackProgress();
-  const currentTime =
-    typeof propCurrentTime === 'number' ? propCurrentTime : progress.currentTime;
-  const duration =
-    typeof propDuration === 'number' ? propDuration : progress.duration;
-
   if (!currentTrack) return null;
 
   const parsedCurrent = parseTrackEntities(currentTrack);
   const displayTitle = parsedCurrent.cleanTitle || currentTrack.title;
   const displayArtist = parsedCurrent.displayArtistLine || currentTrack.artist;
-
-  const effectiveDuration =
-    duration > 0 ? duration : currentTrack.durationSeconds || 240;
-  const progressRatio = Math.min(
-    1,
-    Math.max(0, effectiveDuration > 0 ? currentTime / effectiveDuration : 0)
-  );
-  const progressPct = progressRatio * 100;
 
   const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
     if (e.touches.length !== 1) return;
@@ -161,21 +224,17 @@ export const FloatingMiniPlayer: React.FC<FloatingMiniPlayerProps> = ({
     onToggleFavorite(e);
   };
 
-  const handleProgressBarClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!onSeek || effectiveDuration <= 0) return;
-    e.stopPropagation();
-    const rect = e.currentTarget.getBoundingClientRect();
-    if (rect.width <= 0) return;
-    const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
-    onSeek(ratio * effectiveDuration);
-  };
+  const isFloatingNav = bottomNavStyle === 'floating-pill';
+  const bottomDockOffset = isFloatingNav
+    ? 'calc(84px + env(safe-area-inset-bottom, 0px))'
+    : 'calc(66px + env(safe-area-inset-bottom, 0px))';
 
   return (
     <AnimatePresence mode="wait" initial={false}>
       {!isNowPlayingOpen &&
         (isCollapsed ? (
           /* =============================================================== */
-          /* 2. COMPACT FULL-WIDTH DOCKED BAR (Flush Above Bottom Nav Bar)   */
+          /* 2. COMPACT DOCKED BAR (Flush or Floating Above Bottom Nav Bar)  */
           /* =============================================================== */
           <motion.div
             key="mini-collapsed-dock"
@@ -183,30 +242,25 @@ export const FloatingMiniPlayer: React.FC<FloatingMiniPlayerProps> = ({
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 14 }}
             transition={CAPSULE_SPRING}
-            className="fixed inset-x-0 z-[45] bg-[var(--bg-surface)] border-t kafal-hairline shadow-[0_-4px_16px_rgba(0,0,0,0.06)] dark:shadow-[0_-6px_20px_rgba(0,0,0,0.34)] pointer-events-auto"
+            className={`fixed z-[45] bg-[var(--bg-surface)] pointer-events-auto overflow-hidden ${
+              isFloatingNav
+                ? 'inset-x-3 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 sm:w-[min(92vw,34rem)] rounded-2xl border kafal-hairline shadow-[0_8px_24px_rgba(0,0,0,0.12)] dark:shadow-[0_12px_28px_rgba(0,0,0,0.48)]'
+                : 'inset-x-0 border-t kafal-hairline shadow-[0_-4px_16px_rgba(0,0,0,0.06)] dark:shadow-[0_-6px_20px_rgba(0,0,0,0.34)]'
+            }`}
             style={{
-              bottom: 'calc(66px + env(safe-area-inset-bottom, 0px))',
+              bottom: bottomDockOffset,
             }}
           >
             {/* Subtle full-width playback progress hairline along top edge */}
-            <div
-              onClick={handleProgressBarClick}
-              role="progressbar"
-              aria-valuemin={0}
-              aria-valuemax={Math.round(effectiveDuration)}
-              aria-valuenow={Math.round(currentTime)}
-              aria-label="Track playback progress"
-              style={{ backgroundColor: dynamicTheme.progressTrackBg }}
-              className="w-full h-[2.5px] cursor-pointer"
-            >
-              <div
-                className="h-full transition-[width,background-color] duration-200 ease-linear"
-                style={{
-                  width: `${progressPct}%`,
-                  backgroundColor: dynamicTheme.accentSolid,
-                }}
-              />
-            </div>
+            <MiniPlayerProgressBar
+              trackDurationSeconds={currentTrack.durationSeconds}
+              propCurrentTime={propCurrentTime}
+              propDuration={propDuration}
+              trackBg={dynamicTheme.progressTrackBg}
+              accentSolid={dynamicTheme.accentSolid}
+              heightClass="h-[2.5px]"
+              onSeek={onSeek}
+            />
 
             <div className="w-full max-w-5xl mx-auto px-3 sm:px-5 py-1.5 flex items-center justify-between gap-2.5">
               {/* Expand button to restore taller player bar */}
@@ -296,9 +350,13 @@ export const FloatingMiniPlayer: React.FC<FloatingMiniPlayerProps> = ({
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 20 }}
             transition={CAPSULE_SPRING}
-            className="fixed inset-x-0 z-[45] bg-[var(--bg-surface)] border-t kafal-hairline shadow-[0_-4px_18px_rgba(0,0,0,0.05)] dark:shadow-[0_-6px_22px_rgba(0,0,0,0.32)] pt-2 pb-1.5 pointer-events-auto"
+            className={`fixed inset-x-0 z-[45] ${
+              isFloatingNav
+                ? 'pointer-events-none pb-0.5'
+                : 'bg-[var(--bg-surface)] border-t kafal-hairline shadow-[0_-4px_18px_rgba(0,0,0,0.05)] dark:shadow-[0_-6px_22px_rgba(0,0,0,0.32)] pt-2 pb-1.5 pointer-events-auto'
+            }`}
             style={{
-              bottom: 'calc(66px + env(safe-area-inset-bottom, 0px))',
+              bottom: bottomDockOffset,
             }}
           >
             <motion.div
@@ -312,7 +370,7 @@ export const FloatingMiniPlayer: React.FC<FloatingMiniPlayerProps> = ({
                   ? { type: 'tween', duration: 0.04 }
                   : CAPSULE_SPRING
               }
-              className="w-full max-w-2xl mx-auto px-3"
+              className="w-full max-w-2xl mx-auto px-3 pointer-events-auto"
             >
               <div
                 onTouchStart={handleTouchStart}
@@ -326,24 +384,15 @@ export const FloatingMiniPlayer: React.FC<FloatingMiniPlayerProps> = ({
                 className="relative bg-[var(--bg-card)] rounded-2xl overflow-hidden select-none shadow-[0_8px_24px_-8px_rgba(10,18,26,0.2)] dark:shadow-[0_12px_30px_-8px_rgba(0,0,0,0.65)] border will-change-transform transition-colors duration-300"
               >
                 {/* Thin Interactive Progress Bar Along Top Edge */}
-                <div
-                  onClick={handleProgressBarClick}
-                  role="progressbar"
-                  aria-valuemin={0}
-                  aria-valuemax={Math.round(effectiveDuration)}
-                  aria-valuenow={Math.round(currentTime)}
-                  aria-label="Track playback progress"
-                  style={{ backgroundColor: dynamicTheme.progressTrackBg }}
-                  className="w-full h-[3px] cursor-pointer"
-                >
-                  <div
-                    className="h-full transition-[width,background-color] duration-200 ease-linear"
-                    style={{
-                      width: `${progressPct}%`,
-                      backgroundColor: dynamicTheme.accentSolid,
-                    }}
-                  />
-                </div>
+                <MiniPlayerProgressBar
+                  trackDurationSeconds={currentTrack.durationSeconds}
+                  propCurrentTime={propCurrentTime}
+                  propDuration={propDuration}
+                  trackBg={dynamicTheme.progressTrackBg}
+                  accentSolid={dynamicTheme.accentSolid}
+                  heightClass="h-[3px]"
+                  onSeek={onSeek}
+                />
 
                 <div className="px-2.5 py-2 flex items-center justify-between gap-2">
                   {/* Left Collapse Button (ChevronDown) */}

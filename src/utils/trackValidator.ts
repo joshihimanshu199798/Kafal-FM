@@ -1,4 +1,4 @@
-import type { LanguageId, Track } from '../data/tracks';
+import type { LanguageId } from '../data/tracks';
 
 export const MAX_MUSIC_TRACK_DURATION_SECONDS = 480; // 8 minutes max
 export const MIN_MUSIC_TRACK_DURATION_SECONDS = 35; // reject YouTube Shorts / tiny clips

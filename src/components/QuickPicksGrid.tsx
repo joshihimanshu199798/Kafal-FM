@@ -40,14 +40,14 @@ export const QuickPicksGrid: React.FC<QuickPicksGridProps> = memo(({
               type="button"
               onClick={() => onSelectItem(item)}
               aria-label={`Open ${item.title}`}
-              className={`group h-12 rounded-xl overflow-hidden flex items-center gap-2.5 pr-2.5 text-left transition-colors cursor-pointer kafal-press focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)] ${
+              className={`group min-h-[54px] rounded-xl p-1.5 pr-3 overflow-hidden flex items-center gap-2.5 text-left transition-all cursor-pointer kafal-press focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FF3B5C] ${
                 isActive
-                  ? 'bg-[var(--bg-active-card)] ring-1 ring-[var(--accent-primary)]/50'
-                  : 'bg-[var(--bg-card)] hover:bg-[var(--bg-elevated)] border border-[var(--border-hairline)]'
+                  ? 'bg-[#FFF1F3] dark:bg-[#1C1C22] ring-1 ring-[#FF3B5C]/55 shadow-sm'
+                  : 'bg-[#F7F7F8] dark:bg-[#141417] hover:bg-[#EFEFF1] dark:hover:bg-[#1C1C22] border border-black/[0.08] dark:border-white/[0.06]'
               }`}
             >
-              {/* Flush-left 48x48px square artwork */}
-              <div className="w-12 h-12 shrink-0 overflow-hidden bg-[var(--bg-elevated)]">
+              {/* Square 40x40 rounded-lg cover art */}
+              <div className="w-10 h-10 rounded-lg shrink-0 overflow-hidden bg-[#EFEFF1] dark:bg-[#1C1C22]">
                 {item.kind === 'artist' && item.artist ? (
                   <ArtistPortraitAvatar
                     artist={item.artist}
@@ -55,21 +55,29 @@ export const QuickPicksGrid: React.FC<QuickPicksGridProps> = memo(({
                     photoVideoId={
                       item.artist.photoVideoId || coverTrack?.youtubeId
                     }
-                    sizeClass="w-12 h-12"
-                    roundedClass="rounded-none"
+                    sizeClass="w-10 h-10"
+                    roundedClass="rounded-lg"
                     textClass="text-xs"
                   />
                 ) : coverTrack ? (
                   <SafeCoverImage
                     trackId={coverTrack.id}
+                    uniqueOwnerId={`quickpick:${item.id}`}
                     videoId={coverTrack.youtubeId}
                     src={coverTrack.thumbnailUrl}
                     title={item.title}
                     artist={coverTrack.artist}
+                    fallbackQueryTitle={coverTrack.title}
+                    fallbackCandidates={item.mix?.tracks.slice(0, 6).map((t) => ({
+                      title: t.title,
+                      artist: t.artist,
+                    }))}
+                    artworkKind={item.kind === 'mix' ? 'mix' : 'track'}
+                    loading="eager"
                     alt={item.title}
                     variant="tile"
-                    className="w-12 h-12 rounded-none"
-                    imgClassName="w-full h-full object-cover object-center transition-transform duration-300 group-hover:scale-[1.15]"
+                    className="w-10 h-10 aspect-square rounded-lg"
+                    imgClassName="w-full h-full object-cover object-center transition-transform duration-300 group-hover:scale-[1.05]"
                     isActive={isActive}
                     isPlaying={isPlaying}
                     showEqualizer={false}
@@ -80,12 +88,12 @@ export const QuickPicksGrid: React.FC<QuickPicksGridProps> = memo(({
                     title={item.title}
                     alt={item.title}
                     variant="tile"
-                    className="w-12 h-12 rounded-none"
+                    className="w-10 h-10 rounded-lg"
                   />
                 )}
               </div>
 
-              {/* Bold 1-2 line jump tile title */}
+              {/* Bold 1-2 line capsule title */}
               <span
                 className={`min-w-0 flex-1 font-display text-[12.5px] font-bold leading-[1.2] line-clamp-2 ${
                   isActive ? 'kafal-accent-text' : 'kafal-text-primary'
@@ -101,7 +109,7 @@ export const QuickPicksGrid: React.FC<QuickPicksGridProps> = memo(({
                   className="flex items-end gap-[2px] h-3 shrink-0"
                 >
                   <span className="w-[2.5px] h-full rounded-full bg-[var(--accent-primary)] origin-bottom animate-eq-1" />
-                  <span className="w-[2.5px] h-full rounded-full bg-[var(--accent-primary)] origin-bottom animate-eq-2" />
+                  <span className="w-[2.5px] h-full rounded-full bg-[var(--accent-secondary)] origin-bottom animate-eq-2" />
                   <span className="w-[2.5px] h-full rounded-full bg-[var(--accent-primary)] origin-bottom animate-eq-3" />
                 </div>
               )}

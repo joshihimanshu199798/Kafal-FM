@@ -6,6 +6,7 @@ import { RecommendedTrackItem } from '../utils/recommendations';
 import { TrackArtwork } from './TrackArtwork';
 import { PulsingHeartIcon } from './PulsingHeartIcon';
 import { parseTrackEntities } from '../utils/trackMetadataParser';
+import { TrackCardQuickMenu } from './TrackCardQuickMenu';
 import {
   SHELF_CONTAINER_VARIANTS,
   SHELF_VIEWPORT,
@@ -21,6 +22,9 @@ interface RecommendedForYouShelfProps {
   onSelectTrack: (track: Track, queue: Track[]) => void;
   onPlayMix?: (tracks: Track[]) => void;
   onToggleFavorite: (trackId: string, e?: React.MouseEvent) => void;
+  onPlayNext?: (track: Track, e?: React.MouseEvent) => void;
+  onAddToQueue?: (track: Track, e?: React.MouseEvent) => void;
+  onStartArtistRadio?: (track: Track, e?: React.MouseEvent) => void;
 }
 
 export const RecommendedForYouShelf: React.FC<RecommendedForYouShelfProps> = ({
@@ -32,6 +36,9 @@ export const RecommendedForYouShelf: React.FC<RecommendedForYouShelfProps> = ({
   onSelectTrack,
   onPlayMix,
   onToggleFavorite,
+  onPlayNext,
+  onAddToQueue,
+  onStartArtistRadio,
 }) => {
   const prefersReducedMotion = useReducedMotion();
   const cardVariants = useMemo(
@@ -91,7 +98,7 @@ export const RecommendedForYouShelf: React.FC<RecommendedForYouShelfProps> = ({
         initial="hidden"
         whileInView="visible"
         viewport={SHELF_VIEWPORT}
-        className="-mx-4 px-4 sm:-mx-6 sm:px-6 scroll-px-4 sm:scroll-px-6 flex items-stretch gap-3.5 overflow-x-auto snap-x snap-mandatory no-scrollbar pb-1"
+        className="-mx-4 px-4 pr-4 sm:-mx-6 sm:px-6 sm:pr-6 scroll-px-4 sm:scroll-px-6 flex items-stretch gap-3.5 overflow-x-auto snap-x snap-mandatory no-scrollbar pb-1"
       >
         {items.map(({ track, reason }, idx) => {
           const isCurrent = currentTrack?.id === track.id;
@@ -125,13 +132,14 @@ export const RecommendedForYouShelf: React.FC<RecommendedForYouShelfProps> = ({
               >
                 <TrackArtwork
                   trackId={track.id}
+                  uniqueOwnerId={`rec:${track.id}`}
                   videoId={track.youtubeId}
                   thumbnailUrl={track.thumbnailUrl}
                   region={track.region}
                   alt={parsed.cleanTitle}
                   artist={parsed.primaryArtist}
                   className="w-full h-full rounded-xl"
-                  imgClassName="w-full h-full object-cover object-center scale-105 group-hover:scale-110 transition-transform duration-300"
+                  imgClassName="w-full h-full object-cover object-center group-hover:scale-[1.04] transition-transform duration-300"
                   isActive={isCurrent}
                   isPlaying={isCurrent && isPlaying}
                   showEqualizer={true}
@@ -146,14 +154,14 @@ export const RecommendedForYouShelf: React.FC<RecommendedForYouShelfProps> = ({
                       ? `Remove ${parsed.cleanTitle} from Liked Vault`
                       : `Like ${parsed.cleanTitle}`
                   }
-                  className="absolute top-2 right-2 w-7 h-7 rounded-full bg-[#0D1318]/78 ring-1 ring-white/15 flex items-center justify-center text-white hover:scale-105 transition-transform cursor-pointer z-10"
+                  className="absolute top-2 right-2 w-7 h-7 rounded-full bg-[#09090B]/75 backdrop-blur-md ring-1 ring-white/15 flex items-center justify-center text-white hover:scale-105 transition-transform cursor-pointer z-10"
                 >
                   <PulsingHeartIcon
                     isLiked={isLiked}
                     className={`w-3.5 h-3.5 ${
-                      isLiked ? 'text-[#EA580C]' : 'text-white'
+                      isLiked ? 'text-[#FF3B5C]' : 'text-white'
                     }`}
-                    ringClassName="border-[#EA580C]"
+                    ringClassName="border-[#FF3B5C]"
                   />
                 </button>
 
@@ -163,7 +171,7 @@ export const RecommendedForYouShelf: React.FC<RecommendedForYouShelfProps> = ({
                   className={`absolute bottom-2 right-2 w-8 h-8 rounded-full flex items-center justify-center shadow-md transition-all duration-150 ${
                     isCurrent
                       ? 'kafal-btn-primary opacity-100 scale-100'
-                      : 'bg-[#0D1318]/85 text-white ring-1 ring-white/20 opacity-95 group-hover:bg-[var(--accent-primary)] group-hover:opacity-100 group-hover:scale-105'
+                      : 'bg-[#09090B]/80 backdrop-blur-md text-white ring-1 ring-white/15 opacity-95 group-hover:bg-[#FF3B5C] group-hover:opacity-100 group-hover:scale-105'
                   }`}
                 >
                   {isCurrent && isPlaying ? (
@@ -175,13 +183,29 @@ export const RecommendedForYouShelf: React.FC<RecommendedForYouShelfProps> = ({
               </div>
 
               <div className="mt-2.5 min-w-0 space-y-0.5">
-                <h3
-                  className={`font-display text-[13.5px] font-bold truncate leading-snug ${
-                    isCurrent ? 'kafal-accent-text' : 'kafal-text-primary'
-                  }`}
-                >
-                  {parsed.cleanTitle}
-                </h3>
+                <div className="flex items-start justify-between gap-1">
+                  <h3
+                    className={`font-display text-[13.5px] font-bold truncate leading-snug ${
+                      isCurrent ? 'kafal-accent-text' : 'kafal-text-primary'
+                    }`}
+                  >
+                    {parsed.cleanTitle}
+                  </h3>
+                  <TrackCardQuickMenu
+                    trackTitle={parsed.cleanTitle}
+                    onPlayNext={
+                      onPlayNext ? (e) => onPlayNext(track, e) : undefined
+                    }
+                    onAddToQueue={
+                      onAddToQueue ? (e) => onAddToQueue(track, e) : undefined
+                    }
+                    onStartArtistRadio={
+                      onStartArtistRadio
+                        ? (e) => onStartArtistRadio(track, e)
+                        : undefined
+                    }
+                  />
+                </div>
                 <p className="text-xs kafal-text-secondary truncate leading-snug">
                   {parsed.displayArtistLine}
                 </p>

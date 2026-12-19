@@ -6,6 +6,7 @@ import {
 } from '../data/multiLanguageCatalog';
 import { fetchAllSongsByArtist } from '../utils/smartSearch';
 import { isCompilationOrMashupTitle } from '../utils/queueUtils';
+import { isCompilationOrBannerRelease } from '../utils/squareArtworkResolver';
 
 export interface ArtistSyncProgress {
   percent: number;
@@ -49,7 +50,7 @@ interface ItunesResultItem {
 
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 const CACHE_PREFIX = 'kafal_artist_songs_';
-const CACHE_SCHEMA_VERSION = 4;
+const CACHE_SCHEMA_VERSION = 7;
 
 export function getArtistSlug(artist: ArtistProfile): string {
   const base = (artist.id || artist.name || 'artist')
@@ -288,6 +289,11 @@ function scoreItunesCandidate(item: ItunesResultItem): number {
   }
   if (!/remix|lofi|dj mix|unplugged/i.test(title)) score += 15;
   if (!/karaoke|instrumental|compilation/i.test(album)) score += 10;
+  if (isCompilationOrBannerRelease(item.collectionName, item.artistName, item.trackName)) {
+    score -= 65;
+  } else if (/\s-\s*(single|ep)$/i.test(album)) {
+    score += 18;
+  }
   return score;
 }
 
@@ -415,9 +421,7 @@ function convertItunesItemToTrack(
         },
     credits: {
       leadSingers: resolvedArtistName,
-      coSingers: isUttarakhandi
-        ? 'Uttarakhand Folk Ensemble'
-        : `${artistLanguage} Ensemble`,
+      coSingers: '',
       lyricist: resolvedArtistName,
       composer: resolvedArtistName,
       arranger: isUttarakhandi
@@ -749,7 +753,7 @@ export async function fetchArtistFullDiscography(
           },
           credits: {
             leadSingers: artist.name,
-            coSingers: 'Ensemble',
+            coSingers: '',
             lyricist: artist.name,
             composer: artist.name,
             arranger: isPahadi ? 'Uttarakhand Studio' : 'Studio Production',

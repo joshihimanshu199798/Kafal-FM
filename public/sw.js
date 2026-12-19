@@ -1,5 +1,5 @@
-const CACHE_NAME = 'kafal-fm-cache-v24';
-const MEDIA_ART_CACHE = 'kafal-fm-media-art-v1';
+const CACHE_NAME = 'kafal-fm-cache-v29';
+const MEDIA_ART_CACHE = 'kafal-fm-media-art-v2';
 const PLAYBACK_CHANNEL_NAME = 'kafal-fm-playback-sw';
 
 const ASSETS_TO_CACHE = [
@@ -395,6 +395,10 @@ self.addEventListener('fetch', (event) => {
     url.pathname === '/' ||
     url.pathname.endsWith('.html') ||
     url.pathname.endsWith('.js') ||
+    url.pathname.endsWith('.mjs') ||
+    url.pathname.endsWith('.ts') ||
+    url.pathname.endsWith('.tsx') ||
+    url.pathname.endsWith('.jsx') ||
     url.pathname.endsWith('.css') ||
     url.pathname.startsWith('/api/') ||
     url.pathname.startsWith('/src/') ||

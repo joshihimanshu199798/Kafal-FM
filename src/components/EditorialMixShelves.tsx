@@ -66,14 +66,21 @@ const MixCardItem: React.FC<{
       >
         <SafeCoverImage
           trackId={mix.coverTrack.id}
+          uniqueOwnerId={`mix:${mix.id}`}
           videoId={mix.coverTrack.youtubeId}
           src={mix.coverTrack.thumbnailUrl}
           title={mix.title}
           artist={mix.coverTrack.artist}
+          fallbackQueryTitle={mix.coverTrack.title}
+          fallbackCandidates={mix.tracks.slice(0, 6).map((t) => ({
+            title: t.title,
+            artist: t.artist,
+          }))}
+          artworkKind="mix"
           alt={mix.title}
           variant="card"
-          className="w-full h-full rounded-xl"
-          imgClassName="w-full h-full object-cover object-center scale-105 group-hover:scale-110 transition-transform duration-300"
+          className="w-full h-full aspect-square rounded-xl"
+          imgClassName="w-full h-full object-cover object-center group-hover:scale-[1.04] transition-transform duration-300"
           isActive={isMixActive}
           isPlaying={isMixActive && isPlaying}
           showEqualizer={true}
@@ -94,7 +101,7 @@ const MixCardItem: React.FC<{
           className={`absolute bottom-2 right-2 w-8 h-8 rounded-full flex items-center justify-center shadow-md transition-all duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] ${
             isMixActive
               ? 'kafal-btn-primary opacity-100 scale-100'
-              : 'bg-[#0D1318]/85 hover:bg-[var(--accent-primary)] text-white ring-1 ring-white/20 opacity-95 group-hover:opacity-100 group-hover:scale-105'
+              : 'bg-[#09090B]/80 backdrop-blur-md hover:bg-[#FF3B5C] text-white ring-1 ring-white/15 opacity-95 group-hover:opacity-100 group-hover:scale-105'
           }`}
         >
           {isMixActive && isPlaying ? (
@@ -186,7 +193,7 @@ export const EditorialMixShelves: React.FC<EditorialMixShelvesProps> = ({
           initial="hidden"
           whileInView="visible"
           viewport={SHELF_VIEWPORT}
-          className="-mx-4 px-4 sm:-mx-6 sm:px-6 scroll-px-4 sm:scroll-px-6 flex items-stretch gap-3.5 overflow-x-auto snap-x snap-mandatory no-scrollbar pb-1"
+          className="-mx-4 px-4 pr-4 sm:-mx-6 sm:px-6 sm:pr-6 scroll-px-4 sm:scroll-px-6 flex items-stretch gap-3.5 overflow-x-auto snap-x snap-mandatory no-scrollbar pb-1"
         >
           {editorialHitMixes.map((mix, idx) => (
             <MixCardItem
@@ -270,7 +277,7 @@ export const EditorialMixShelves: React.FC<EditorialMixShelvesProps> = ({
           initial="hidden"
           whileInView="visible"
           viewport={SHELF_VIEWPORT}
-          className="-mx-4 px-4 sm:-mx-6 sm:px-6 scroll-px-4 sm:scroll-px-6 flex items-stretch gap-3.5 overflow-x-auto snap-x snap-mandatory no-scrollbar pb-1"
+          className="-mx-4 px-4 pr-4 sm:-mx-6 sm:px-6 sm:pr-6 scroll-px-4 sm:scroll-px-6 flex items-stretch gap-3.5 overflow-x-auto snap-x snap-mandatory no-scrollbar pb-1"
         >
           {shelf.mixes.map((mix, idx) => (
             <MixCardItem

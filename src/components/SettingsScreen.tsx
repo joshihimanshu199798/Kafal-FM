@@ -6,11 +6,11 @@ import {
   Clock,
   Globe2,
   HardDrive,
-  Laptop,
   Moon,
   Plus,
   RefreshCw,
   RotateCcw,
+  Sliders,
   SlidersHorizontal,
   Sparkles,
   Sun,
@@ -18,7 +18,6 @@ import {
   Users,
   Volume2,
   Wifi,
-  X,
 } from 'lucide-react';
 import { ArtistProfile } from '../data/tracks';
 import {
@@ -29,14 +28,24 @@ import {
 import { ArtistPortraitAvatar } from './ArtistPortraitAvatar';
 import { LanguageMultiSelectPicker } from './LanguageMultiSelectPicker';
 import { SleepTimerMode } from './PlayerOptionsSheet';
+import { EqualizerPreset } from '../utils/audioEqualizer';
 import {
   AudioSourceFilterMode,
+  BottomNavStyle,
+  CornerRadiusScale,
   LocalStorageBreakdown,
   StreamQualityMode,
   ThemePreference,
   formatStorageBytes,
   inspectLocalStorageUsage,
 } from '../utils/settingsStorage';
+import {
+  AudioDspRuntimeStatus,
+  AudioDspSettings,
+  readAudioDspSettings,
+  sharedAudioDspEngine,
+  subscribeAudioDspSettings,
+} from '../services/audioDspEngine';
 
 interface SettingsScreenProps {
   // 1. Listening Languages & Preferred Artists
@@ -53,19 +62,34 @@ interface SettingsScreenProps {
   ) => CustomLanguageEntry | null;
   onRemoveCustomLanguage: (languageId: LanguageId) => void;
 
-  // 2. Appearance & Theme
+  // 2. Appearance (Single Matched Light/Dark Theme Pair)
   themePreference: ThemePreference;
   resolvedTheme: 'nanda-devi-light' | 'nanda-devi-dark';
   onChangeThemePreference: (pref: ThemePreference) => void;
-  regionAccentTintEnabled: boolean;
-  onToggleRegionAccentTint: () => void;
-  activeTintLabel: string;
+  bottomNavStyle?: BottomNavStyle;
+  onChangeBottomNavStyle?: (style: BottomNavStyle) => void;
+  cornerRadius?: CornerRadiusScale;
+  onChangeCornerRadius?: (scale: CornerRadiusScale) => void;
+  regionAccentTintEnabled?: boolean;
+  onToggleRegionAccentTint?: () => void;
+  dynamicThumbnailAccentEnabled?: boolean;
+  onToggleDynamicThumbnailAccent?: () => void;
+  activeTintLabel?: string;
 
-  // 3. Audio & Streaming Quality + Multi-Source Catalog Filter
+  // 3. Audio & Streaming Quality + Multi-Source Catalog Filter + Equalizer
   streamQuality: StreamQualityMode;
   onChangeStreamQuality: (mode: StreamQualityMode) => void;
   audioSourceFilter: AudioSourceFilterMode;
   onChangeAudioSourceFilter: (mode: AudioSourceFilterMode) => void;
+  copyrightFreeSourceCounts?: {
+    cc0: number;
+    audius: number;
+    archive: number;
+    total: number;
+  };
+  onRefreshCopyrightFree?: () => void;
+  eqPreset: EqualizerPreset;
+  onOpenEqualizer: () => void;
   backgroundPlayEnabled: boolean;
   onToggleBackgroundPlay: () => void;
   crossfadeEnabled: boolean;
@@ -81,8 +105,15 @@ interface SettingsScreenProps {
   offlineCachedCount: number;
   totalThumbnailBlobBytes: number;
   favoritesCount: number;
+  isRefreshingCatalog?: boolean;
+  onRefreshCatalogAndClearStaleCache: () => void;
   onClearCachedMetadata: () => void;
   onResetAllPreferences: () => void;
+
+  // 6. Local Personalization & Privacy Controls
+  onResetRecommendations?: () => void;
+  onClearPersonalizationHistory?: () => void;
+  onClearArtworkCache?: () => void;
 }
 
 const SLEEP_TIMER_PRESETS: Array<{
@@ -176,13 +207,23 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   themePreference,
   resolvedTheme,
   onChangeThemePreference,
+  bottomNavStyle,
+  onChangeBottomNavStyle,
+  cornerRadius,
+  onChangeCornerRadius,
   regionAccentTintEnabled,
   onToggleRegionAccentTint,
+  dynamicThumbnailAccentEnabled,
+  onToggleDynamicThumbnailAccent,
   activeTintLabel,
   streamQuality,
   onChangeStreamQuality,
   audioSourceFilter,
   onChangeAudioSourceFilter,
+  copyrightFreeSourceCounts,
+  onRefreshCopyrightFree,
+  eqPreset,
+  onOpenEqualizer,
   backgroundPlayEnabled,
   onToggleBackgroundPlay,
   crossfadeEnabled,
@@ -194,9 +235,24 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   offlineCachedCount,
   totalThumbnailBlobBytes,
   favoritesCount,
+  isRefreshingCatalog = false,
+  onRefreshCatalogAndClearStaleCache,
   onClearCachedMetadata,
   onResetAllPreferences,
+  onResetRecommendations,
+  onClearPersonalizationHistory,
+  onClearArtworkCache,
 }) => {
+  const [confirmPrivacyAction, setConfirmPrivacyAction] = useState<
+    null | 'history' | 'recommendations' | 'artwork'
+  >(null);
+  const [releaseAlertsEnabled, setReleaseAlertsEnabled] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('kafal_release_alerts_v1') === 'true';
+    } catch {
+      return false;
+    }
+  });
   // Draft language multi-select state so tapping Continue saves & opens Artist Picker
   const [draftLanguages, setDraftLanguages] =
     useState<LanguageId[]>(selectedLanguages);
@@ -225,6 +281,27 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   // Custom language form state
   const [customLangName, setCustomLangName] = useState('');
   const [customLangError, setCustomLangError] = useState<string | null>(null);
+  const [customSleepInput, setCustomSleepInput] = useState('25');
+  const [dspSettings, setDspSettings] = useState<AudioDspSettings>(() =>
+    readAudioDspSettings()
+  );
+  const [dspStatus, setDspStatus] = useState<AudioDspRuntimeStatus>(() =>
+    sharedAudioDspEngine.getStatus()
+  );
+
+  useEffect(() => {
+    setDspSettings(readAudioDspSettings());
+    const unsubSettings = subscribeAudioDspSettings((next) =>
+      setDspSettings(next)
+    );
+    const unsubStatus = sharedAudioDspEngine.subscribeStatus((status) =>
+      setDspStatus(status)
+    );
+    return () => {
+      unsubSettings();
+      unsubStatus();
+    };
+  }, []);
 
   // Storage & reset modal state
   const [storageStats, setStorageStats] = useState<LocalStorageBreakdown>(() =>
@@ -245,8 +322,13 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
     selectedArtists,
     customLanguages,
     themePreference,
+    bottomNavStyle,
+    cornerRadius,
     regionAccentTintEnabled,
+    dynamicThumbnailAccentEnabled,
     streamQuality,
+    audioSourceFilter,
+    eqPreset,
     backgroundPlayEnabled,
     crossfadeEnabled,
     offlineCachedCount,
@@ -310,7 +392,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             Customize your listening languages, theme, playback quality, and storage.
           </p>
         </div>
-        <div className="text-xs kafal-text-muted kafal-tabular shrink-0">
+        <div className="text-xs text-[#52525B] dark:text-[#A1A1AA] kafal-tabular shrink-0">
           <span>
             {selectedLanguages.length}{' '}
             {selectedLanguages.length === 1 ? 'language' : 'languages'} active
@@ -318,10 +400,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           <span aria-hidden="true" className="mx-1.5">
             ·
           </span>
-          <span>
-            {resolvedTheme === 'nanda-devi-dark'
-              ? 'Midnight Ridge'
-              : 'Alpine Snow'}
+          <span className="text-[#E11D48] dark:text-[#FF3B5C] font-semibold">
+            {resolvedTheme === 'nanda-devi-dark' ? 'Obsidian Pulse' : 'White'}
           </span>
         </div>
       </div>
@@ -371,7 +451,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         />
 
         {hasPendingLanguageChanges && (
-          <div className="rounded-2xl p-3.5 bg-[#0F766E]/10 dark:bg-[#2DD4BF]/12 border border-[#0F766E]/35 dark:border-[#2DD4BF]/35 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="rounded-2xl p-3.5 bg-[#FF3B5C]/10 border border-[#FF3B5C]/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="min-w-0">
               <p className="text-xs font-bold kafal-text-primary">
                 Languages updated ({draftLanguages.length} selected)
@@ -391,7 +471,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               <button
                 type="button"
                 onClick={() => onUpdateLanguagesAndPickArtists(draftLanguages)}
-                className="min-h-[44px] px-4 py-2 rounded-xl bg-[#0F766E] hover:bg-[#0d655e] dark:bg-[#2DD4BF] dark:hover:bg-[#22b8a5] text-white dark:text-[#0C161D] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer kafal-press shadow-sm"
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-[#FF3B5C] hover:bg-[#e11d48] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer kafal-press shadow-sm"
               >
                 <span>Continue</span>
                 <ArrowRight className="w-3.5 h-3.5 shrink-0" />
@@ -447,7 +527,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         className="kafal-card rounded-3xl p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
       >
         <div className="flex items-start gap-3.5 min-w-0">
-          <div className="w-11 h-11 rounded-2xl bg-[var(--bg-elevated)] flex items-center justify-center shrink-0 text-[#0F766E] dark:text-[#2DD4BF]">
+          <div className="w-11 h-11 rounded-2xl bg-[var(--bg-elevated)] flex items-center justify-center shrink-0 text-[#E11D48] dark:text-[#FF3B5C]">
             <Users className="w-5 h-5" />
           </div>
           <div className="min-w-0 space-y-1.5">
@@ -458,7 +538,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               >
                 Preferred Artists
               </h2>
-              <span className="text-xs font-bold text-[#0F766E] dark:text-[#2DD4BF] kafal-tabular">
+              <span className="text-xs font-bold text-[#E11D48] dark:text-[#FF3B5C] kafal-tabular">
                 {selectedArtistProfiles.length} selected
               </span>
             </div>
@@ -495,7 +575,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         <button
           type="button"
           onClick={onOpenArtistPicker}
-          className="min-h-[44px] px-4 py-2 rounded-xl bg-[#0F766E] hover:bg-[#0d655e] dark:bg-[#2DD4BF] dark:hover:bg-[#22b8a5] text-white dark:text-[#0C161D] text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer kafal-press"
+          className="min-h-[44px] px-4 py-2 rounded-xl bg-[#FF3B5C] hover:bg-[#e11d48] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer kafal-press"
         >
           <span>Edit Artists</span>
           <ArrowRight className="w-3.5 h-3.5 shrink-0" />
@@ -507,144 +587,62 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
       {/* ================================================================== */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-stretch">
         {/* ================================================================ */}
-        {/* CARD 2: APPEARANCE & THEME                                       */}
+        {/* ================================================================ */}
+        {/* CARD 2: APPEARANCE (White Light / Obsidian Pulse Dark / System) */}
         {/* ================================================================ */}
         <section
           aria-labelledby="settings-appearance-heading"
-          className="kafal-card rounded-3xl p-5 sm:p-6 flex flex-col justify-between gap-5"
+          className="kafal-card rounded-3xl p-5 sm:p-6 flex flex-col justify-between gap-4"
         >
-          <div className="space-y-4">
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-start gap-3">
-                <div className="w-10 h-10 rounded-2xl bg-[var(--bg-elevated)] flex items-center justify-center shrink-0 kafal-accent-text">
-                  {resolvedTheme === 'nanda-devi-dark' ? (
-                    <Moon className="w-5 h-5" />
-                  ) : (
-                    <Sun className="w-5 h-5" />
-                  )}
-                </div>
-                <div>
-                  <h2
-                    id="settings-appearance-heading"
-                    className="font-display font-extrabold text-base sm:text-lg kafal-text-primary"
-                  >
-                    Appearance &amp; Theme
-                  </h2>
-                  <p className="text-xs kafal-text-secondary mt-0.5">
-                    Nanda Devi Glacier &amp; Copper dual palette
-                  </p>
-                </div>
-              </div>
-              <div className="flex items-center gap-1.5 pt-1" aria-hidden="true">
-                <span
-                  className="w-3.5 h-3.5 rounded-full ring-1 ring-black/15 dark:ring-white/20"
-                  style={{ backgroundColor: '#0284C7' }}
-                />
-                <span
-                  className="w-3.5 h-3.5 rounded-full ring-1 ring-black/15 dark:ring-white/20"
-                  style={{ backgroundColor: '#C2592B' }}
-                />
-              </div>
+          <div className="flex items-start justify-between gap-3">
+            <div className="space-y-1 min-w-0">
+              <h2
+                id="settings-appearance-heading"
+                className="font-display font-bold text-base kafal-text-primary"
+              >
+                Appearance
+              </h2>
+              <p className="text-xs kafal-text-secondary leading-relaxed">
+                Switch anytime between crisp White and Obsidian Pulse dark mode. Both keep the coral-crimson accent.
+              </p>
             </div>
-
-            {/* 3-Way Theme Mode Selector */}
-            <div
-              role="radiogroup"
-              aria-label="Theme mode"
-              className="grid grid-cols-1 sm:grid-cols-3 gap-2.5"
-            >
-              {(
-                [
-                  {
-                    id: 'light',
-                    title: 'Alpine Snow',
-                    sub: 'Light mode',
-                    icon: Sun,
-                    previewBg: '#F0F7FA',
-                    previewAccent: '#0284C7',
-                  },
-                  {
-                    id: 'dark',
-                    title: 'Midnight Ridge',
-                    sub: 'Dark mode',
-                    icon: Moon,
-                    previewBg: '#0C161D',
-                    previewAccent: '#38BDF8',
-                  },
-                  {
-                    id: 'system',
-                    title: 'System Auto',
-                    sub:
-                      resolvedTheme === 'nanda-devi-dark'
-                        ? 'Auto · Dark'
-                        : 'Auto · Light',
-                    icon: Laptop,
-                    previewBg:
-                      resolvedTheme === 'nanda-devi-dark'
-                        ? '#13222C'
-                        : '#E2EFF5',
-                    previewAccent: '#C2592B',
-                  },
-                ] as const
-              ).map((option) => {
-                const active = themePreference === option.id;
-                const Icon = option.icon;
-                return (
-                  <button
-                    key={option.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={active}
-                    onClick={() => onChangeThemePreference(option.id)}
-                    className={`min-h-[76px] p-3 rounded-2xl text-left border transition-colors flex flex-col justify-between gap-2 cursor-pointer kafal-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] ${
-                      active
-                        ? 'bg-[var(--bg-active-card)] border-[var(--accent-primary)]'
-                        : 'bg-[var(--bg-elevated)]/65 border-transparent hover:border-[var(--border-ink)]'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <Icon
-                        className={`w-4 h-4 ${
-                          active ? 'kafal-accent-text' : 'kafal-text-secondary'
-                        }`}
-                      />
-                      <span
-                        aria-hidden="true"
-                        className="w-4 h-4 rounded-full border border-black/15 dark:border-white/20 flex items-center justify-center"
-                        style={{ backgroundColor: option.previewBg }}
-                      >
-                        <span
-                          className="w-1.5 h-1.5 rounded-full"
-                          style={{ backgroundColor: option.previewAccent }}
-                        />
-                      </span>
-                    </div>
-                    <div className="min-w-0">
-                      <p className="text-xs font-bold kafal-text-primary truncate">
-                        {option.title}
-                      </p>
-                      <p className="text-[11px] kafal-text-muted truncate">
-                        {option.sub}
-                      </p>
-                    </div>
-                  </button>
-                );
-              })}
+            <div className="flex items-center gap-1.5 shrink-0" aria-hidden="true">
+              <span className="w-4 h-4 rounded-full bg-white border border-black/15" />
+              <span className="w-4 h-4 rounded-full bg-[#09090B] border border-white/20" />
+              <span className="w-4 h-4 rounded-full bg-[#FF3B5C]" />
             </div>
           </div>
 
-          <div className="pt-3 border-t kafal-hairline">
-            <M3SwitchRow
-              id="settings-region-accent-tint"
-              checked={regionAccentTintEnabled}
-              onChange={onToggleRegionAccentTint}
-              label="Subtle region-adaptive accent tint"
-              description={
-                regionAccentTintEnabled
-                  ? `Active · Gently adapts glacier highlights for ${activeTintLabel}`
-                  : 'Off · Uses standard Nanda Devi Glacier & Copper tones'
-              }
-            />
+          <div
+            role="radiogroup"
+            aria-label="Choose theme mode"
+            className="grid grid-cols-2 gap-2.5"
+          >
+            {(
+              [
+                { id: 'light', label: 'White', icon: Sun },
+                { id: 'dark', label: 'Obsidian Dark', icon: Moon },
+              ] as const
+            ).map(({ id, label, icon: Icon }) => {
+              const active = themePreference === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  onClick={() => onChangeThemePreference(id)}
+                  className={`min-h-[44px] px-3 rounded-2xl text-xs font-bold inline-flex items-center justify-center gap-1.5 border transition-all cursor-pointer kafal-press ${
+                    active
+                      ? 'bg-[#FF3B5C] text-white border-transparent shadow-sm'
+                      : 'bg-white dark:bg-[#1C1C21] text-[#09090B] dark:text-[#A1A1AA] border-black/[0.08] dark:border-white/[0.08] hover:border-[#FF3B5C]/40'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5 shrink-0" />
+                  <span>{label}</span>
+                </button>
+              );
+            })}
           </div>
         </section>
 
@@ -811,6 +809,65 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 );
               })}
             </div>
+            {copyrightFreeSourceCounts && (
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] kafal-text-secondary">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="px-2 py-0.5 rounded-md bg-[var(--bg-elevated)] font-semibold">
+                    CC0 Instant ({copyrightFreeSourceCounts.cc0})
+                  </span>
+                  <span className="px-2 py-0.5 rounded-md bg-[var(--bg-elevated)] font-semibold">
+                    Audius ({copyrightFreeSourceCounts.audius})
+                  </span>
+                  <span className="px-2 py-0.5 rounded-md bg-[var(--bg-elevated)] font-semibold">
+                    Archive ({copyrightFreeSourceCounts.archive})
+                  </span>
+                </div>
+                {onRefreshCopyrightFree && (
+                  <button
+                    type="button"
+                    onClick={onRefreshCopyrightFree}
+                    className="inline-flex items-center gap-1 text-[11px] font-bold kafal-accent-text hover:underline cursor-pointer"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    <span>Sync CC Sources</span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="pt-3 border-t kafal-hairline flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <p className="text-sm font-semibold kafal-text-primary leading-snug">
+                  Sound Studio · Audio DSP
+                </p>
+                {dspStatus.corsFallbackActive && (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/25 whitespace-nowrap">
+                    Standard Fallback
+                  </span>
+                )}
+              </div>
+              <p className="text-xs kafal-text-secondary mt-0.5 leading-snug">
+                <span className="font-bold kafal-accent-text">
+                  {dspSettings.eqPreset !== 'Custom' ? dspSettings.eqPreset : eqPreset}
+                </span>
+                {' · '}
+                {dspSettings.crossfadeSeconds > 0
+                  ? `${dspSettings.crossfadeSeconds}s Crossfade`
+                  : 'Crossfade Off'}
+                {dspSettings.nightDriveLeveler ? ' · Night Drive' : ''}
+                {dspSettings.vocalReduce ? ' · Karaoke' : ''}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenEqualizer}
+              className="min-h-[44px] px-4 py-2 rounded-full bg-[var(--accent-primary)] text-white  hover:brightness-110 text-xs font-extrabold flex items-center gap-1.5 shrink-0 cursor-pointer kafal-press shadow-xs whitespace-nowrap"
+            >
+              <Sliders className="w-3.5 h-3.5" />
+              <span>DSP / Sound</span>
+            </button>
           </div>
 
           <div className="pt-3 border-t kafal-hairline divide-y divide-[var(--border-hairline)]">
@@ -825,8 +882,62 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               id="settings-crossfade-toggle"
               checked={crossfadeEnabled}
               onChange={onToggleCrossfade}
-              label="Smooth Crossfade & Gentle Fade-Out"
-              description="Softly eases volume in on track changes and fades out smoothly at track end."
+              label="Smooth Dual-Deck Crossfade"
+              description="Seamlessly blends queued tracks across two audio decks with gentle fade transitions."
+            />
+            {crossfadeEnabled && (
+              <div className="py-3 space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <label
+                    htmlFor="settings-crossfade-seconds"
+                    className="font-semibold kafal-text-primary"
+                  >
+                    Crossfade Duration
+                  </label>
+                  <span className="font-mono font-bold kafal-accent-text kafal-tabular">
+                    {dspSettings.crossfadeSeconds === 0
+                      ? 'Off (0s)'
+                      : `${dspSettings.crossfadeSeconds}s`}
+                  </span>
+                </div>
+                <input
+                  id="settings-crossfade-seconds"
+                  type="range"
+                  min={0}
+                  max={8}
+                  step={1}
+                  value={dspSettings.crossfadeSeconds}
+                  onChange={(e) =>
+                    sharedAudioDspEngine.updateSettings({
+                      crossfadeSeconds: Number(e.target.value),
+                    })
+                  }
+                  aria-label="Crossfade duration in seconds"
+                  className="w-full kafal-range min-h-[28px]"
+                />
+              </div>
+            )}
+            <M3SwitchRow
+              id="settings-night-drive-toggle"
+              checked={dspSettings.nightDriveLeveler}
+              onChange={() =>
+                sharedAudioDspEngine.updateSettings({
+                  nightDriveLeveler: !dspSettings.nightDriveLeveler,
+                })
+              }
+              label="Night Drive Smart Leveler"
+              description="Uses Web Audio dynamic range compression so quiet vocals stay clear and loud drops stay smooth."
+            />
+            <M3SwitchRow
+              id="settings-vocal-reduce-toggle"
+              checked={dspSettings.vocalReduce}
+              onChange={() =>
+                sharedAudioDspEngine.updateSettings({
+                  vocalReduce: !dspSettings.vocalReduce,
+                })
+              }
+              label="Vocal Reduce / Karaoke Mode"
+              description="Attenuates center-panned lead vocals via stereo mid-side processing when stream CORS allows."
             />
           </div>
         </section>
@@ -908,6 +1019,35 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 );
               })}
             </div>
+
+            {/* Custom Minutes Form */}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const mins = Math.round(Number(customSleepInput));
+                if (!Number.isFinite(mins) || mins < 1 || mins > 240) return;
+                onSelectSleepTimer(mins);
+              }}
+              className="flex items-center gap-2"
+            >
+              <input
+                type="number"
+                min={1}
+                max={240}
+                step={1}
+                value={customSleepInput}
+                onChange={(e) => setCustomSleepInput(e.target.value)}
+                aria-label="Custom sleep timer minutes"
+                placeholder="Custom minutes (1-240)"
+                className="flex-1 min-h-[42px] px-3 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-hairline)] text-xs font-semibold kafal-text-primary kafal-tabular focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
+              />
+              <button
+                type="submit"
+                className="min-h-[42px] px-4 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-ink)] hover:border-[var(--accent-primary)] text-xs font-bold kafal-text-primary whitespace-nowrap cursor-pointer kafal-press"
+              >
+                Set Custom
+              </button>
+            </form>
           </div>
 
           <div className="pt-3 border-t kafal-hairline flex items-center justify-between gap-3">
@@ -1029,7 +1169,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                       className="w-2.5 h-2.5 rounded-full bg-slate-400 dark:bg-slate-500 shrink-0"
                     />
                     <span>
-                      Cached Metadata &amp; Offline ({offlineCachedCount} tracks)
+                      Media Player Downloads &amp; Cache ({offlineCachedCount} tracks)
                     </span>
                   </span>
                   <span className="font-mono font-semibold kafal-text-primary kafal-tabular">
@@ -1045,17 +1185,38 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
           {/* Storage Actions */}
           <div className="pt-3 border-t kafal-hairline flex flex-wrap items-center justify-between gap-2.5">
-            <button
-              type="button"
-              onClick={() => {
-                onClearCachedMetadata();
-                window.setTimeout(refreshStorageStats, 80);
-              }}
-              className="min-h-[44px] px-4 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-hairline)] hover:border-[var(--accent-primary)] text-xs font-semibold kafal-text-primary flex items-center gap-1.5 whitespace-nowrap cursor-pointer kafal-press"
-            >
-              <Trash2 className="w-3.5 h-3.5 kafal-accent-text" />
-              <span>Clear Cached Metadata</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={isRefreshingCatalog}
+                onClick={() => {
+                  onRefreshCatalogAndClearStaleCache();
+                  window.setTimeout(refreshStorageStats, 120);
+                }}
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-[var(--accent-primary)] text-white dark:text-[#0B1120] text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer kafal-press disabled:opacity-60"
+              >
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${isRefreshingCatalog ? 'animate-spin' : ''}`}
+                />
+                <span>
+                  {isRefreshingCatalog
+                    ? 'Refreshing Catalog...'
+                    : 'Refresh Catalog & Clear Stale Cache'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  onClearCachedMetadata();
+                  window.setTimeout(refreshStorageStats, 80);
+                }}
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-hairline)] hover:border-[var(--accent-primary)] text-xs font-semibold kafal-text-primary flex items-center gap-1.5 whitespace-nowrap cursor-pointer kafal-press"
+              >
+                <Trash2 className="w-3.5 h-3.5 kafal-accent-text" />
+                <span>Clear Cached Metadata</span>
+              </button>
+            </div>
 
             <button
               type="button"
@@ -1066,6 +1227,152 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               <span>Reset All Preferences</span>
             </button>
           </div>
+        </section>
+
+        {/* ================================================================== */}
+        {/* 6. LOCAL PERSONALIZATION & PRIVACY                                 */}
+        {/* ================================================================== */}
+        {(onResetRecommendations ||
+          onClearPersonalizationHistory ||
+          onClearArtworkCache) && (
+          <section
+            aria-labelledby="settings-privacy-heading"
+            className="kafal-card rounded-3xl p-5 sm:p-6 space-y-4"
+          >
+            <div className="space-y-1">
+              <h2
+                id="settings-privacy-heading"
+                className="font-display font-extrabold text-base sm:text-lg kafal-text-primary"
+              >
+                Personalization &amp; Privacy
+              </h2>
+              <p className="text-xs kafal-text-secondary leading-relaxed">
+                All listening history, Discover Weekly picks, and artwork caches stay strictly on this device. No account or cloud upload is required.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5 pt-1">
+              {onResetRecommendations && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (confirmPrivacyAction === 'recommendations') {
+                      onResetRecommendations();
+                      setConfirmPrivacyAction(null);
+                    } else {
+                      setConfirmPrivacyAction('recommendations');
+                    }
+                  }}
+                  className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer kafal-press border ${
+                    confirmPrivacyAction === 'recommendations'
+                      ? 'bg-[var(--accent-primary)] text-white border-[var(--accent-primary)]'
+                      : 'bg-[var(--bg-elevated)] kafal-text-primary border-[var(--border-hairline)] hover:border-[var(--accent-primary)]'
+                  }`}
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>
+                    {confirmPrivacyAction === 'recommendations'
+                      ? 'Tap again to rebuild mixes'
+                      : 'Reset Recommendations'}
+                  </span>
+                </button>
+              )}
+
+              {onClearPersonalizationHistory && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (confirmPrivacyAction === 'history') {
+                      onClearPersonalizationHistory();
+                      setConfirmPrivacyAction(null);
+                      window.setTimeout(refreshStorageStats, 80);
+                    } else {
+                      setConfirmPrivacyAction('history');
+                    }
+                  }}
+                  className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer kafal-press border ${
+                    confirmPrivacyAction === 'history'
+                      ? 'bg-red-600 text-white border-red-600'
+                      : 'bg-[var(--bg-elevated)] kafal-text-primary border-[var(--border-hairline)] hover:border-red-500/50'
+                  }`}
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>
+                    {confirmPrivacyAction === 'history'
+                      ? 'Confirm clear history'
+                      : 'Clear Listening History'}
+                  </span>
+                </button>
+              )}
+
+              {onClearArtworkCache && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (confirmPrivacyAction === 'artwork') {
+                      onClearArtworkCache();
+                      setConfirmPrivacyAction(null);
+                      window.setTimeout(refreshStorageStats, 80);
+                    } else {
+                      setConfirmPrivacyAction('artwork');
+                    }
+                  }}
+                  className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer kafal-press border ${
+                    confirmPrivacyAction === 'artwork'
+                      ? 'bg-[var(--accent-primary)] text-white border-[var(--accent-primary)]'
+                      : 'bg-[var(--bg-elevated)] kafal-text-primary border-[var(--border-hairline)] hover:border-[var(--accent-primary)]'
+                  }`}
+                >
+                  <HardDrive className="w-3.5 h-3.5" />
+                  <span>
+                    {confirmPrivacyAction === 'artwork'
+                      ? 'Confirm clear artwork'
+                      : 'Clear Cached Artwork'}
+                  </span>
+                </button>
+              )}
+
+              {confirmPrivacyAction && (
+                <button
+                  type="button"
+                  onClick={() => setConfirmPrivacyAction(null)}
+                  className="min-h-[44px] px-3 py-2 text-xs font-semibold kafal-text-secondary hover:kafal-text-primary cursor-pointer"
+                >
+                  Cancel
+                </button>
+              )}
+            </div>
+          </section>
+        )}
+
+        {/* ================================================================== */}
+        {/* 7. NOTIFICATIONS                                                   */}
+        {/* ================================================================== */}
+        <section
+          aria-labelledby="settings-notifications-heading"
+          className="kafal-card rounded-3xl p-5 sm:p-6 space-y-2"
+        >
+          <h2
+            id="settings-notifications-heading"
+            className="font-display font-extrabold text-base sm:text-lg kafal-text-primary"
+          >
+            Notifications
+          </h2>
+          <M3SwitchRow
+            id="kafal-release-alerts-toggle"
+            checked={releaseAlertsEnabled}
+            onChange={() => {
+              const next = !releaseAlertsEnabled;
+              setReleaseAlertsEnabled(next);
+              try {
+                localStorage.setItem('kafal_release_alerts_v1', String(next));
+              } catch {
+                // ignore
+              }
+            }}
+            label="New Release & Weekly Mix Alerts"
+            description="Show in-app reminders when new tracks or your weekly mix are refreshed."
+          />
         </section>
       </div>
 
@@ -1099,7 +1406,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   id="reset-preferences-modal-desc"
                   className="text-xs sm:text-sm kafal-text-secondary leading-relaxed"
                 >
-                  This restores your listening languages to Pahadi default, resets Alpine Snow Light mode, Auto streaming quality, Smooth Crossfade, Sleep Timer, and clears cached metadata. Your saved favorites and custom playlists will remain untouched.
+                  This restores your listening languages to Pahadi default, Auto streaming quality, Smooth Crossfade, Sleep Timer, and clears cached metadata. Your saved favorites and custom playlists will remain untouched.
                 </p>
               </div>
             </div>

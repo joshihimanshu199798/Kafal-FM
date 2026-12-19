@@ -5,28 +5,17 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import {
-  SHELF_CONTAINER_VARIANTS,
-  SHELF_VIEWPORT,
-  createShelfCardVariants,
-} from './utils/shelfMotion';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   Check,
   Compass,
-  Flame,
   Disc3,
-  Download,
   ExternalLink,
-  Globe2,
   Headphones,
   Heart,
-  History,
   Home,
-  ListMusic,
   Mail,
   MapPin,
-  Mic,
   Moon,
   Mountain,
   Music,
@@ -34,18 +23,14 @@ import {
   Play,
   Plus,
   Radio,
-  RefreshCw,
   RotateCcw,
   Search,
-  AlertCircle,
   Settings,
   ShieldCheck,
   Shuffle,
-  SlidersHorizontal,
+  Sliders,
   Sparkles,
   Sun,
-  Trash2,
-  Upload,
   User,
   Users,
   WifiOff,
@@ -56,7 +41,6 @@ import {
   ARTISTS,
   Album,
   ArtistProfile,
-  EraType,
   GroundedSource,
   RADIO_STATIONS,
   RadioStation,
@@ -68,21 +52,17 @@ import {
   ARTIST_EXTENDED_META,
   CURATED_PLAYLISTS,
   CuratedPlaylist,
-  PODCASTS_AND_SHOWS,
-  PodcastEpisode,
 } from './data/cultureAndMediaData';
 import {
   CustomLanguageEntry,
   LanguageId,
   MULTI_LANGUAGE_ARTISTS,
   MULTI_LANGUAGE_ARTIST_META,
-  MULTI_LANGUAGE_PODCASTS,
   MULTI_LANGUAGE_TRACKS,
   OTHER_LANGUAGE_PLAYLISTS,
   artistMatchesSelectedLanguages,
   filterTracksBySelectedLanguagesStrict,
   formatActiveLanguagesSummary,
-  formatCompactActiveLanguagesPill,
   getArtistLanguageLabel,
   getLanguageAccentHex,
   getLanguageEntry,
@@ -105,24 +85,115 @@ import {
   useSelectedLanguages,
 } from './data/multiLanguageCatalog';
 import {
+  CURATED_2025_2026_ARTISTS,
+  isLegacyBannedFallbackTrack,
+  mergeCurated2025Catalog,
+} from './data/curated2025_2026Catalog';
+import {
+  enrichTrackWithMusicDna,
+  trackHasDiscoveryMood,
+} from './utils/musicDnaEnricher';
+import {
+  TasteProfile,
+  readTasteProfile,
+  recordTasteComplete70Signal,
+  recordTasteEarlySkipSignal,
+  recordTasteLikeSignal,
+  recordTastePlayedTrack,
+  scoreTrackWithTasteProfile,
+} from './utils/tasteScoringEngine';
+import {
+  buildPersonalizationBundle,
+  recordSignalCompleted,
+  recordSignalLike,
+  recordSignalPlayStart,
+  recordSignalSkip,
+  refreshDiscoverWeekly,
+  resetPersonalizationHistory,
+  resetRecommendationsCache,
+} from './utils/personalizationEngine';
+import { PersonalizedDiscoveryHub } from './components/PersonalizedDiscoveryHub';
+import {
+  clearSquareArtworkCache,
+  preloadSquareArtworkForTracks,
+} from './utils/squareArtworkResolver';
+import {
+  buildInstantMoodStation,
+  buildSmartShuffleQueue,
+  generateDailyArtistClusterMixes,
+  generateSearchPlaylists,
+  generateTimeOfDaySmartMix,
+} from './utils/zeroSearchDiscoveryEngine';
+import {
+  ActiveExploreMood,
+  DailyArtistClusterShelf,
+  MoodActivityPillsBar,
+  TimeOfDaySmartMixBanner,
+} from './components/ZeroSearchDiscoverySection';
+import { SearchGeneratedPlaylistsStrip } from './components/SearchGeneratedPlaylistsStrip';
+import {
+  CatalogAlbum,
+  CustomUserAlbumRecord,
+  buildGroupedAlbumsFromTracks,
+  findAlbumForTrack,
+  readCustomUserAlbums,
+  writeCustomUserAlbums,
+  readSavedAlbumIds,
+  writeSavedAlbumIds,
+} from './utils/albumGroupingEngine';
+import { TopAlbumsShelf, AlbumsHubBrowser } from './components/TopAlbumsShelf';
+import { AlbumDetailModal } from './components/AlbumDetailModal';
+import { CreateCustomAlbumModal } from './components/CreateCustomAlbumModal';
+import { PlaylistAiDiscoveryHub } from './components/PlaylistAiDiscoveryHub';
+import { UnifiedBottomCapsuleDock } from './components/UnifiedBottomCapsuleDock';
+import { useTasteProfile } from './hooks/useTasteProfile';
+import { SafeCoverImage } from './components/SafeCoverImage';
+import {
   AudioSourceFilterMode,
+  BottomNavStyle,
+  CornerRadiusScale,
   StreamQualityMode,
   ThemePreference,
   audioBitrateToStreamQuality,
   clearCachedMetadataStorage,
   readAudioSourceFilter,
+  readBottomNavStyle,
+  readCornerRadiusScale,
   readCrossfadeEnabled,
   readRegionAccentTint,
   readStreamQuality,
   readThemePreference,
   resetAllPreferencesStorage,
   saveAudioSourceFilter,
+  saveBottomNavStyle,
+  saveCornerRadiusScale,
   saveCrossfadeEnabled,
   saveRegionAccentTint,
   saveStreamQuality,
   saveThemePreference,
   streamQualityToAudioBitrate,
 } from './utils/settingsStorage';
+import {
+  getPresetBands,
+  normalizeEqPreset,
+  readStoredEqBands,
+  readStoredEqPreset,
+  saveStoredEqBands,
+  saveStoredEqPreset,
+} from './utils/audioEqualizer';
+import { clearLyricsCache } from './services/lyricsService';
+import {
+  mapLegacyEqPresetToDsp,
+  sharedAudioDspEngine,
+  subscribeAudioDspSettings,
+} from './services/audioDspEngine';
+import {
+  VibeMixRatioMode,
+  generateCrossLanguageVibeBlend,
+  readVibeMixRatio,
+  saveVibeMixRatio,
+} from './services/vibeBlendEngine';
+import { EqualizerModal } from './components/EqualizerModal';
 import {
   cleanGenuineText,
   hasCleanTrackIdentity,
@@ -135,6 +206,8 @@ import {
   updatePlaybackProgress,
 } from './utils/playbackProgressStore';
 import {
+  getTrackAudioSourceKind,
+  isCopyrightFreeTrack,
   readCachedCopyrightFreeCatalog,
   refreshCopyrightFreeCatalog,
 } from './services/audioSourceEngine';
@@ -159,10 +232,24 @@ import {
   VaultScreen,
   VaultSubTab,
 } from './components/VaultScreen';
+import { MediaPlayerScreen } from './components/MediaPlayerScreen';
 import {
   ParsedBackupResult,
   ProfileHubSection,
 } from './components/ProfileHubSection';
+import {
+  ImportPlaylistCompletePayload,
+  ImportPlaylistModal,
+} from './components/ImportPlaylistModal';
+import { ImportedPlaylistDetailSheet } from './components/ImportedPlaylistDetailSheet';
+import {
+  ImportedPlaylistRecord,
+  deleteImportedPlaylist,
+  fetchAndImportSpotifyPlaylist,
+  importedPlaylistToKafalTracks,
+  loadImportedPlaylists,
+  upsertImportedPlaylist,
+} from './services/spotifyImport';
 import { WelcomeOnboardingScreen } from './components/WelcomeOnboardingScreen';
 import { ArtistSelectionScreen } from './components/ArtistSelectionScreen';
 import { LanguageMultiSelectPicker } from './components/LanguageMultiSelectPicker';
@@ -178,6 +265,7 @@ import { ArtistProfileSheet } from './components/ArtistProfileSheet';
 import {
   AdminAndProfileTab,
   KafalTheme,
+  ProfileHeaderCard,
 } from './components/AdminAndProfileTab';
 import {
   Dossier360Sheet,
@@ -198,7 +286,6 @@ import { AlbumView } from './components/AlbumView';
 import { SonicAtlasMap } from './components/SonicAtlasMap';
 import { LandingPage } from './components/LandingPage';
 import { FetchSongsByArtistGenre } from './components/FetchSongsByArtistGenre';
-import { TrackArtwork } from './components/TrackArtwork';
 import { ArtistPortraitAvatar } from './components/ArtistPortraitAvatar';
 import {
   GlobalFreeTrackMatch,
@@ -235,6 +322,7 @@ import { discoverInternetSong360 } from './utils/dossierClient';
 import {
   OfflineCachedTrackEntry,
   cacheTrackInLocalStorage,
+  clearAllCachedThumbnailBlobs,
   clearAllOfflineCache,
   getAllOfflineCachedTracks,
   getOfflineCacheAutoToggle,
@@ -256,10 +344,13 @@ import {
 } from './utils/queueUtils';
 import {
   ExploreImpressionRecord,
+  applySessionRotationAndAntiRepeat,
   readRecentExploreImpressions,
+  readRecentPlayedIds,
   recordExploreSurfacedTracks,
   recordExploreTrackPlayed,
   recordExploreTrackSkipped,
+  spaceOutConsecutiveArtists,
 } from './utils/exploreImpressions';
 import {
   AutoMixCard,
@@ -269,11 +360,29 @@ import {
 } from './utils/autoMixGenerator';
 import { EditorialMixShelves } from './components/EditorialMixShelves';
 import { QuickPickItem, QuickPicksGrid } from './components/QuickPicksGrid';
+import { App as CapacitorApp } from '@capacitor/app';
 import { usePWAInstall } from './hooks/usePWAInstall';
 import { useWakeLock } from './hooks/useWakeLock';
 import { useAndroidBackNavigation } from './hooks/useAndroidBackNavigation';
+import { isCapacitorNative } from './utils/capacitorRuntime';
+import {
+  SpotifyAuthSession,
+  clearSpotifySession,
+  handleSpotifyCallbackUrl,
+  readStoredSpotifySession,
+  startSpotifyPkceAuth,
+} from './services/spotifyAuth';
+import {
+  SpotifySyncState,
+  convertSpotifyPlaylistToKafalTracks,
+  deriveSpotifyPreferenceUpdates,
+  importPublicSpotifyPlaylistByUrl,
+  readSpotifySyncState,
+  syncConnectedSpotifyAccount,
+} from './services/spotifySyncService';
+import { SpotifySyncPanelFeedback } from './components/SpotifySyncPanel';
 
-type MainTab = 'explore' | 'artists' | 'vault' | 'profile';
+type MainTab = 'explore' | 'artists' | 'media-player' | 'profile';
 type VisualStyle =
   | 'alpine-teal'
   | 'slate-saffron'
@@ -293,46 +402,45 @@ interface ThemePresetOption {
 const THEME_PRESETS: ThemePresetOption[] = [
   {
     id: 'alpine-teal',
-    name: 'Alpine Snow & Teal',
-    subtitle: 'Crisp snow · Himalayan Teal & Saffron',
-    defaultMode: 'nanda-devi-light',
-    swatches: ['#F3F7FA', '#0F4C5C', '#E36414'],
-    metaColorLight: '#F3F7FA',
-    metaColorDark: '#0D1318',
+    name: 'Obsidian Pulse',
+    subtitle: 'Pitch obsidian · Coral-Crimson',
+    defaultMode: 'nanda-devi-dark',
+    swatches: ['#09090B', '#141417', '#FF3B5C'],
+    metaColorLight: '#09090B',
+    metaColorDark: '#09090B',
   },
   {
     id: 'slate-saffron',
-    name: 'Midnight Ridge & Saffron',
-    subtitle: 'Midnight slate · Glacial Teal & Saffron',
+    name: 'Obsidian Pulse',
+    subtitle: 'Pitch obsidian · Coral-Crimson',
     defaultMode: 'nanda-devi-dark',
-    swatches: ['#0D1318', '#2EC4B6', '#FF7B29'],
-    metaColorLight: '#F3F7FA',
-    metaColorDark: '#0D1318',
+    swatches: ['#09090B', '#141417', '#FF3B5C'],
+    metaColorLight: '#09090B',
+    metaColorDark: '#09090B',
   },
   {
     id: 'glacier-copper',
-    name: 'Nanda Devi Glacier',
-    subtitle: 'Alpine Snow & Midnight Ridge · Glacier & Copper',
-    defaultMode: 'nanda-devi-light',
-    swatches: ['#F3F7FA', '#0284C7', '#C2592B'],
-    metaColorLight: '#F3F7FA',
-    metaColorDark: '#0D1318',
+    name: 'Obsidian Pulse',
+    subtitle: 'Pitch obsidian · Coral-Crimson',
+    defaultMode: 'nanda-devi-dark',
+    swatches: ['#09090B', '#141417', '#FF3B5C'],
+    metaColorLight: '#09090B',
+    metaColorDark: '#09090B',
   },
   {
     id: 'botanical-sage',
-    name: 'Botanical Sage & Clay',
-    subtitle: 'Organic mist · Deodar Pine & Clay',
-    defaultMode: 'nanda-devi-light',
-    swatches: ['#F6F8F5', '#2D5A43', '#C85A32'],
-    metaColorLight: '#F6F8F5',
-    metaColorDark: '#111612',
+    name: 'Obsidian Pulse',
+    subtitle: 'Pitch obsidian · Coral-Crimson',
+    defaultMode: 'nanda-devi-dark',
+    swatches: ['#09090B', '#141417', '#FF3B5C'],
+    metaColorLight: '#09090B',
+    metaColorDark: '#09090B',
   },
 ];
 type ExploreSubPanel =
   | 'none'
   | 'showcase'
   | 'albums'
-  | 'podcasts'
   | 'ai-mood'
   | 'atlas'
   | 'radio';
@@ -408,8 +516,6 @@ const CUSTOM_TRACKS_KEY = 'kafal_fm_custom_tracks_v2';
 const CUSTOM_ARTISTS_KEY = 'kafal_fm_custom_artists_v2';
 const CUSTOM_ALBUMS_KEY = 'kafal_fm_custom_albums_v2';
 const CUSTOM_PLAYLISTS_KEY = 'kafal_fm_custom_playlists_v2';
-const AUDIO_QUALITY_KEY = 'kafal_fm_audio_quality_v1';
-const EQ_PRESET_KEY = 'kafal_fm_eq_preset_v1';
 const PLAY_COUNTS_KEY = 'kafal_fm_play_counts_v1';
 const CUSTOM_SONG_NAMES_KEY = 'kafal_fm_custom_song_names_v1';
 const CUSTOM_TITLES_KEY = 'customTitles';
@@ -607,7 +713,10 @@ function buildTrackFromLiveMatch(
     thumbnailUrl: item.thumbnail,
     license: 'YouTube-Stream',
     allowOffline: false,
-    durationSeconds: item.durationSeconds || 240,
+    durationSeconds:
+      typeof item.durationSeconds === 'number' && item.durationSeconds >= 45
+        ? Math.round(item.durationSeconds)
+        : 240,
     moods: ['roadtrip'],
     culturalNote: '',
     lyrics: {
@@ -689,8 +798,18 @@ function buildTrackFromGlobalFreeMatch(item: GlobalFreeTrackMatch): Track {
     instruments: ['Acoustic', 'Vocals'],
     youtubeId: '',
     audioUrl: item.audioUrl,
+    audioSource:
+      item.sourceName === 'Audius'
+        ? 'audius'
+        : item.sourceName === 'Internet Archive' ||
+            item.audioUrl.includes('archive.org')
+          ? 'archive'
+          : 'cc0-starter',
     thumbnailUrl: item.thumbnail,
-    license: 'CC-BY',
+    license: item.license?.toUpperCase().startsWith('CC0') ? 'CC0' : 'CC-BY',
+    licenseUrl: item.licenseUrl,
+    sourceName: item.sourceName,
+    sourceUrl: item.sourceUrl,
     allowOffline: true,
     durationSeconds: item.durationSeconds || 210,
     moods: ['roadtrip'],
@@ -729,11 +848,6 @@ function buildTrackFromGlobalFreeMatch(item: GlobalFreeTrackMatch): Track {
 }
 
 export function App() {
-  const prefersReducedMotion = useReducedMotion();
-  const exploreShelfCardVariants = useMemo(
-    () => createShelfCardVariants(prefersReducedMotion),
-    [prefersReducedMotion]
-  );
   const [backupFeedback, setBackupFeedback] = useState<{
     ok: boolean;
     message: string;
@@ -768,20 +882,18 @@ export function App() {
   }, []);
 
   const theme: KafalTheme = useMemo(() => {
-    if (themePreference === 'dark') return 'nanda-devi-dark';
     if (themePreference === 'light') return 'nanda-devi-light';
+    if (themePreference === 'dark') return 'nanda-devi-dark';
     return systemPrefersDark ? 'nanda-devi-dark' : 'nanda-devi-light';
   }, [themePreference, systemPrefersDark]);
 
   const handleChangeThemePreference = useCallback((pref: ThemePreference) => {
     setThemePreference(pref);
     saveThemePreference(pref);
-    setVisualStyle('glacier-copper');
   }, []);
 
   const handleToggleLightDark = useCallback(() => {
-    const nextPref: ThemePreference =
-      theme === 'nanda-devi-light' ? 'dark' : 'light';
+    const nextPref: ThemePreference = theme === 'nanda-devi-dark' ? 'light' : 'dark';
     setThemePreference(nextPref);
     saveThemePreference(nextPref);
   }, [theme]);
@@ -808,6 +920,12 @@ export function App() {
     useState<boolean>(() => readRegionAccentTint());
   const [dynamicThumbnailAccentEnabled, setDynamicThumbnailAccentEnabled] =
     useState<boolean>(() => readDynamicThumbnailAccent());
+  const [bottomNavStyle, setBottomNavStyle] = useState<BottomNavStyle>(() =>
+    readBottomNavStyle()
+  );
+  const [cornerRadius, setCornerRadius] = useState<CornerRadiusScale>(() =>
+    readCornerRadiusScale()
+  );
 
   // Synchronous localStorage boot check (kafal_onboarding_completed + kafal_user_languages)
   const {
@@ -860,6 +978,12 @@ export function App() {
   const [isRefreshingLatestReleases, setIsRefreshingLatestReleases] =
     useState(false);
   const [exploreRotationEpoch, setExploreRotationEpoch] = useState(0);
+  const [sessionRotationSeed] = useState<number>(
+    () => ((Date.now() & 0xffff) ^ Math.floor(Math.random() * 0xffff)) + 17
+  );
+  const [recentPlayedIds, setRecentPlayedIds] = useState<string[]>(() =>
+    readRecentPlayedIds()
+  );
   const [exploreImpressionsSnapshot, setExploreImpressionsSnapshot] = useState<
     Record<string, ExploreImpressionRecord>
   >(() => readRecentExploreImpressions());
@@ -885,40 +1009,26 @@ export function App() {
   const latestReleasesRequestIdRef = useRef(0);
   const exploreCatalogSectionRef = useRef<HTMLElement | null>(null);
 
-  // Sync theme & visual style to <html> element and browser theme-color meta
+  // Sync active White / Obsidian Pulse theme to <html> & browser meta
   useEffect(() => {
     const root = document.documentElement;
-    root.setAttribute('data-theme', theme);
-    root.setAttribute('data-style', visualStyle);
-    root.setAttribute(
-      'data-region-tint',
-      regionAccentTintEnabled ? 'on' : 'off'
-    );
-    if (theme === 'nanda-devi-dark') {
-      root.classList.add('dark');
-    } else {
-      root.classList.remove('dark');
-    }
-    const preset =
-      THEME_PRESETS.find((p) => p.id === visualStyle) ||
-      THEME_PRESETS.find((p) => p.id === 'glacier-copper') ||
-      THEME_PRESETS[0];
+    const isDarkMode = theme === 'nanda-devi-dark';
+    root.setAttribute('data-theme', isDarkMode ? 'obsidian' : 'white');
+    root.classList.toggle('dark', isDarkMode);
+    root.removeAttribute('data-style');
+    root.removeAttribute('data-region-tint');
+    root.removeAttribute('data-radius');
     const themeColorMeta = document.querySelector('meta[name="theme-color"]');
     if (themeColorMeta) {
-      themeColorMeta.setAttribute(
-        'content',
-        theme === 'nanda-devi-dark'
-          ? preset.metaColorDark
-          : preset.metaColorLight
-      );
+      themeColorMeta.setAttribute('content', isDarkMode ? '#09090B' : '#FFFFFF');
     }
     try {
+      localStorage.setItem('kafal_theme_mode', isDarkMode ? 'dark' : 'light');
       localStorage.setItem(THEME_STORAGE_KEY, theme);
-      localStorage.setItem(STYLE_STORAGE_KEY, visualStyle);
     } catch {
       // ignore
     }
-  }, [theme, visualStyle, regionAccentTintEnabled]);
+  }, [theme]);
 
   // --------------------------------------------------------------------------
   // 2. CATALOG, USER LIBRARY & PERSISTED COLLECTIONS
@@ -945,6 +1055,7 @@ export function App() {
   const [recentTrackIds, setRecentTrackIds] = useState<string[]>(() =>
     safeReadJson<string[]>(RECENT_TRACKS_KEY, [])
   );
+  const [personalizationRevision, setPersonalizationRevision] = useState(0);
   const [playCounts, setPlayCounts] = useState<Record<string, number>>(() =>
     safeReadJson<Record<string, number>>(PLAY_COUNTS_KEY, {})
   );
@@ -959,7 +1070,81 @@ export function App() {
     return { ...alias, ...primary };
   });
 
-  // Enriched track metadata overrides (360° AI Dossier + verified playable videoId fixes)
+  // Session-scoped local audio files imported from user's device via URL.createObjectURL
+  const [sessionLocalTracks, setSessionLocalTracks] = useState<Track[]>([]);
+  const sessionLocalBlobUrlsRef = useRef<Set<string>>(new Set());
+
+  // Cross-app playlist & recommendations importer modal state
+  const [isImportPlaylistOpen, setIsImportPlaylistOpen] = useState(false);
+  const [highlightedImportedPlaylistId, setHighlightedImportedPlaylistId] =
+    useState<string | null>(null);
+
+  // Spotify Playlist & Taste Sync state (Capacitor-safe PKCE + zero-config public links)
+  const [spotifySession, setSpotifySession] =
+    useState<SpotifyAuthSession | null>(() => readStoredSpotifySession());
+  const [spotifySyncState, setSpotifySyncState] = useState<SpotifySyncState>(
+    () => readSpotifySyncState()
+  );
+  const [isConnectingSpotify, setIsConnectingSpotify] = useState(false);
+  const [isSyncingSpotify, setIsSyncingSpotify] = useState(false);
+  const [isImportingPublicSpotify, setIsImportingPublicSpotify] =
+    useState(false);
+  const [spotifyFeedback, setSpotifyFeedback] =
+    useState<SpotifySyncPanelFeedback | null>(null);
+  const [importedPlaylists, setImportedPlaylists] = useState<
+    ImportedPlaylistRecord[]
+  >(() => {
+    const stored = loadImportedPlaylists();
+    if (stored.length > 0) return stored;
+    // Hydrate any valid non-empty Spotify playlists already present in kafal_spotify_sync_v1
+    const legacy = readSpotifySyncState().playlists.filter(
+      (pl) => Array.isArray(pl.tracks) && pl.tracks.length > 0
+    );
+    let next = stored;
+    for (const pl of legacy) {
+      next = upsertImportedPlaylist({
+        id: pl.id,
+        spotifyId: pl.spotifyId,
+        title: pl.name,
+        description: pl.description,
+        coverUrl: pl.coverUrl || pl.tracks[0]?.thumbnailUrl || '',
+        source: 'spotify',
+        sourceUrl: `https://open.spotify.com/playlist/${pl.spotifyId}`,
+        ownerName: pl.ownerName,
+        tracks: pl.tracks.map((t, idx) => ({
+          id: t.id || `sp-imp-${pl.spotifyId}-${idx}`,
+          title: t.title,
+          artist: t.artist,
+          album: t.album,
+          durationSeconds: t.durationSeconds || 210,
+          thumbnailUrl: t.thumbnailUrl || pl.coverUrl,
+        })),
+        importedAt: pl.importedAt || Date.now(),
+        updatedAt: Date.now(),
+      });
+    }
+    return next;
+  });
+  const [activeImportedPlaylist, setActiveImportedPlaylist] =
+    useState<ImportedPlaylistRecord | null>(null);
+  const [refreshingImportedPlaylistId, setRefreshingImportedPlaylistId] =
+    useState<string | null>(null);
+
+  useEffect(() => {
+    const urlSet = sessionLocalBlobUrlsRef.current;
+    return () => {
+      urlSet.forEach((blobUrl) => {
+        try {
+          URL.revokeObjectURL(blobUrl);
+        } catch {
+          // ignore
+        }
+      });
+      urlSet.clear();
+    };
+  }, []);
+
+  // Enriched track metadata overrides (360° AI Dossier + verified playable metadata)
   const [trackOverrides, setTrackOverrides] = useState<
     Record<string, Partial<Track>>
   >({});
@@ -1048,7 +1233,7 @@ export function App() {
   const allArtists = useMemo(
     () =>
       mergeUniqueArtists(
-        [...ARTISTS, ...MULTI_LANGUAGE_ARTISTS],
+        [...ARTISTS, ...MULTI_LANGUAGE_ARTISTS, ...CURATED_2025_2026_ARTISTS],
         customArtists
       ),
     [customArtists]
@@ -1062,22 +1247,29 @@ export function App() {
       .filter(Boolean);
   }, [allArtists, selectedArtists]);
 
-  // Unified catalog pool (fresh 2026 synced tracks + custom tracks win dedupe to preserve release dates)
+  // Unified catalog pool: fresh 2025-2026 curated pool + live synced tracks + custom tracks
+  // with legacy repetitive fallbacks purged and exact deduplication by youtubeId & title+artist
   const allTracks = useMemo(() => {
-    const combined = mergeUniqueTracks(
-      [...latestSyncedTracks, ...customTracks],
-      [...TRACKS, ...MULTI_LANGUAGE_TRACKS]
+    const baseCuratedPool = mergeCurated2025Catalog([
+      ...TRACKS,
+      ...MULTI_LANGUAGE_TRACKS,
+    ]);
+    const cleanSyncedAndCustom = [...latestSyncedTracks, ...customTracks].filter(
+      (t) => !isLegacyBannedFallbackTrack(t)
     );
+    const combined = mergeUniqueTracks(baseCuratedPool, cleanSyncedAndCustom);
     const cleanedAndNormalized = combined.map((t) => {
       const merged = trackOverrides[t.id] ? { ...t, ...trackOverrides[t.id] } : t;
-      const sanitized = sanitizeTrackMetadata(
-        normalizeTrackLanguageMetadata(merged)
+      const sanitized = enrichTrackWithMusicDna(
+        sanitizeTrackMetadata(normalizeTrackLanguageMetadata(merged))
       );
       const customTitle = customSongNames[t.id]?.trim();
       return customTitle ? { ...sanitized, title: customTitle } : sanitized;
     });
-    return filterCleanSingleTracks(cleanedAndNormalized).filter((t) =>
-      isTrustedOfficialTrack(t, selectedArtists, allArtists)
+    return filterCleanSingleTracks(cleanedAndNormalized).filter(
+      (t) =>
+        !isLegacyBannedFallbackTrack(t) &&
+        isTrustedOfficialTrack(t, selectedArtists, allArtists)
     );
   }, [
     latestSyncedTracks,
@@ -1100,11 +1292,6 @@ export function App() {
     []
   );
 
-  const allPodcasts = useMemo<PodcastEpisode[]>(
-    () => [...PODCASTS_AND_SHOWS, ...MULTI_LANGUAGE_PODCASTS],
-    []
-  );
-
   // 1. STRICT MASTER PRE-FILTER before any ranking, deduplication, or Explore shelf generation.
   // Excludes missing, "unknown", unmapped, and non-matching languages whenever selectedLanguages is non-empty.
   const languageLockedMasterTracks = useMemo(
@@ -1112,7 +1299,7 @@ export function App() {
     [allTracks, selectedLanguages]
   );
 
-  // Resolve artists, playlists, podcasts & FM stations strictly from languageLockedMasterTracks
+  // Resolve artists, playlists & FM stations strictly from languageLockedMasterTracks
   // with minTracksPerLanguage: 0 so zero synthetic/unrelated padding tracks are ever injected.
   const resolvedLanguageCatalog = useMemo(
     () =>
@@ -1122,7 +1309,7 @@ export function App() {
         baseTracks: languageLockedMasterTracks,
         baseArtists: allArtists,
         basePlaylists: allCuratedPlaylists,
-        basePodcasts: allPodcasts,
+        basePodcasts: [],
         baseRadioStations: RADIO_STATIONS,
         minTracksPerLanguage: 0,
       }),
@@ -1132,7 +1319,6 @@ export function App() {
       languageLockedMasterTracks,
       allArtists,
       allCuratedPlaylists,
-      allPodcasts,
     ]
   );
 
@@ -1195,7 +1381,6 @@ export function App() {
     [resolvedLanguageCatalog.playlists, modeTracks]
   );
 
-  const modePodcasts = resolvedLanguageCatalog.podcasts;
   const modeRadioStations = resolvedLanguageCatalog.radioStations;
 
   // --------------------------------------------------------------------------
@@ -1220,6 +1405,22 @@ export function App() {
   const [isShuffle, setIsShuffle] = useState(false);
   const isShuffleRef = useRef<boolean>(false);
   isShuffleRef.current = isShuffle;
+  const [isSmartShuffle, setIsSmartShuffle] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('kafal_smart_shuffle_v1') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const isSmartShuffleRef = useRef<boolean>(false);
+  isSmartShuffleRef.current = isSmartShuffle;
+  const [smartShuffleTrackIds, setSmartShuffleTrackIds] = useState<string[]>([]);
+  const [activeExploreMood, setActiveExploreMood] =
+    useState<ActiveExploreMood>('All');
+  const [tasteProfile, setTasteProfile] = useState<TasteProfile>(() =>
+    readTasteProfile()
+  );
+  const completed70TrackIdRef = useRef<string | null>(null);
   const [repeatMode, setRepeatMode] = useState<RepeatMode>('off');
   const isLoop = repeatMode === 'one';
   const durationRef = useRef<number>(240);
@@ -1254,7 +1455,7 @@ export function App() {
   );
   const [isFullScreenOpen, setIsFullScreenOpen] = useState(false);
   const [isMiniPlayerCollapsed, setIsMiniPlayerCollapsed] = useState(false);
-  const [requestedDossierTab, setRequestedDossierTab] = useState<{
+  const [requestedDossierTab] = useState<{
     tab: DossierTabId;
     nonce: number;
   } | null>(null);
@@ -1297,22 +1498,29 @@ export function App() {
   const [crossfadeEnabled, setCrossfadeEnabled] = useState<boolean>(() =>
     readCrossfadeEnabled()
   );
-  const [eqPreset, setEqPreset] = useState<EqualizerPreset>(() => {
-    try {
-      const saved = localStorage.getItem(EQ_PRESET_KEY);
-      if (
-        saved === 'Balanced' ||
-        saved === 'Vocal Clarity' ||
-        saved === 'Warm Bass' ||
-        saved === 'Acoustic'
-      ) {
-        return saved;
-      }
-    } catch {
-      // ignore
-    }
-    return 'Balanced';
-  });
+  const [eqPreset, setEqPreset] = useState<EqualizerPreset>(() =>
+    readStoredEqPreset()
+  );
+  const [eqBands, setEqBands] = useState<number[]>(() =>
+    readStoredEqBands(readStoredEqPreset())
+  );
+  const [isEqualizerOpen, setIsEqualizerOpen] = useState<boolean>(false);
+  const [isWebAudioEqActive, setIsWebAudioEqActive] = useState<boolean>(false);
+  const [vibeMixRatio, setVibeMixRatio] = useState<VibeMixRatioMode>(() =>
+    readVibeMixRatio()
+  );
+
+  const handleChangeVibeMixRatio = useCallback((nextMode: VibeMixRatioMode) => {
+    setVibeMixRatio(nextMode);
+    saveVibeMixRatio(nextMode);
+  }, []);
+
+  useEffect(() => {
+    return subscribeAudioDspSettings((next) => {
+      setCrossfadeEnabled(next.crossfadeSeconds > 0);
+      setEqBands(next.eqBands);
+    });
+  }, []);
   const [sleepTimerMode, setSleepTimerMode] = useState<SleepTimerMode>('off');
   const [sleepTimeRemainingSec, setSleepTimeRemainingSec] = useState<
     number | null
@@ -1398,10 +1606,16 @@ export function App() {
       setSleepTimeRemainingSec(null);
       return;
     }
+    if (typeof sleepTimerMode !== 'number' || !Number.isFinite(sleepTimerMode) || sleepTimerMode <= 0) {
+      sleepDeadlineRef.current = null;
+      setSleepTimeRemainingSec(null);
+      setSleepFadeGain(1);
+      return;
+    }
 
     const totalMs = sleepTimerMode * 60 * 1000;
     sleepDeadlineRef.current = Date.now() + totalMs;
-    setSleepTimeRemainingSec(sleepTimerMode * 60);
+    setSleepTimeRemainingSec(Math.round(sleepTimerMode * 60));
     setSleepFadeGain(1);
 
     const interval = window.setInterval(() => {
@@ -1524,34 +1738,108 @@ export function App() {
   );
 
   const handleToggleCrossfade = useCallback(() => {
-    setCrossfadeEnabled((prev) => {
-      const next = !prev;
-      saveCrossfadeEnabled(next);
-      showToast(
-        next
-          ? 'Smooth Crossfade & Gentle Fade-Out enabled'
-          : 'Smooth Crossfade turned off'
-      );
-      return next;
+    const next = !crossfadeEnabled;
+    setCrossfadeEnabled(next);
+    saveCrossfadeEnabled(next);
+    sharedAudioDspEngine.updateSettings({
+      crossfadeSeconds: next ? 3 : 0,
     });
-  }, [showToast]);
+    showToast(
+      next
+        ? 'Smooth Dual-Deck Crossfade enabled (3s)'
+        : 'Smooth Crossfade turned off'
+    );
+  }, [crossfadeEnabled, showToast]);
 
   const handleToggleRegionAccentTint = useCallback(() => {
-    setRegionAccentTintEnabled((prev) => {
-      const next = !prev;
-      saveRegionAccentTint(next);
+    const next = !regionAccentTintEnabled;
+    setRegionAccentTintEnabled(next);
+    saveRegionAccentTint(next);
+    showToast(
+      next
+        ? 'Region-adaptive accent tint enabled'
+        : 'Standard titanium palette active'
+    );
+  }, [regionAccentTintEnabled, showToast]);
+
+  const handleChangeBottomNavStyle = useCallback(
+    (style: BottomNavStyle) => {
+      setBottomNavStyle(style);
+      saveBottomNavStyle(style);
       showToast(
-        next
-          ? 'Region-adaptive accent tint enabled'
-          : 'Standard Glacier & Copper palette active'
+        style === 'floating-pill'
+          ? 'Bottom Nav: Floating Pill'
+          : 'Bottom Nav: Full-Width Docked'
       );
+    },
+    [showToast]
+  );
+
+  const handleChangeCornerRadius = useCallback(
+    (scale: CornerRadiusScale) => {
+      setCornerRadius(scale);
+      saveCornerRadiusScale(scale);
+      showToast(
+        scale === 'compact'
+          ? 'Corner Radius: Compact'
+          : scale === 'soft-pill'
+            ? 'Corner Radius: Soft Pill'
+            : 'Corner Radius: Rounded'
+      );
+    },
+    [showToast]
+  );
+
+  const handleSelectEqPreset = useCallback(
+    (preset: EqualizerPreset) => {
+      const normalized = normalizeEqPreset(preset);
+      const nextBands =
+        normalized === 'Custom' ? [...eqBands] : getPresetBands(normalized);
+      setEqPreset(normalized);
+      setEqBands(nextBands);
+      saveStoredEqPreset(normalized);
+      saveStoredEqBands(nextBands);
+      sharedAudioDspEngine.updateSettings({
+        eqPreset: mapLegacyEqPresetToDsp(normalized),
+        eqBands: nextBands,
+      });
+      showToast(`Equalizer: ${normalized}`);
+    },
+    [eqBands, showToast]
+  );
+
+  const handleChangeEqBand = useCallback((bandIndex: number, gainDb: number) => {
+    setEqBands((prev) => {
+      const next = [...prev];
+      next[bandIndex] = gainDb;
+      saveStoredEqBands(next);
+      sharedAudioDspEngine.updateSettings({
+        eqPreset: 'Custom',
+        eqBands: next,
+      });
       return next;
     });
+    setEqPreset('Custom');
+    saveStoredEqPreset('Custom');
+  }, []);
+
+  const handleResetEqFlat = useCallback(() => {
+    const flatBands = getPresetBands('Flat');
+    setEqPreset('Flat');
+    setEqBands(flatBands);
+    saveStoredEqPreset('Flat');
+    saveStoredEqBands(flatBands);
+    sharedAudioDspEngine.updateSettings({
+      eqPreset: 'Balanced',
+      eqBands: flatBands,
+    });
+    showToast('Equalizer reset to Balanced');
   }, [showToast]);
 
   const handleClearCachedMetadata = useCallback(() => {
     clearCachedMetadataStorage();
     clearLatestReleasesCache();
+    clearLyricsCache();
     clearAllOfflineCache();
     setLatestSyncedTracks([]);
     setOfflineCachedMap({});
@@ -1565,17 +1853,22 @@ export function App() {
   const handleResetAllPreferences = useCallback(() => {
     resetAllPreferencesStorage();
     clearLatestReleasesCache();
+    clearLyricsCache();
     clearAllOfflineCache();
     setThemePreference('light');
     setVisualStyle('glacier-copper');
+    setBottomNavStyle('full-docked');
+    setCornerRadius('rounded');
     setRegionAccentTintEnabled(true);
     setStreamQuality('auto');
     setAudioQuality('192kbps');
+    setAudioSourceFilter('all');
     setCrossfadeEnabled(true);
     setSleepTimerMode('off');
     setSleepTimeRemainingSec(null);
     setSleepFadeGain(1);
-    setEqPreset('Balanced');
+    setEqPreset('Flat');
+    setEqBands(getPresetBands('Flat'));
     setBackgroundPlayEnabled(true);
     setSelectedLanguages([]);
     clearArtists();
@@ -1614,16 +1907,30 @@ export function App() {
   const [activeTab, setActiveTab] = useState<MainTab>(() => {
     if (typeof window !== 'undefined') {
       const hash = window.location.hash.replace(/^#\/?/, '').split(/[?&]/)[0];
+      if (hash === 'vault') return 'media-player';
       if (
         hash === 'explore' ||
         hash === 'artists' ||
-        hash === 'vault' ||
+        hash === 'media-player' ||
         hash === 'profile'
       ) {
         return hash;
       }
     }
     return 'explore';
+  });
+  const [mediaPlayerFocus, setMediaPlayerFocus] = useState<{
+    mode: 'music' | 'video';
+    musicSource?: 'streaming' | 'local';
+    nonce: number;
+  } | null>(() => {
+    if (typeof window !== 'undefined') {
+      const hash = window.location.hash.replace(/^#\/?/, '').split(/[?&]/)[0];
+      if (hash === 'vault') {
+        return { mode: 'music', musicSource: 'streaming', nonce: Date.now() };
+      }
+    }
+    return null;
   });
   const [profileSubTab, setProfileSubTab] = useState<'settings' | 'profile'>(
     'profile'
@@ -1648,6 +1955,19 @@ export function App() {
   const [selectedDecade, setSelectedDecade] = useState<DecadeBucketId>('all');
   const [selectedYear, setSelectedYear] = useState<number | null>(null);
   const [selectedAlbumId, setSelectedAlbumId] = useState<string | null>(null);
+  const [savedAlbumIds, setSavedAlbumIds] = useState<string[]>(() =>
+    readSavedAlbumIds()
+  );
+  const [customUserAlbums, setCustomUserAlbums] = useState<
+    CustomUserAlbumRecord[]
+  >(() => readCustomUserAlbums());
+  const [activeDetailAlbum, setActiveDetailAlbum] =
+    useState<CatalogAlbum | null>(null);
+  const [isCreateAlbumOpen, setIsCreateAlbumOpen] = useState(false);
+  const [searchFilterTab, setSearchFilterTab] = useState<
+    'all' | 'songs' | 'albums' | 'artists'
+  >('all');
+  const allScopedAlbumsRef = useRef<CatalogAlbum[]>([]);
 
   // Artists tab state
   const [selectedArtist, setSelectedArtist] = useState<ArtistProfile | null>(
@@ -1684,16 +2004,68 @@ export function App() {
     }
   }, [artistScopeMode, selectedLanguages, artistLanguageFilter]);
 
+  // Prune selectedArtists in localStorage whenever selectedLanguages changes so orphaned artists never bias Explore or sync
+  const handleUpdateSelectedLanguages = useCallback(
+    (nextLanguages: LanguageId[]): LanguageId[] => {
+      const saved = setSelectedLanguages(nextLanguages);
+      const artistById = new Map<string, ArtistProfile>();
+      for (const a of allArtists) {
+        if (a?.id) artistById.set(a.id, a);
+      }
+      const prunedArtists = selectedArtists.filter((id) => {
+        const profile = artistById.get(id);
+        return !!profile && artistMatchesSelectedLanguages(profile, saved);
+      });
+      if (prunedArtists.length !== selectedArtists.length) {
+        setSelectedArtists(prunedArtists);
+      }
+      if (
+        exploreActiveLanguage !== 'all' &&
+        !saved.map(normalizeLanguageId).includes(normalizeLanguageId(exploreActiveLanguage))
+      ) {
+        setExploreActiveLanguage('all');
+      }
+      if (
+        artistLanguageFilter !== 'all' &&
+        !saved.map(normalizeLanguageId).includes(normalizeLanguageId(artistLanguageFilter))
+      ) {
+        setArtistLanguageFilter('all');
+      }
+      setActiveRadioStationId(null);
+      setActiveAutoMixId(null);
+      setActiveGenreShuffle(null);
+      return saved;
+    },
+    [
+      setSelectedLanguages,
+      allArtists,
+      selectedArtists,
+      setSelectedArtists,
+      exploreActiveLanguage,
+      artistLanguageFilter,
+    ]
+  );
+
   // Vault tab state
   const [vaultSubTab, setVaultSubTab] = useState<VaultSubTab>('liked');
 
   // Search modal state
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const searchQueryRef = useRef('');
+  searchQueryRef.current = searchQuery;
+  const discoverSeqRef = useRef(0);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const [isDiscoveringInternet, setIsDiscoveringInternet] = useState(false);
   const [internetDiscoveredTrack, setInternetDiscoveredTrack] =
     useState<Track | null>(null);
+
+  const handleSearchChange = useCallback((nextQuery: string) => {
+    discoverSeqRef.current += 1;
+    setSearchQuery(nextQuery);
+    setInternetDiscoveredTrack(null);
+    setIsDiscoveringInternet(false);
+  }, []);
 
   // Add Song & Community Free Modals
   const [isAddSongOpen, setIsAddSongOpen] = useState(false);
@@ -1726,10 +2098,15 @@ export function App() {
     if (typeof window === 'undefined') return;
     const handleHashChange = () => {
       const hash = window.location.hash.replace(/^#\/?/, '').split(/[?&]/)[0];
+      if (hash === 'vault') {
+        setMediaPlayerFocus({ mode: 'music', musicSource: 'streaming', nonce: Date.now() });
+        setActiveTab('media-player');
+        return;
+      }
       if (
         hash === 'explore' ||
         hash === 'artists' ||
-        hash === 'vault' ||
+        hash === 'media-player' ||
         hash === 'profile'
       ) {
         setActiveTab(hash);
@@ -1796,6 +2173,14 @@ export function App() {
       setIsPalettePickerOpen(false);
       return true;
     }
+    if (isCreateAlbumOpen) {
+      setIsCreateAlbumOpen(false);
+      return true;
+    }
+    if (activeDetailAlbum !== null) {
+      setActiveDetailAlbum(null);
+      return true;
+    }
     if (communityModal !== null) {
       setCommunityModal(null);
       return true;
@@ -1834,6 +2219,8 @@ export function App() {
     }
     return false;
   }, [
+    isCreateAlbumOpen,
+    activeDetailAlbum,
     isQuickLanguageEditorOpen,
     isArtistPickerOpen,
     isPalettePickerOpen,
@@ -1860,8 +2247,15 @@ export function App() {
    * YouTube RSS + search queries, sorts newest release date descending, and caches
    * results in `localStorage` with a 12-hour TTL (`force=true` bypasses TTL).
    */
+  const didInitialAppOpenFreshSyncRef = useRef(false);
+
   const refreshLatestReleases = useCallback(
-    async (force = false): Promise<Track[]> => {
+    async (force = false, silent = false): Promise<Track[]> => {
+      if (force) {
+        setExploreImpressionsSnapshot(readRecentExploreImpressions());
+        setRecentPlayedIds(readRecentPlayedIds());
+        setExploreRotationEpoch((prev) => prev + 1);
+      }
       const targetLanguages = [...selectedLanguages];
       const targetArtists = [...selectedArtists];
       const cached = readLatestReleasesCache(targetLanguages, targetArtists);
@@ -1981,19 +2375,24 @@ export function App() {
           );
           setLatestSyncedTracks(sortedNewest);
           setLatestReleasesSyncedAt(written.fetchedAt);
-          if (force) {
+          if (force && !silent) {
             setExploreImpressionsSnapshot(readRecentExploreImpressions());
             setExploreRotationEpoch((prev) => prev + 1);
             showToast(
               `Refreshed ${sortedNewest.length} latest ${targetYear} releases`
             );
           }
-        } else if (force) {
-          setExploreImpressionsSnapshot(readRecentExploreImpressions());
-          setExploreRotationEpoch((prev) => prev + 1);
+        } else {
+          // Stamp current sync time even when curated 2026 drops are already up-to-date
+          setLatestReleasesSyncedAt(Date.now());
+          if (force) {
+            setExploreImpressionsSnapshot(readRecentExploreImpressions());
+            setExploreRotationEpoch((prev) => prev + 1);
+          }
         }
         return sortedNewest;
       } catch {
+        setLatestReleasesSyncedAt((prev) => prev ?? Date.now());
         return cached?.tracks ? filterCleanSingleTracks(cached.tracks) : [];
       } finally {
         if (requestId === latestReleasesRequestIdRef.current) {
@@ -2011,6 +2410,22 @@ export function App() {
       showToast,
     ]
   );
+
+  const handleRefreshCatalogAndClearStaleCache = useCallback(() => {
+    clearCachedMetadataStorage();
+    clearLatestReleasesCache();
+    clearLyricsCache();
+    setTrackOverrides({});
+    setExploreImpressionsSnapshot(readRecentExploreImpressions());
+    setExploreRotationEpoch((prev) => prev + 1);
+    if (isOffline) {
+      showToast('Cleared stale caches (offline mode)');
+      return;
+    }
+    void refreshLatestReleases(true);
+    void handleRefreshCopyrightFreeCatalog(true);
+    showToast('Refreshing catalog and cleared stale caches');
+  }, [isOffline, refreshLatestReleases, handleRefreshCopyrightFreeCatalog, showToast]);
 
   // Immediately refresh all Explore shelves & drop stale synced tracks whenever selectedLanguages or selectedArtists change
   const selectedLanguagesKey = selectedLanguages.join(',');
@@ -2077,30 +2492,34 @@ export function App() {
     allArtists,
   ]);
 
-  // Sync latest 2026 releases on mount & whenever user languages change (honoring 12h TTL cache)
+  // Auto-refresh Fresh 2026 Drops on initial app open (silently updating "Synced just now"),
+  // and honor cache TTL on subsequent language updates
   useEffect(() => {
     if (showWelcomeScreen) return;
-    void refreshLatestReleases(false);
+    if (!didInitialAppOpenFreshSyncRef.current) {
+      didInitialAppOpenFreshSyncRef.current = true;
+      void refreshLatestReleases(true, true);
+      return;
+    }
+    void refreshLatestReleases(false, true);
   }, [refreshLatestReleases, showWelcomeScreen]);
 
   const lastTimeUpdateRef = useRef<number>(0);
 
   const handleToggleBackgroundPlay = useCallback(() => {
-    setBackgroundPlayEnabled((prev) => {
-      const next = !prev;
-      try {
-        localStorage.setItem('kafal_fm_background_play_v1', String(next));
-      } catch {
-        // ignore
-      }
-      showToast(
-        next
-          ? 'Background Play enabled — music continues when minimized'
-          : 'Background Play paused when app is hidden'
-      );
-      return next;
-    });
-  }, [showToast]);
+    const next = !backgroundPlayEnabled;
+    setBackgroundPlayEnabled(next);
+    try {
+      localStorage.setItem('kafal_fm_background_play_v1', String(next));
+    } catch {
+      // ignore
+    }
+    showToast(
+      next
+        ? 'Background Play enabled — music continues when minimized'
+        : 'Background Play paused when app is hidden'
+    );
+  }, [backgroundPlayEnabled, showToast]);
 
   // --------------------------------------------------------------------------
   // 5. CORE PLAYBACK & QUEUE HANDLERS
@@ -2146,8 +2565,12 @@ export function App() {
       setActiveMix((prev) =>
         prev && prev.isPahadiMix !== isPahadiTrack(track) ? null : prev
       );
+      completed70TrackIdRef.current = null;
       recordRecentlyPlayed(track);
       recordExploreTrackPlayed(track);
+      recordSignalPlayStart(track);
+      setTasteProfile(recordTastePlayedTrack(track));
+      setRecentPlayedIds(readRecentPlayedIds());
 
       // Auto-cache offline only if ToS-compliant (allowOffline: true)
       if (autoCacheEnabled && canSaveTrackOffline(track)) {
@@ -2172,6 +2595,39 @@ export function App() {
       scopeMode: 'track-language' | 'selected-languages' = 'track-language',
       autoMixId: string | null = null
     ) => {
+      // Local device audio files (blob: ObjectURL) and user-imported custom/Spotify playlist tracks play immediately with their full queue
+      if (
+        track.audioUrl?.startsWith('blob:') ||
+        (track.isCustom &&
+          customQueue &&
+          customQueue.length > 0 &&
+          (track.id.startsWith('sp-') ||
+            track.albumId?.startsWith('sp-') ||
+            track.languageLabel === 'Spotify Import' ||
+            !isValidTrackForLanguages(track, selectedLanguages)))
+      ) {
+        const localSource =
+          customQueue && customQueue.length > 0
+            ? customQueue
+            : sessionLocalTracks.length > 0
+              ? sessionLocalTracks
+              : [track];
+        const nextQueue = localSource.some((t) => t.id === track.id)
+          ? localSource
+          : [track, ...localSource];
+        const foundIdx = nextQueue.findIndex((t) => t.id === track.id);
+        const nextIndex = foundIdx >= 0 ? foundIdx : 0;
+        unshuffledQueueRef.current = nextQueue;
+        activeQueueRef.current = nextQueue;
+        currentIndexRef.current = nextIndex;
+        setActiveAutoMixId(autoMixId);
+        setActiveGenreShuffle(null);
+        setActiveQueue(nextQueue);
+        setCurrentIndex(nextIndex);
+        activateTrackSession(nextQueue[nextIndex] || track, startAtSeconds);
+        return;
+      }
+
       // Build a strictly language-scoped activeQueue so Next / Up Next never jump
       // into English or unrelated languages (nor fall back to an unfiltered catalog).
       const sourceQueue =
@@ -2183,6 +2639,16 @@ export function App() {
         selectedLanguages,
         scopeMode,
       });
+      if (
+        baseQueue.length === 0 &&
+        selectedLanguages.length > 0 &&
+        !isCopyrightFreeTrack(track) &&
+        !track.isPodcast &&
+        !isValidTrackForLanguages(track, selectedLanguages)
+      ) {
+        showToast('Track is outside your active languages — edit Languages to listen.');
+        return;
+      }
       const baseIdx = baseQueue.findIndex((t) => t.id === track.id);
       const targetTrack = baseQueue[baseIdx >= 0 ? baseIdx : 0] || track;
 
@@ -2190,12 +2656,28 @@ export function App() {
       // When Shuffle is active, pre-shuffle deterministically with targetTrack pinned at index 0
       // so Up Next (`activeQueue.slice(currentIndex + 1)`), Next, and Previous match 100%.
       unshuffledQueueRef.current = baseQueue;
-      const nextQueue =
+      let nextQueue =
         isShuffleRef.current && baseQueue.length > 1
           ? createDeterministicShuffledQueue(baseQueue, targetTrack)
           : baseQueue;
       const foundIdx = nextQueue.findIndex((t) => t.id === targetTrack.id);
-      const nextIndex = foundIdx >= 0 ? foundIdx : 0;
+      let nextIndex = foundIdx >= 0 ? foundIdx : 0;
+
+      if (isSmartShuffleRef.current && !isCopyrightFreeTrack(targetTrack)) {
+        const smartResult = buildSmartShuffleQueue({
+          baseQueue: nextQueue,
+          currentIndex: nextIndex,
+          catalogPool: modeTracks,
+          selectedLanguages,
+          selectedArtistNames,
+          tasteProfile,
+        });
+        nextQueue = smartResult.queue;
+        nextIndex = smartResult.currentIndex;
+        setSmartShuffleTrackIds(smartResult.wovenTrackIds);
+      } else {
+        setSmartShuffleTrackIds([]);
+      }
 
       activeQueueRef.current = nextQueue;
       currentIndexRef.current = nextIndex;
@@ -2208,9 +2690,152 @@ export function App() {
     [
       modeTracks,
       selectedLanguages,
+      selectedArtistNames,
+      tasteProfile,
+      sessionLocalTracks,
       activateTrackSession,
+      showToast,
     ]
   );
+
+  const handleImportLocalAudioFiles = useCallback(
+    (files: FileList) => {
+      const picked = Array.from(files).filter(
+        (file) =>
+          file.type.startsWith('audio/') ||
+          /\.(mp3|m4a|wav|ogg|aac|flac|opus|webm)$/i.test(file.name)
+      );
+      if (picked.length === 0) {
+        showToast('Select audio files (MP3, M4A, WAV, FLAC, OGG)');
+        return;
+      }
+
+      const primaryLangId = selectedLanguages[0] || 'hindi';
+      const langEntry = getLanguageEntry(primaryLangId);
+      const langLabel = langEntry?.shortLabel || 'Local Audio';
+      const now = Date.now();
+
+      const created: Track[] = picked.map((file, idx) => {
+        const objectUrl = URL.createObjectURL(file);
+        sessionLocalBlobUrlsRef.current.add(objectUrl);
+
+        const baseName = file.name.replace(/\.[^/.]+$/, '').trim();
+        const dashSplit = baseName.split(/\s+[-–—]\s+/);
+        const artist =
+          dashSplit.length >= 2 && dashSplit[0].trim()
+            ? dashSplit[0].trim()
+            : 'Local Device Audio';
+        const title =
+          dashSplit.length >= 2 && dashSplit.slice(1).join(' - ').trim()
+            ? dashSplit.slice(1).join(' - ').trim()
+            : baseName || `Audio Track ${idx + 1}`;
+        const id = `local-file-${now}-${idx}-${Math.random().toString(36).slice(2, 7)}`;
+
+        // Probe real track duration asynchronously in background
+        try {
+          const probe = new Audio(objectUrl);
+          probe.preload = 'metadata';
+          probe.addEventListener(
+            'loadedmetadata',
+            () => {
+              if (Number.isFinite(probe.duration) && probe.duration > 1) {
+                const dur = Math.round(probe.duration);
+                setSessionLocalTracks((prev) =>
+                  prev.map((item) =>
+                    item.id === id ? { ...item, durationSeconds: dur } : item
+                  )
+                );
+              }
+            },
+            { once: true }
+          );
+        } catch {
+          // ignore duration probe errors
+        }
+
+        return {
+          id,
+          title,
+          devanagariTitle: title,
+          artist,
+          artistId: 'local-device-artist',
+          albumId: 'local-device-album',
+          albumTitle: 'Local Device Audio',
+          releaseYear: String(new Date().getFullYear()),
+          releaseDateTag: 'Local File',
+          addedAt: now + idx,
+          valley: 'Local Device',
+          era: 'Modern Indie',
+          region: (langEntry?.shortLabel as Track['region']) || 'Global',
+          language: langEntry?.name || 'Local Audio',
+          languageId: primaryLangId,
+          languageGroup: langEntry?.languageGroup || 'other',
+          languageLabel: langLabel,
+          dialect: 'Local Audio',
+          folkForm: 'Local Audio File',
+          instruments: [],
+          youtubeId: '',
+          audioUrl: objectUrl,
+          audioSource: 'cc0-starter',
+          license: 'CC0',
+          allowOffline: true,
+          sourceName: 'Local Device',
+          durationSeconds: 180,
+          moods: ['roadtrip'],
+          culturalNote: 'Imported locally from your device.',
+          lyrics: { devanagari: [], romanized: [], meaning: [] },
+          credits: {
+            leadSingers: artist,
+            coSingers: '',
+            lyricist: '',
+            composer: artist,
+            arranger: '',
+            studio: 'Local Device',
+            label: 'Local Audio',
+            director: '',
+            cast: '',
+          },
+          behindTheScenes: {
+            originAndInspiration: 'Loaded from local device storage.',
+            makingAndAnecdotes: 'Plays natively via HTML5 audio.',
+          },
+          glossary: [],
+          musicology: {
+            folkFormDescription: 'Local Audio File',
+            bpm: 100,
+            taal: '4/4',
+            raagInfluence: 'Local',
+            instrumentRoles: [],
+          },
+          mediaAppearances: [],
+          isCustom: true,
+        };
+      });
+
+      const nextList = [...created, ...sessionLocalTracks];
+      setSessionLocalTracks(nextList);
+      handleSelectTrack(created[0], nextList);
+      showToast(
+        `Playing ${created.length} local audio ${created.length === 1 ? 'file' : 'files'}`
+      );
+    },
+    [selectedLanguages, sessionLocalTracks, handleSelectTrack, showToast]
+  );
+
+  const handleRemoveLocalAudioTrack = useCallback((trackId: string) => {
+    setSessionLocalTracks((prev) => {
+      const target = prev.find((t) => t.id === trackId);
+      if (target?.audioUrl?.startsWith('blob:')) {
+        try {
+          URL.revokeObjectURL(target.audioUrl);
+        } catch {
+          // ignore
+        }
+        sessionLocalBlobUrlsRef.current.delete(target.audioUrl);
+      }
+      return prev.filter((t) => t.id !== trackId);
+    });
+  }, []);
 
   // Clicking "Play Mix" or "Play All" on any Explore shelf queues ONLY those
   // strictly language-filtered shelf tracks into activeQueue with zero outside padding.
@@ -2281,6 +2906,40 @@ export function App() {
     },
     [activateTrackSession]
   );
+
+  // Reorder tracks inside activeQueue (drag-to-reorder / move up-down in Up Next)
+  // while keeping currentIndex pointing to the currently playing track.
+  const handleReorderQueue = useCallback((fromIndex: number, toIndex: number) => {
+    const q = activeQueueRef.current;
+    if (
+      q.length < 2 ||
+      fromIndex === toIndex ||
+      fromIndex < 0 ||
+      toIndex < 0 ||
+      fromIndex >= q.length ||
+      toIndex >= q.length
+    ) {
+      return;
+    }
+    const next = [...q];
+    const [moved] = next.splice(fromIndex, 1);
+    next.splice(toIndex, 0, moved);
+
+    const prevCurrent = currentIndexRef.current;
+    let nextCurrent = prevCurrent;
+    if (prevCurrent === fromIndex) {
+      nextCurrent = toIndex;
+    } else if (fromIndex < prevCurrent && toIndex >= prevCurrent) {
+      nextCurrent = prevCurrent - 1;
+    } else if (fromIndex > prevCurrent && toIndex <= prevCurrent) {
+      nextCurrent = prevCurrent + 1;
+    }
+
+    activeQueueRef.current = next;
+    currentIndexRef.current = nextCurrent;
+    setActiveQueue(next);
+    setCurrentIndex(nextCurrent);
+  }, []);
 
   const handleDismissPlayer = useCallback(() => {
     activeQueueRef.current = [];
@@ -2388,20 +3047,95 @@ export function App() {
     showToast(nextShuffle ? 'Shuffle: On' : 'Shuffle: Off');
   }, [showToast]);
 
+  const handleToggleSmartShuffle = useCallback(() => {
+    const nextSmart = !isSmartShuffleRef.current;
+    isSmartShuffleRef.current = nextSmart;
+    setIsSmartShuffle(nextSmart);
+    try {
+      localStorage.setItem('kafal_smart_shuffle_v1', String(nextSmart));
+    } catch {
+      // ignore
+    }
+
+    const q = activeQueueRef.current;
+    const currIdx = currentIndexRef.current;
+    const activeTrack = currIdx >= 0 && currIdx < q.length ? q[currIdx] : null;
+
+    if (q.length > 0 && activeTrack) {
+      if (nextSmart) {
+        if (unshuffledQueueRef.current.length === 0) {
+          unshuffledQueueRef.current = [...q];
+        }
+        const smartResult = buildSmartShuffleQueue({
+          baseQueue: q,
+          currentIndex: currIdx,
+          catalogPool: modeTracks,
+          selectedLanguages,
+          selectedArtistNames,
+          tasteProfile,
+        });
+        activeQueueRef.current = smartResult.queue;
+        currentIndexRef.current = smartResult.currentIndex;
+        setActiveQueue(smartResult.queue);
+        setCurrentIndex(() => smartResult.currentIndex);
+        setSmartShuffleTrackIds(smartResult.wovenTrackIds);
+        showToast(
+          smartResult.wovenTrackIds.length > 0
+            ? `Smart Shuffle On · Woven ${smartResult.wovenTrackIds.length} fresh discoveries`
+            : 'Smart Shuffle: On'
+        );
+        return;
+      } else {
+        const wovenSet = new Set(smartShuffleTrackIds);
+        const restored = q.filter(
+          (item) => item.id === activeTrack.id || !wovenSet.has(item.id)
+        );
+        const restoredIdx = Math.max(
+          0,
+          restored.findIndex((item) => item.id === activeTrack.id)
+        );
+        activeQueueRef.current = restored;
+        currentIndexRef.current = restoredIdx;
+        setActiveQueue(restored);
+        setCurrentIndex(() => restoredIdx);
+        setSmartShuffleTrackIds([]);
+      }
+    } else if (!nextSmart) {
+      setSmartShuffleTrackIds([]);
+    }
+
+    showToast(nextSmart ? 'Smart Shuffle: On' : 'Smart Shuffle: Off');
+  }, [
+    modeTracks,
+    selectedLanguages,
+    selectedArtistNames,
+    tasteProfile,
+    smartShuffleTrackIds,
+    showToast,
+  ]);
+
   const handleNextTrack = useCallback(() => {
     const q = activeQueueRef.current;
     if (q.length === 0) return;
 
-    // Record early skip (< 25s listened) into skipHistory (-40 taste score penalty)
+    // Record early skip into taste profile (-3 within first 10s) and skipHistory (< 25s)
     const prevIdx = currentIndexRef.current;
     const skippedCandidate =
       prevIdx >= 0 && prevIdx < q.length ? q[prevIdx] : null;
     if (
       skippedCandidate &&
       lastTimeUpdateRef.current > 0 &&
+      lastTimeUpdateRef.current <= 10
+    ) {
+      setTasteProfile(recordTasteEarlySkipSignal(skippedCandidate));
+    }
+    if (
+      skippedCandidate &&
+      lastTimeUpdateRef.current > 0 &&
       lastTimeUpdateRef.current < 25
     ) {
       recordExploreTrackSkipped(skippedCandidate);
+      recordSignalSkip(skippedCandidate);
       setSkipHistory(recordSkippedTrack(skippedCandidate));
     }
 
@@ -2447,19 +3181,17 @@ export function App() {
   }, [activateTrackSession]);
 
   const handleCycleRepeatMode = useCallback(() => {
-    setRepeatMode((prev) => {
-      const next: RepeatMode =
-        prev === 'off' ? 'all' : prev === 'all' ? 'one' : 'off';
-      showToast(
-        next === 'off'
-          ? 'Repeat: Off'
-          : next === 'all'
-            ? 'Repeat: All tracks'
-            : 'Repeat: Current track'
-      );
-      return next;
-    });
-  }, [showToast]);
+    const next: RepeatMode =
+      repeatMode === 'off' ? 'all' : repeatMode === 'all' ? 'one' : 'off';
+    setRepeatMode(next);
+    showToast(
+      next === 'off'
+        ? 'Repeat: Off'
+        : next === 'all'
+          ? 'Repeat: All tracks'
+          : 'Repeat: Current track'
+    );
+  }, [repeatMode, showToast]);
 
   const handleTrackEnded = useCallback(() => {
     // Guard against duplicate ended events fired during track teardown / source switch
@@ -2504,6 +3236,20 @@ export function App() {
         durationRef.current = dur;
       }
       lastTimeUpdateRef.current = time;
+
+      // Implicit +2 taste completion signal once a song passes 70% duration (zero per-tick re-renders)
+      const effectiveDur = dur > 15 ? dur : durationRef.current;
+      if (effectiveDur > 15 && time / effectiveDur >= 0.7) {
+        const q = activeQueueRef.current;
+        const idx = currentIndexRef.current;
+        const active = idx >= 0 && idx < q.length ? q[idx] : null;
+        if (active && completed70TrackIdRef.current !== active.id) {
+          completed70TrackIdRef.current = active.id;
+          recordSignalCompleted(active);
+          setTasteProfile(recordTasteComplete70Signal(active));
+        }
+      }
+
       // Zero React re-renders during normal playback! Only update fade gain if end-of-song sleep timer is active.
       if (sleepTimerMode === 'end-of-song' && dur > 15) {
         const remaining = dur - time;
@@ -2582,6 +3328,63 @@ export function App() {
     [selectedLanguages, showToast]
   );
 
+  const handleStartArtistRadio = useCallback(
+    (seedTrack: Track, e?: React.MouseEvent) => {
+      if (e) e.stopPropagation();
+      const parsedSeed = parseTrackEntities(seedTrack);
+      const seedArtistLower = parsedSeed.primaryArtist.trim().toLowerCase();
+      const seedLangId = getTrackLanguageId(seedTrack);
+      const seedFormLower = (seedTrack.folkForm || '').trim().toLowerCase();
+
+      const strictPool =
+        selectedLanguages.length > 0
+          ? filterTracksBySelectedLanguagesStrict(modeTracks, selectedLanguages)
+          : modeTracks;
+
+      const sameArtist = strictPool.filter((t) => {
+        if (t.id === seedTrack.id) return false;
+        if (seedTrack.artistId && t.artistId === seedTrack.artistId) return true;
+        const p = parseTrackEntities(t);
+        return (
+          p.primaryArtist.trim().toLowerCase() === seedArtistLower ||
+          p.featuredArtists.some((f) => f.trim().toLowerCase() === seedArtistLower)
+        );
+      });
+
+      const relatedMoodOrLang = strictPool.filter((t) => {
+        if (t.id === seedTrack.id) return false;
+        if (sameArtist.some((a) => a.id === t.id)) return false;
+        const tLangId = getTrackLanguageId(t);
+        const tFormLower = (t.folkForm || '').trim().toLowerCase();
+        return (
+          (seedFormLower && tFormLower === seedFormLower) ||
+          tLangId === seedLangId ||
+          t.moods.some((m) => seedTrack.moods.includes(m))
+        );
+      });
+
+      const radioQueue = deduplicateTrackList([
+        seedTrack,
+        ...sameArtist,
+        ...relatedMoodOrLang,
+      ]).slice(0, 24);
+
+      if (isCopyrightFreeTrack(seedTrack)) {
+        handlePlayCopyrightFreeTrack(seedTrack, radioQueue);
+      } else {
+        handleSelectTrack(seedTrack, radioQueue, undefined, 'selected-languages');
+      }
+      showToast(`Started ${parsedSeed.primaryArtist || 'Artist'} Radio`);
+    },
+    [
+      modeTracks,
+      selectedLanguages,
+      handleSelectTrack,
+      handlePlayCopyrightFreeTrack,
+      showToast,
+    ]
+  );
+
   const handleToggleTrackInPlaylist = useCallback(
     (playlistId: string, trackId: string) => {
       let targetPlaylistName = 'Playlist';
@@ -2647,6 +3450,24 @@ export function App() {
     [showToast]
   );
 
+  const handleSaveQueueAsPlaylist = useCallback(
+    (name: string, trackIds: string[]) => {
+      const cleanName = name.trim();
+      const uniqueIds = Array.from(new Set(trackIds.filter(Boolean)));
+      if (!cleanName || uniqueIds.length === 0) return;
+      const newPl: SavedCustomPlaylist = {
+        id: `custom-pl-q-${Date.now()}`,
+        name: cleanName,
+        description: `Saved from Up Next queue (${uniqueIds.length} songs)`,
+        trackIds: uniqueIds,
+        createdAt: Date.now(),
+      };
+      setCustomPlaylists((prev) => [newPl, ...prev]);
+      showToast(`Saved "${cleanName}" (${uniqueIds.length} songs)`);
+    },
+    [showToast]
+  );
+
   const handleRenameCustomPlaylist = useCallback(
     (playlistId: string, newName: string) => {
       const cleanName = newName.trim();
@@ -2668,6 +3489,553 @@ export function App() {
       showToast(target ? `Deleted "${target.name}"` : 'Deleted playlist');
     },
     [customPlaylists, showToast]
+  );
+
+  const handleImportExternalPlaylist = useCallback(
+    (payload: ImportPlaylistCompletePayload) => {
+      if (payload.tracks.length === 0) {
+        showToast('Cannot save an empty 0-track playlist.');
+        return;
+      }
+
+      if (payload.newCustomTracks.length > 0) {
+        setCustomTracks((prev) =>
+          mergeUniqueTracks(payload.newCustomTracks, prev)
+        );
+      }
+
+      const newPlId = payload.spotifyId
+        ? `sp-pl-${payload.spotifyId}`
+        : `custom-pl-${Date.now()}`;
+      const trackIds = payload.tracks.map((t) => t.id);
+      const newPlaylist: SavedCustomPlaylist = {
+        id: newPlId,
+        name: payload.playlistName,
+        description: payload.description,
+        moodTags: payload.moodTags,
+        trackIds,
+        createdAt: Date.now(),
+      };
+
+      setCustomPlaylists((prev) => {
+        const filtered = prev.filter((p) => p.id !== newPlId);
+        return [newPlaylist, ...filtered];
+      });
+
+      // Persist valid imported Spotify playlists into `kafal_imported_playlists_v1`
+      if (payload.sourceApp === 'spotify' || payload.spotifyId) {
+        const importedRecord: ImportedPlaylistRecord = {
+          id: newPlId,
+          spotifyId: payload.spotifyId || newPlId,
+          title: payload.playlistName,
+          description: payload.description,
+          coverUrl:
+            payload.coverUrl || payload.tracks[0]?.thumbnailUrl || '',
+          source: 'spotify',
+          sourceUrl:
+            payload.sourceUrl ||
+            (payload.spotifyId
+              ? `https://open.spotify.com/playlist/${payload.spotifyId}`
+              : ''),
+          tracks: payload.tracks.map((t, idx) => ({
+            id: t.id || `sp-imp-${newPlId}-${idx}`,
+            title: t.title,
+            artist: t.artist,
+            album: t.album || t.albumTitle,
+            durationSeconds: t.durationSeconds || 210,
+            thumbnailUrl: t.thumbnailUrl || payload.coverUrl,
+          })),
+          importedAt: Date.now(),
+          updatedAt: Date.now(),
+        };
+        const nextImported = upsertImportedPlaylist(importedRecord);
+        setImportedPlaylists(nextImported);
+        setActiveImportedPlaylist(importedRecord);
+      }
+
+      if (payload.alsoLikeTracks && trackIds.length > 0) {
+        const topLikeIds = trackIds.slice(0, 25);
+        setFavorites((prev) => {
+          const seen = new Set(prev);
+          const additions = topLikeIds.filter((id) => !seen.has(id));
+          return [...additions, ...prev];
+        });
+      }
+
+      setHighlightedImportedPlaylistId(newPlId);
+      setVaultSubTab('playlists');
+      setMediaPlayerFocus({ mode: 'music', musicSource: 'streaming', nonce: Date.now() });
+      setActiveTab('media-player');
+      showToast(
+        `Imported "${payload.playlistName}" (${trackIds.length} tracks)`
+      );
+    },
+    [showToast]
+  );
+
+  const applySyncedSpotifyStateToLibrary = useCallback(
+    (
+      nextSyncState: SpotifySyncState,
+      focusPlaylistId?: string | null
+    ): { importedPlaylists: number; totalTracks: number; matchedArtists: number } => {
+      const accumulatedCustomTracks: Track[] = [];
+      const allResolvedTracks: Track[] = [];
+      const syncedPlaylistEntries: SavedCustomPlaylist[] = [];
+
+      for (const spPlaylist of nextSyncState.playlists) {
+        const converted = convertSpotifyPlaylistToKafalTracks({
+          playlist: spPlaylist,
+          catalogTracks: allTracks,
+          selectedLanguages,
+        });
+        if (converted.newCustomTracks.length > 0) {
+          accumulatedCustomTracks.push(...converted.newCustomTracks);
+        }
+        allResolvedTracks.push(...converted.resolvedTracks);
+        if (converted.resolvedTrackIds.length > 0) {
+          syncedPlaylistEntries.push({
+            id: spPlaylist.id,
+            name: spPlaylist.name,
+            description: spPlaylist.description,
+            trackIds: converted.resolvedTrackIds,
+            createdAt: spPlaylist.importedAt || Date.now(),
+          });
+        }
+      }
+
+      if (accumulatedCustomTracks.length > 0) {
+        setCustomTracks((prev) =>
+          mergeUniqueTracks(accumulatedCustomTracks, prev)
+        );
+      }
+
+      if (syncedPlaylistEntries.length > 0) {
+        setCustomPlaylists((prev) => {
+          const byId = new Map<string, SavedCustomPlaylist>();
+          for (const pl of prev) byId.set(pl.id, pl);
+          for (const incoming of syncedPlaylistEntries) {
+            const existing = byId.get(incoming.id);
+            if (existing) {
+              const mergedIds = Array.from(
+                new Set([...incoming.trackIds, ...existing.trackIds])
+              );
+              byId.set(incoming.id, {
+                ...existing,
+                name: incoming.name,
+                description: incoming.description,
+                trackIds: mergedIds,
+              });
+            } else {
+              byId.set(incoming.id, incoming);
+            }
+          }
+          const incomingIds = new Set(syncedPlaylistEntries.map((p) => p.id));
+          const updatedTop = syncedPlaylistEntries.map(
+            (p) => byId.get(p.id) as SavedCustomPlaylist
+          );
+          const remaining = prev.filter((p) => !incomingIds.has(p.id));
+          return [...updatedTop, ...remaining];
+        });
+      }
+
+      const prefUpdates = deriveSpotifyPreferenceUpdates({
+        syncState: nextSyncState,
+        resolvedTracks: allResolvedTracks,
+        allArtists,
+        currentSelectedArtists: selectedArtists,
+        currentSelectedLanguages: selectedLanguages,
+        customLanguages,
+      });
+
+      if (prefUpdates.mergedArtistIds.length > selectedArtists.length) {
+        setSelectedArtists(prefUpdates.mergedArtistIds);
+      }
+
+      // Mirror all non-empty synced Spotify playlists into `kafal_imported_playlists_v1`
+      let latestImportedList = loadImportedPlaylists();
+      for (const spPlaylist of nextSyncState.playlists) {
+        if (!Array.isArray(spPlaylist.tracks) || spPlaylist.tracks.length === 0) {
+          continue;
+        }
+        latestImportedList = upsertImportedPlaylist({
+          id: spPlaylist.id,
+          spotifyId: spPlaylist.spotifyId,
+          title: spPlaylist.name,
+          description: spPlaylist.description,
+          coverUrl:
+            spPlaylist.coverUrl || spPlaylist.tracks[0]?.thumbnailUrl || '',
+          source: 'spotify',
+          sourceUrl: `https://open.spotify.com/playlist/${spPlaylist.spotifyId}`,
+          ownerName: spPlaylist.ownerName,
+          tracks: spPlaylist.tracks.map((t, idx) => ({
+            id: t.id || `sp-imp-${spPlaylist.spotifyId}-${idx}`,
+            title: t.title,
+            artist: t.artist,
+            album: t.album,
+            durationSeconds: t.durationSeconds || 210,
+            thumbnailUrl: t.thumbnailUrl || spPlaylist.coverUrl,
+          })),
+          importedAt: spPlaylist.importedAt || Date.now(),
+          updatedAt: Date.now(),
+        });
+      }
+      setImportedPlaylists(latestImportedList);
+
+      if (focusPlaylistId) {
+        setHighlightedImportedPlaylistId(focusPlaylistId);
+        setVaultSubTab('playlists');
+        setMediaPlayerFocus({ mode: 'music', musicSource: 'streaming', nonce: Date.now() });
+        setActiveTab('media-player');
+      }
+
+      return {
+        importedPlaylists: syncedPlaylistEntries.length,
+        totalTracks: allResolvedTracks.length,
+        matchedArtists: prefUpdates.addedArtistNames.length,
+      };
+    },
+    [
+      allArtists,
+      allTracks,
+      customLanguages,
+      selectedArtists,
+      selectedLanguages,
+      setSelectedArtists,
+    ]
+  );
+
+  const handleSyncSpotifyNow = useCallback(async () => {
+    setIsSyncingSpotify(true);
+    setSpotifyFeedback(null);
+    try {
+      const result = await syncConnectedSpotifyAccount();
+      setSpotifySession(readStoredSpotifySession());
+      if (!result.ok) {
+        setSpotifyFeedback({ ok: false, message: result.userMessage });
+        return;
+      }
+      setSpotifySyncState(result.data.state);
+      const summary = applySyncedSpotifyStateToLibrary(result.data.state);
+      const warningText =
+        result.data.warnings.length > 0
+          ? ` (${result.data.warnings[0]})`
+          : '';
+      const msg = `Synced ${summary.importedPlaylists} Spotify playlists & ${result.data.state.topArtists.length} top artists into Vault & Taste DNA${warningText}.`;
+      setSpotifyFeedback({ ok: true, message: msg });
+      showToast(`Synced ${summary.importedPlaylists} Spotify playlists`);
+    } catch {
+      setSpotifyFeedback({
+        ok: false,
+        message: 'Could not sync Spotify right now. Cached library stays intact.',
+      });
+    } finally {
+      setIsSyncingSpotify(false);
+    }
+  }, [applySyncedSpotifyStateToLibrary, showToast]);
+
+  const processSpotifyCallbackUrl = useCallback(
+    async (callbackUrl: string) => {
+      setIsConnectingSpotify(true);
+      try {
+        const res = await handleSpotifyCallbackUrl(callbackUrl);
+        if (!res.ok) {
+          setSpotifyFeedback({ ok: false, message: res.userMessage });
+          return;
+        }
+        setSpotifySession(res.data);
+        setSpotifyFeedback({
+          ok: true,
+          message: 'Spotify connected! Syncing your playlists and taste profile...',
+        });
+        await handleSyncSpotifyNow();
+      } catch {
+        setSpotifyFeedback({
+          ok: false,
+          message: 'Spotify sign-in could not be completed cleanly.',
+        });
+      } finally {
+        setIsConnectingSpotify(false);
+      }
+    },
+    [handleSyncSpotifyNow]
+  );
+
+  // Listen for Capacitor Android deep-link callbacks (`kafalfm://callback`) + Web `/callback` & popup messages
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    // 1. Web `/callback` route handler (handles `http://127.0.0.1:5173/callback?code=...&state=...`)
+    if (
+      window.location.pathname === '/callback' &&
+      (window.location.search.includes('code=') ||
+        window.location.search.includes('error='))
+    ) {
+      const currentHref = window.location.href;
+      if (window.opener && window.opener !== window) {
+        try {
+          window.opener.postMessage(
+            { type: 'KAFAL_SPOTIFY_OAUTH_CALLBACK', url: currentHref },
+            window.location.origin
+          );
+          window.close();
+          return;
+        } catch {
+          // Fall through to in-tab completion if opener is unavailable
+        }
+      }
+      window.history.replaceState({}, document.title, '/');
+      void processSpotifyCallbackUrl(currentHref);
+    }
+
+    const handleWindowMessage = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin) return;
+      const data = event.data as { type?: string; url?: string } | null;
+      if (
+        data &&
+        data.type === 'KAFAL_SPOTIFY_OAUTH_CALLBACK' &&
+        typeof data.url === 'string'
+      ) {
+        void processSpotifyCallbackUrl(data.url);
+      }
+    };
+    window.addEventListener('message', handleWindowMessage);
+
+    // 2. Native Capacitor `@capacitor/app` deep link listener (`kafalfm://callback`)
+    let appUrlHandle: { remove: () => Promise<void> } | null = null;
+    let disposed = false;
+    if (isCapacitorNative()) {
+      CapacitorApp.getLaunchUrl()
+        .then((launch) => {
+          if (!disposed && launch?.url?.startsWith('kafalfm://callback')) {
+            void processSpotifyCallbackUrl(launch.url);
+          }
+        })
+        .catch(() => {
+          // ignore
+        });
+
+      CapacitorApp.addListener('appUrlOpen', ({ url }) => {
+        if (url && url.startsWith('kafalfm://callback')) {
+          void processSpotifyCallbackUrl(url);
+        }
+      })
+        .then((handle) => {
+          if (disposed) {
+            void handle.remove();
+          } else {
+            appUrlHandle = handle;
+          }
+        })
+        .catch(() => {
+          // ignore
+        });
+    }
+
+    return () => {
+      disposed = true;
+      window.removeEventListener('message', handleWindowMessage);
+      if (appUrlHandle) {
+        void appUrlHandle.remove();
+      }
+    };
+  }, [processSpotifyCallbackUrl]);
+
+  const handleConnectSpotify = useCallback(async (clientIdOverride?: string) => {
+    setIsConnectingSpotify(true);
+    setSpotifyFeedback(null);
+    try {
+      const res = await startSpotifyPkceAuth({ clientIdOverride });
+      if (!res.ok) {
+        setSpotifyFeedback({ ok: false, message: res.userMessage });
+        setIsConnectingSpotify(false);
+        return;
+      }
+      if (!res.data.openedPopup) {
+        setSpotifyFeedback({
+          ok: false,
+          message:
+            'Popup was blocked by the browser. Allow popups for Kafal FM or paste a public Spotify playlist link below.',
+        });
+        setIsConnectingSpotify(false);
+      } else {
+        setSpotifyFeedback({
+          ok: true,
+          message: `Complete sign-in in Spotify and approve access (${res.data.redirectUri}).`,
+        });
+        // Reset spinner safely if user closes popup manually
+        globalThis.setTimeout(() => setIsConnectingSpotify(false), 12_000);
+      }
+    } catch {
+      setSpotifyFeedback({
+        ok: false,
+        message: 'Could not start Spotify connection.',
+      });
+      setIsConnectingSpotify(false);
+    }
+  }, []);
+
+  const handleDisconnectSpotify = useCallback(() => {
+    clearSpotifySession();
+    setSpotifySession(null);
+    setSpotifyFeedback({
+      ok: true,
+      message: 'Disconnected Spotify account. Synced playlists remain saved in Vault.',
+    });
+    showToast('Disconnected Spotify');
+  }, [showToast]);
+
+  const handleImportPublicSpotifyUrl = useCallback(
+    async (rawUrl: string): Promise<boolean> => {
+      setIsImportingPublicSpotify(true);
+      setSpotifyFeedback(null);
+      try {
+        // Primary CORS-safe Spotify oEmbed + embed/proxy chain (never saves 0-track playlists)
+        const directRes = await fetchAndImportSpotifyPlaylist(rawUrl);
+        if (directRes.ok) {
+          const imported = directRes.data;
+          setImportedPlaylists(loadImportedPlaylists());
+          const kafalTracks = importedPlaylistToKafalTracks(imported);
+          if (kafalTracks.length > 0) {
+            setCustomTracks((prev) => mergeUniqueTracks(kafalTracks, prev));
+            setCustomPlaylists((prev) => {
+              const filtered = prev.filter((p) => p.id !== imported.id);
+              return [
+                {
+                  id: imported.id,
+                  name: imported.title,
+                  description:
+                    imported.description ||
+                    `Imported from Spotify · ${imported.tracks.length} tracks`,
+                  trackIds: kafalTracks.map((t) => t.id),
+                  createdAt: imported.importedAt,
+                },
+                ...filtered,
+              ];
+            });
+          }
+          setActiveImportedPlaylist(imported);
+          const cacheNote = directRes.notice ? ` ${directRes.notice}` : '';
+          const msg = `Imported "${imported.title}" (${imported.tracks.length} playable tracks).${cacheNote}`;
+          setSpotifyFeedback({ ok: true, message: msg });
+          showToast(
+            `Imported "${imported.title}" (${imported.tracks.length} tracks)`
+          );
+          return true;
+        }
+
+        // Secondary fallback via legacy spotifySyncService (e.g., if user pasted a profile URL or signed-in item)
+        const res = await importPublicSpotifyPlaylistByUrl(rawUrl);
+        if (!res.ok) {
+          setSpotifyFeedback({
+            ok: false,
+            message: directRes.userMessage || res.userMessage,
+          });
+          return false;
+        }
+        const nextState = readSpotifySyncState();
+        setSpotifySyncState(nextState);
+        const summary = applySyncedSpotifyStateToLibrary(
+          nextState,
+          res.data.playlist.id
+        );
+        const cacheNote = res.data.notice ? ` ${res.data.notice}` : '';
+        const msg = `Imported "${res.data.playlist.name}" (${res.data.playlist.tracks.length} tracks${summary.matchedArtists > 0 ? `, +${summary.matchedArtists} taste artists` : ''}).${cacheNote}`;
+        setSpotifyFeedback({ ok: true, message: msg });
+        showToast(
+          `Imported "${res.data.playlist.name}" (${res.data.playlist.tracks.length} tracks)`
+        );
+        return true;
+      } catch {
+        setSpotifyFeedback({
+          ok: false,
+          message: 'Could not import that Spotify link right now.',
+        });
+        return false;
+      } finally {
+        setIsImportingPublicSpotify(false);
+      }
+    },
+    [applySyncedSpotifyStateToLibrary, showToast]
+  );
+
+  const handlePlayImportedPlaylistTrack = useCallback(
+    (track: Track, queue: Track[]) => {
+      if (queue.length > 0) {
+        setCustomTracks((prev) => mergeUniqueTracks(queue, prev));
+      }
+      handleSelectTrack(track, queue);
+    },
+    [handleSelectTrack]
+  );
+
+  const handlePlayImportedPlaylist = useCallback(
+    (playlist: ImportedPlaylistRecord) => {
+      const tracks = importedPlaylistToKafalTracks(playlist);
+      if (tracks.length === 0) return;
+      const isCurrent = Boolean(
+        resolvedCurrentTrack && tracks.some((t) => t.id === resolvedCurrentTrack.id)
+      );
+      if (isCurrent) {
+        handlePlayPause();
+        return;
+      }
+      setCustomTracks((prev) => mergeUniqueTracks(tracks, prev));
+      handleSelectTrack(tracks[0], tracks);
+    },
+    [resolvedCurrentTrack, handlePlayPause, handleSelectTrack]
+  );
+
+  const handleShuffleImportedPlaylist = useCallback(
+    (tracks: Track[]) => {
+      if (tracks.length === 0) return;
+      setCustomTracks((prev) => mergeUniqueTracks(tracks, prev));
+      const shuffled = [...tracks].sort(() => Math.random() - 0.5);
+      handleSelectTrack(shuffled[0], shuffled);
+    },
+    [handleSelectTrack]
+  );
+
+  const handleRefreshImportedPlaylist = useCallback(
+    async (playlist: ImportedPlaylistRecord) => {
+      if (!playlist.sourceUrl) {
+        showToast('No source Spotify URL available to refresh.');
+        return;
+      }
+      setRefreshingImportedPlaylistId(playlist.id);
+      try {
+        const res = await fetchAndImportSpotifyPlaylist(playlist.sourceUrl, {
+          bypassCache: true,
+        });
+        if (!res.ok) {
+          showToast(res.userMessage);
+          return;
+        }
+        const updated = res.data;
+        setImportedPlaylists(loadImportedPlaylists());
+        setActiveImportedPlaylist((prev) =>
+          prev && prev.id === updated.id ? updated : prev
+        );
+        showToast(
+          `Refreshed "${updated.title}" (${updated.tracks.length} tracks)`
+        );
+      } finally {
+        setRefreshingImportedPlaylistId(null);
+      }
+    },
+    [showToast]
+  );
+
+  const handleDeleteImportedPlaylist = useCallback(
+    (playlist: ImportedPlaylistRecord) => {
+      const next = deleteImportedPlaylist(playlist.id);
+      setImportedPlaylists(next);
+      setCustomPlaylists((prev) => prev.filter((pl) => pl.id !== playlist.id));
+      setActiveImportedPlaylist((prev) =>
+        prev && prev.id === playlist.id ? null : prev
+      );
+      showToast(`Removed "${playlist.title}" from Imported Playlists`);
+    },
+    [showToast]
   );
 
   const handleRenameSong = useCallback(
@@ -2698,17 +4066,15 @@ export function App() {
   );
 
   const handleToggleDynamicThumbnailAccent = useCallback(() => {
-    setDynamicThumbnailAccentEnabled((prev) => {
-      const next = !prev;
-      saveDynamicThumbnailAccent(next);
-      showToast(
-        next
-          ? 'Dynamic Thumbnail Accent enabled'
-          : 'Dynamic Thumbnail Accent disabled'
-      );
-      return next;
-    });
-  }, [showToast]);
+    const next = !dynamicThumbnailAccentEnabled;
+    setDynamicThumbnailAccentEnabled(next);
+    saveDynamicThumbnailAccent(next);
+    showToast(
+      next
+        ? 'Dynamic Thumbnail Accent enabled'
+        : 'Dynamic Thumbnail Accent disabled'
+    );
+  }, [dynamicThumbnailAccentEnabled, showToast]);
 
   const handlePlayerDownloadOffline = useCallback(
     (track: Track) => {
@@ -2716,7 +4082,7 @@ export function App() {
       if (existing) {
         removeCachedTrackFromLocalStorage(track.id);
         setOfflineCachedMap(getAllOfflineCachedTracks());
-        showToast(`Removed "${track.title}" from Offline Vault`);
+        showToast(`Removed "${track.title}" from Downloads`);
       } else {
         cacheTrackInLocalStorage(track);
         setOfflineCachedMap(getAllOfflineCachedTracks());
@@ -2728,51 +4094,38 @@ export function App() {
 
   const handleGoToAlbum = useCallback(
     (track: Track) => {
-      const targetTitle = track.albumTitle?.trim() || '';
-      const found = allAlbums.find(
-        (a) =>
-          a.id === track.albumId ||
-          (targetTitle && a.title.toLowerCase() === targetTitle.toLowerCase())
+      const matchedCatalogAlbum = findAlbumForTrack(
+        track,
+        allScopedAlbumsRef.current
       );
-
-      if (found) {
-        setSelectedAlbumId(found.id);
-      } else {
-        const synthesizedId = track.albumId || `album-single-${track.id}`;
-        const safeRegion: RegionType =
-          track.region === 'Garhwali' ||
-          track.region === 'Kumaoni' ||
-          track.region === 'Jaunsari'
-            ? track.region
-            : 'Garhwali';
-        const synthesizedAlbum: Album = {
-          id: synthesizedId,
-          title: targetTitle || `${track.title} — Single`,
-          devanagariTitle: track.devanagariTitle || track.title,
-          artist: track.artist,
-          releaseYear: track.releaseYear || '2026',
-          era: track.era || 'Modern Indie',
-          region: safeRegion,
-          label: track.credits?.label || 'Kafal FM',
-          coverYoutubeId: track.youtubeId || '',
-          linerNotes:
-            track.culturalNote ||
-            `${track.title} by ${track.artist}.`,
-          culturalLegacy: `${getTrackLanguageLabel(track)} · ${track.folkForm}`,
-        };
-        setCustomAlbums((prev) =>
-          prev.some((a) => a.id === synthesizedId)
-            ? prev
-            : [synthesizedAlbum, ...prev]
-        );
-        setSelectedAlbumId(synthesizedId);
+      if (matchedCatalogAlbum) {
+        setActiveDetailAlbum(matchedCatalogAlbum);
+        return;
       }
 
-      setActiveTab('explore');
-      setExploreSubPanel('albums');
-      setIsFullScreenOpen(false);
+      const fallbackTitle =
+        track.album?.trim() || track.albumTitle?.trim() || `${track.title} — Single`;
+      const fallbackYear =
+        track.releaseYearNumber ||
+        parseInt(String(track.releaseYear || '2026').replace(/[^0-9]/g, ''), 10) ||
+        2026;
+
+      setActiveDetailAlbum({
+        id: track.albumId || `album-single-${track.id}`,
+        title: fallbackTitle,
+        artist: track.artist,
+        artistId: track.artistId,
+        albumType: track.albumType || 'Single',
+        coverUrl: track.thumbnailUrl || '',
+        coverYoutubeId: track.youtubeId || '',
+        releaseYear: fallbackYear,
+        language: track.language || getTrackLanguageLabel(track),
+        languageId: track.languageId || 'punjabi',
+        tracks: [{ ...track, trackNumber: track.trackNumber || 1 }],
+        totalDurationSeconds: track.durationSeconds || 210,
+      });
     },
-    [allAlbums]
+    []
   );
 
   const handleSharePlayerTrack = useCallback(
@@ -2834,31 +4187,47 @@ export function App() {
   const handleToggleFavorite = useCallback(
     (trackId: string, e?: React.MouseEvent) => {
       if (e) e.stopPropagation();
+      const targetTrack = allTracks.find((t) => t.id === trackId) || null;
+      let removed = false;
       setFavorites((prev) => {
         const exists = prev.includes(trackId);
-        showToast(
-          exists ? 'Removed from Liked Vault' : 'Saved to Liked Vault'
-        );
-        return exists
+        removed = exists;
+        const nextFavorites = exists
           ? prev.filter((id) => id !== trackId)
           : [trackId, ...prev];
+        try {
+          localStorage.setItem(
+            FAVORITES_STORAGE_KEY,
+            JSON.stringify(nextFavorites)
+          );
+        } catch {
+          // ignore quota errors
+        }
+        return nextFavorites;
       });
+      recordSignalLike(trackId, !removed);
+      if (targetTrack) {
+        setTasteProfile(recordTasteLikeSignal(targetTrack, !removed));
+      }
+      showToast(
+        removed ? 'Removed from Liked Vault' : 'Saved to Liked Vault'
+      );
     },
-    [showToast]
+    [allTracks, showToast]
   );
 
   const handleToggleFollowArtist = useCallback(
     (artistId: string, e?: React.MouseEvent) => {
       if (e) e.stopPropagation();
-      setFollowedArtists((prev) => {
-        const exists = prev.includes(artistId);
-        showToast(exists ? 'Unfollowed artist' : 'Following artist');
-        return exists
+      const exists = followedArtists.includes(artistId);
+      setFollowedArtists((prev) =>
+        prev.includes(artistId)
           ? prev.filter((id) => id !== artistId)
-          : [artistId, ...prev];
-      });
+          : [artistId, ...prev]
+      );
+      showToast(exists ? 'Unfollowed artist' : 'Following artist');
     },
-    [showToast]
+    [followedArtists, showToast]
   );
 
   const handleToggleCacheTrack = useCallback(
@@ -2866,7 +4235,7 @@ export function App() {
       if (e) e.stopPropagation();
       if (!canSaveTrackOffline(track)) {
         showToast(
-          'Offline Vault save is available for Creative Commons & Artist-Approved tracks.'
+          'Downloads are available for Creative Commons & Artist-Approved tracks.'
         );
         return;
       }
@@ -2874,11 +4243,11 @@ export function App() {
       if (existing) {
         removeCachedTrackFromLocalStorage(track.id);
         setOfflineCachedMap(getAllOfflineCachedTracks());
-        showToast(`Removed "${track.title}" from Offline Vault`);
+        showToast(`Removed "${track.title}" from Downloads`);
       } else {
         cacheTrackInLocalStorage(track);
         setOfflineCachedMap(getAllOfflineCachedTracks());
-        showToast(`Saved "${track.title}" to Offline Vault`);
+        showToast(`Saved "${track.title}" to Downloads`);
       }
     },
     [offlineCachedMap, showToast]
@@ -2994,94 +4363,6 @@ export function App() {
     ]
   );
 
-  const handlePlayPodcastEpisode = useCallback(
-    (episode: PodcastEpisode) => {
-      const epAny = episode as PodcastEpisode & {
-        languageId?: LanguageId;
-        languageLabel?: string;
-        languageGroup?: 'pahadi' | 'other';
-        language?: string;
-      };
-      const langId = epAny.languageId
-        ? normalizeLanguageId(epAny.languageId)
-        : episode.region === 'Garhwali'
-          ? 'garhwali'
-          : episode.region === 'Kumaoni'
-            ? 'kumaoni'
-            : episode.region === 'Jaunsari'
-              ? 'jaunsari'
-              : 'pahadi';
-      const entry = getLanguageEntry(langId, customLanguages);
-      const isPahadiEp =
-        epAny.languageGroup === 'pahadi' ||
-        langId === 'pahadi' ||
-        langId === 'garhwali' ||
-        langId === 'kumaoni' ||
-        langId === 'jaunsari';
-
-      const podcastTrack: Track = normalizeTrackLanguageMetadata({
-        id: `podcast-${episode.id}`,
-        title: episode.title,
-        devanagariTitle: episode.devanagariTitle || episode.title,
-        artist: episode.guest || episode.host,
-        artistId: episode.artistId || 'new-wave-2026',
-        albumId: 'album-podcasts',
-        albumTitle: episode.host || 'Kafal FM Podcasts',
-        releaseYear: episode.publishedDate || String(getCurrentYear()),
-        valley: entry?.originRegion || 'Himalayan Audio',
-        era: 'Modern Indie',
-        region:
-          episode.region === 'All'
-            ? isPahadiEp
-              ? 'Garhwali'
-              : ((entry?.shortLabel || 'Global') as RegionType)
-            : (episode.region as RegionType),
-        language: epAny.language || (isPahadiEp ? 'Uttarakhandi' : entry?.shortLabel || 'Independent'),
-        languageId: langId,
-        languageGroup: isPahadiEp ? 'pahadi' : 'other',
-        languageLabel: epAny.languageLabel || entry?.shortLabel || 'Pahadi',
-        folkForm: episode.category || 'Podcast',
-        instruments: [],
-        youtubeId: episode.youtubeId || '',
-        youtubeSearchQuery: episode.searchQuery,
-        license: 'YouTube-Stream',
-        allowOffline: false,
-        durationSeconds: episode.durationSeconds || 1800,
-        moods: [],
-        culturalNote: episode.summary || '',
-        lyrics: { devanagari: [], romanized: [], meaning: [] },
-        credits: {
-          leadSingers: episode.guest || episode.host,
-          coSingers: episode.guest && episode.host ? episode.host : '',
-          lyricist: '',
-          composer: '',
-          arranger: '',
-          studio: episode.channelName || '',
-          label: episode.channelName || episode.host || '',
-          director: '',
-          cast: '',
-        },
-        behindTheScenes: {
-          originAndInspiration: episode.fullDescription || '',
-          makingAndAnecdotes: '',
-        },
-        glossary: [],
-        musicology: {
-          folkFormDescription: episode.category || 'Podcast & Audio Show',
-          bpm: 90,
-          taal: 'Spoken',
-          raagInfluence: '',
-          instrumentRoles: [],
-        },
-        mediaAppearances: [],
-      });
-
-      handleSelectTrack(podcastTrack, [podcastTrack, ...modeTracks.slice(0, 10)]);
-      showToast(`Playing podcast: ${episode.title}`);
-    },
-    [customLanguages, handleSelectTrack, modeTracks, showToast]
-  );
-
   // --------------------------------------------------------------------------
   // 6. DERIVED EXPLORE, ARTISTS & VAULT COLLECTIONS
   // --------------------------------------------------------------------------
@@ -3174,12 +4455,66 @@ export function App() {
     [exploreActiveLanguage, selectedLanguages]
   );
 
-  const exploreScopedTracks = useMemo<Track[]>(() => {
+  const exploreLanguageBaseTracks = useMemo<Track[]>(() => {
     if (exploreActiveLanguage === 'all') return modeTracks;
     return modeTracks.filter((t) =>
       trackMatchesLanguageId(t, exploreActiveLanguage)
     );
   }, [modeTracks, exploreActiveLanguage]);
+
+  const exploreScopedTracks = useMemo<Track[]>(() => {
+    if (activeExploreMood === 'All') return exploreLanguageBaseTracks;
+    const moodMatched = exploreLanguageBaseTracks.filter((t) =>
+      trackHasDiscoveryMood(t, activeExploreMood)
+    );
+    if (moodMatched.length >= 3) {
+      const selectedLower = new Set(
+        selectedArtistNames.map((n) => n.toLowerCase())
+      );
+      return [...moodMatched].sort(
+        (a, b) =>
+          scoreTrackWithTasteProfile(b, tasteProfile, {
+            selectedArtistNamesLower: selectedLower,
+            activeMood: activeExploreMood,
+          }) -
+          scoreTrackWithTasteProfile(a, tasteProfile, {
+            selectedArtistNamesLower: selectedLower,
+            activeMood: activeExploreMood,
+          })
+      );
+    }
+    return moodMatched.length > 0 ? moodMatched : exploreLanguageBaseTracks;
+  }, [
+    exploreLanguageBaseTracks,
+    activeExploreMood,
+    selectedArtistNames,
+    tasteProfile,
+  ]);
+
+  const handlePlayMoodStation = useCallback(
+    (mood: Exclude<ActiveExploreMood, 'All'>) => {
+      const station = buildInstantMoodStation({
+        tracks: exploreLanguageBaseTracks,
+        mood,
+        selectedLanguages: exploreScopedLanguages,
+        selectedArtistNames,
+        tasteProfile,
+      });
+      if (!station || station.tracks.length === 0) {
+        showToast(`No ${mood} tracks available in your active languages yet.`);
+        return;
+      }
+      handlePlayAutoMix(station);
+    },
+    [
+      exploreLanguageBaseTracks,
+      exploreScopedLanguages,
+      selectedArtistNames,
+      tasteProfile,
+      handlePlayAutoMix,
+      showToast,
+    ]
+  );
 
   // Latest 10 tracks added to the user's library (`customTracks`), strictly sorted by `addedAt` timestamp descending
   const recentlyAddedTracks = useMemo<Track[]>(() => {
@@ -3355,10 +4690,20 @@ export function App() {
       playCounts: scopedPlayCountsForExplore,
       skipHistory,
     });
-    const freshRotatedPool =
+    const baseRankedPool =
       scoredEntries.length > 0
         ? scoredEntries.map((entry) => entry.track)
         : deduplicateTrackList(sortTracksNewestFirst(exploreScopedTracks));
+
+    const activeRotationSeed =
+      sessionRotationSeed + exploreRotationEpoch * 9973;
+
+    const freshRotatedPool = applySessionRotationAndAntiRepeat(baseRankedPool, {
+      recentPlayedIds,
+      impressions: exploreImpressionsSnapshot,
+      selectedArtistIds: selectedArtists,
+      rotationSeed: activeRotationSeed,
+    });
     const usedTrackIds = new Set<string>();
     const totalUnique = freshRotatedPool.length;
 
@@ -3377,12 +4722,21 @@ export function App() {
     }
 
     const targetYear = Math.max(2026, getCurrentYear());
-    const rawVerified2026Pool = freshRotatedPool.filter((track) =>
+    const strict2026Pool = freshRotatedPool.filter((track) =>
       isVerified2026Track(track, targetYear)
     );
+    const curated2025Pool = freshRotatedPool.filter((track) => {
+      if (isVerified2026Track(track, targetYear)) return false;
+      const yr = getVerifiedReleaseYear(track) || 0;
+      return yr >= 2025;
+    });
+    const rawFresh2025_2026Pool =
+      strict2026Pool.length >= 10
+        ? [...strict2026Pool, ...curated2025Pool]
+        : [...strict2026Pool, ...curated2025Pool];
 
-    // Rank verified 2026 tracks strictly within exploreScopedLanguages across 3 priority tiers:
-    // Tier 1: Matches user's selectedArtists -> Tier 2: Related chart peers -> Tier 3: Remaining verified 2026 official-label drops
+    // Rank verified 2025-2026 tracks strictly within exploreScopedLanguages across 3 priority tiers
+    // while preserving session rotation & anti-repeat order within each tier.
     const peerArtistIdSet = new Set<string>();
     for (const selId of selectedArtists) {
       const meta =
@@ -3398,7 +4752,7 @@ export function App() {
     const tier3ChartVerified: Track[] = [];
     const seen2026Ids = new Set<string>();
 
-    for (const track of rawVerified2026Pool) {
+    for (const track of rawFresh2025_2026Pool) {
       if (seen2026Ids.has(track.id)) continue;
       seen2026Ids.add(track.id);
       if (
@@ -3416,13 +4770,14 @@ export function App() {
       }
     }
 
-    const verified2026Pool = [
+    const verified2026Pool = spaceOutConsecutiveArtists([
       ...tier1Selected,
       ...tier2Peers,
       ...tier3ChartVerified,
-    ];
+    ]);
 
-    // a) Spotlight 2026 Banner: strictly verified 2026 releases only, sized so Fresh 2026 Drops always stays richly populated
+    // a) Spotlight Banner: fresh 2025-2026 drops rotating each session/refresh,
+    // strictly zero consecutive same-artist and zero duplicate covers
     const spotlightTarget =
       verified2026Pool.length >= 10
         ? 3
@@ -3430,36 +4785,79 @@ export function App() {
           ? 2
           : Math.min(1, verified2026Pool.length);
     const spotlight: Track[] = [];
+    const spotlightArtistKeys = new Set<string>();
+    const spotlightCoverKeys = new Set<string>();
     for (const track of verified2026Pool) {
       if (spotlight.length >= spotlightTarget) break;
       if (isTrackUsed(track, usedTrackIds)) continue;
+      if (hasTrackCoverCollision(track, spotlightCoverKeys)) continue;
+      const aKey = (track.artist || '').trim().toLowerCase();
+      if (aKey && spotlightArtistKeys.has(aKey) && verified2026Pool.length > 4) {
+        continue;
+      }
       spotlight.push(track);
+      if (aKey) spotlightArtistKeys.add(aKey);
+      markTrackCoverUsed(track, spotlightCoverKeys);
       markTrackUsed(track, usedTrackIds);
     }
 
-    // b) Fresh 2026 Drops (top horizontal row): strictly verified 2026 releases in selectedLanguages
-    const unused2026AfterSpotlight = verified2026Pool.filter(
-      (track) => !isTrackUsed(track, usedTrackIds)
+    // b) Fresh 2026 Releases (top horizontal row): strictly verified 2025-2026 drops in selectedLanguages,
+    // language-interleaved & artist-capped so 3-4 mainstream stars don't crowd out regional/Uttarakhandi drops
+    const unused2026AfterSpotlight = spaceOutConsecutiveArtists(
+      verified2026Pool.filter((track) => !isTrackUsed(track, usedTrackIds))
     );
     const freshDrops: Track[] = [];
     const freshSeenIds = new Set<string>();
+    const freshCoverKeys = new Set<string>(spotlightCoverKeys);
+    const freshArtistCounts = new Map<string, number>();
 
+    const freshByLang = new Map<string, Track[]>();
     for (const track of unused2026AfterSpotlight) {
-      if (freshDrops.length >= 10) break;
-      if (freshSeenIds.has(track.id)) continue;
-      freshDrops.push(track);
-      freshSeenIds.add(track.id);
-      markTrackUsed(track, usedTrackIds);
+      const lang = getTrackLanguageId(track) || 'music';
+      const arr = freshByLang.get(lang) || [];
+      arr.push(track);
+      freshByLang.set(lang, arr);
+    }
+    const freshLangKeys = Array.from(freshByLang.keys());
+
+    // Pass 1: 1 track per artist round-robin across active languages
+    let freshRound = true;
+    while (freshRound && freshDrops.length < 12) {
+      freshRound = false;
+      for (const lang of freshLangKeys) {
+        if (freshDrops.length >= 12) break;
+        const bucket = freshByLang.get(lang);
+        if (!bucket) continue;
+        for (let i = 0; i < bucket.length; i += 1) {
+          const track = bucket[i];
+          if (freshSeenIds.has(track.id) || isTrackUsed(track, usedTrackIds)) continue;
+          if (hasTrackCoverCollision(track, freshCoverKeys)) continue;
+          const aKey = parseTrackEntities(track).primaryArtist.toLowerCase();
+          if (aKey && (freshArtistCounts.get(aKey) || 0) >= 1) continue;
+          freshDrops.push(track);
+          freshSeenIds.add(track.id);
+          if (aKey) freshArtistCounts.set(aKey, (freshArtistCounts.get(aKey) || 0) + 1);
+          markTrackCoverUsed(track, freshCoverKeys);
+          markTrackUsed(track, usedTrackIds);
+          freshRound = true;
+          break;
+        }
+      }
     }
 
-    // If a narrow single-language selection has a smaller 2026 catalog, include additional
-    // verified 2026 tracks from the same language pool so the row never sits as a lone single card.
-    if (freshDrops.length < 4 && verified2026Pool.length > freshDrops.length) {
-      for (const track of verified2026Pool) {
-        if (freshDrops.length >= Math.min(6, verified2026Pool.length)) break;
-        if (freshSeenIds.has(track.id)) continue;
+    // Pass 2: allow up to 2 per artist if pool has fewer distinct artists
+    if (freshDrops.length < 12) {
+      for (const track of unused2026AfterSpotlight) {
+        if (freshDrops.length >= 12) break;
+        if (freshSeenIds.has(track.id) || isTrackUsed(track, usedTrackIds)) continue;
+        if (hasTrackCoverCollision(track, freshCoverKeys)) continue;
+        const aKey = parseTrackEntities(track).primaryArtist.toLowerCase();
+        if (aKey && (freshArtistCounts.get(aKey) || 0) >= 2 && unused2026AfterSpotlight.length > 16) continue;
         freshDrops.push(track);
         freshSeenIds.add(track.id);
+        if (aKey) freshArtistCounts.set(aKey, (freshArtistCounts.get(aKey) || 0) + 1);
+        markTrackCoverUsed(track, freshCoverKeys);
+        markTrackUsed(track, usedTrackIds);
       }
     }
 
@@ -3502,13 +4900,45 @@ export function App() {
       .map((entry) => entry.track);
 
     const throwbacks: Track[] = [];
+    const throwbackArtistCounts = new Map<string, number>();
+    const throwbackByLang = new Map<string, Track[]>();
     for (const track of throwbackCandidates) {
-      if (throwbacks.length >= 10) break;
-      if (isTrackUsed(track, usedTrackIds)) continue;
-      throwbacks.push(track);
-      // Reserve strict disjointness on larger catalogs while keeping small single-language mixes rich
-      if (totalUnique >= 14) {
-        markTrackUsed(track, usedTrackIds);
+      const lang = getTrackLanguageId(track) || 'music';
+      const arr = throwbackByLang.get(lang) || [];
+      arr.push(track);
+      throwbackByLang.set(lang, arr);
+    }
+    const tbLangKeys = Array.from(throwbackByLang.keys());
+    let tbRound = true;
+    while (tbRound && throwbacks.length < 10) {
+      tbRound = false;
+      for (const lang of tbLangKeys) {
+        if (throwbacks.length >= 10) break;
+        const bucket = throwbackByLang.get(lang);
+        if (!bucket) continue;
+        for (let i = 0; i < bucket.length; i += 1) {
+          const track = bucket[i];
+          if (isTrackUsed(track, usedTrackIds)) continue;
+          const aKey = parseTrackEntities(track).primaryArtist.toLowerCase();
+          if (aKey && (throwbackArtistCounts.get(aKey) || 0) >= 2 && throwbackCandidates.length > 14) continue;
+          throwbacks.push(track);
+          if (aKey) throwbackArtistCounts.set(aKey, (throwbackArtistCounts.get(aKey) || 0) + 1);
+          if (totalUnique >= 14) {
+            markTrackUsed(track, usedTrackIds);
+          }
+          tbRound = true;
+          break;
+        }
+      }
+    }
+    if (throwbacks.length < 10) {
+      for (const track of throwbackCandidates) {
+        if (throwbacks.length >= 10) break;
+        if (isTrackUsed(track, usedTrackIds)) continue;
+        throwbacks.push(track);
+        if (totalUnique >= 14) {
+          markTrackUsed(track, usedTrackIds);
+        }
       }
     }
 
@@ -3566,6 +4996,8 @@ export function App() {
     skipHistory,
     exploreImpressionsSnapshot,
     exploreRotationEpoch,
+    sessionRotationSeed,
+    recentPlayedIds,
   ]);
 
   // Persist surfaced top Explore tracks to `recentExploreImpressions` once per epoch/language view
@@ -3593,6 +5025,10 @@ export function App() {
     const items: QuickPickItem[] = [];
     const seenKeys = new Set<string>();
     const usedCoverIds = new Set<string>();
+    // Seed usedCoverIds with Spotlight covers so Quick Picks NEVER duplicates a Spotlight cover on screen
+    for (const sp of spotlightTracks) {
+      markTrackCoverUsed(sp, usedCoverIds);
+    }
     const usedArtists = new Set<string>();
     const usedLangCounts = new Map<string, number>();
 
@@ -3857,49 +5293,36 @@ export function App() {
     }
 
     // 5-6. Diverse tracks across selected artists & languages (strictly 1 tile per artist first)
-    // Exclude songs already visible at the top of Fresh 2026 Drops (or primary Spotlight) so
-    // the exact same track (e.g. "Busy Woman") never duplicates across Quick Picks and Fresh 2026 Drops.
-    const freshDropsHeadIds = new Set<string>();
-    const freshDropsHeadTitles = new Set<string>();
-    for (const topDrop of [
-      ...latestFreshDrops.slice(0, 6),
-      ...spotlightTracks.slice(0, 1),
-    ]) {
-      freshDropsHeadIds.add(topDrop.id);
-      if (topDrop.youtubeId) {
-        freshDropsHeadIds.add(`yt:${topDrop.youtubeId.trim().toLowerCase()}`);
-      }
-      const normTitle = (parseTrackEntities(topDrop).cleanTitle || topDrop.title)
+    // Strictly exclude 100% of Spotlight & Fresh 2026 Drops tracks so the exact same track
+    // NEVER appears simultaneously across Quick Picks, Spotlight, and Fresh 2026 Drops.
+    const spotlightAndFreshUsedIds = new Set<string>();
+    const spotlightAndFreshTitles = new Set<string>();
+    for (const usedDrop of [...spotlightTracks, ...latestFreshDrops]) {
+      markTrackUsed(usedDrop, spotlightAndFreshUsedIds);
+      const normTitle = (parseTrackEntities(usedDrop).cleanTitle || usedDrop.title)
         .trim()
         .toLowerCase();
-      if (normTitle) freshDropsHeadTitles.add(normTitle);
+      if (normTitle) spotlightAndFreshTitles.add(normTitle);
     }
 
-    const isVisibleInTopDrops = (track: Track): boolean => {
-      if (freshDropsHeadIds.has(track.id)) return true;
-      if (
-        track.youtubeId &&
-        freshDropsHeadIds.has(`yt:${track.youtubeId.trim().toLowerCase()}`)
-      ) {
-        return true;
-      }
+    const isAlreadyInSpotlightOrFresh = (track: Track): boolean => {
+      if (isTrackUsed(track, spotlightAndFreshUsedIds)) return true;
       const normTitle = (parseTrackEntities(track).cleanTitle || track.title)
         .trim()
         .toLowerCase();
-      return Boolean(normTitle && freshDropsHeadTitles.has(normTitle));
+      return Boolean(normTitle && spotlightAndFreshTitles.has(normTitle));
     };
 
     const rawCandidateTracks = [
-      ...recommendedItems.map((r) => r.track).slice(0, 12),
-      ...popularThrowbacks.slice(0, 12),
-      ...latestFreshDrops.slice(6, 14),
-      ...spotlightTracks.slice(1, 6),
+      ...recommendedItems.map((r) => r.track).slice(0, 14),
+      ...popularThrowbacks.slice(0, 14),
+      ...deterministicRankedTracks.slice(0, 20),
     ].filter(
       (track) =>
         isValidTrackForLanguages(track, exploreScopedLanguages) &&
         hasCleanTrackIdentity(track) &&
         isTrustedOfficialTrack(track, selectedArtists, resolvedAllArtistsPool) &&
-        !isVisibleInTopDrops(track)
+        !isAlreadyInSpotlightOrFresh(track)
     );
 
     const pickNextDiverseTrack = (strictArtistCap: boolean): Track | null => {
@@ -3999,7 +5422,7 @@ export function App() {
       );
     }
 
-    // Guarantee zero consecutive same-artist tiles in the 2-column grid
+    // Guarantee zero consecutive horizontal OR stacked vertical same-artist tiles in the 2-column grid
     const getQuickPickArtist = (item: QuickPickItem): string => {
       if (item.kind === 'artist' && item.artist) {
         return normalizeArtistKey(item.artist.name);
@@ -4016,14 +5439,44 @@ export function App() {
     const arranged: QuickPickItem[] = [];
     const pool = [...items];
     while (pool.length > 0) {
+      const leftNeighborArtist =
+        arranged.length % 2 === 1
+          ? getQuickPickArtist(arranged[arranged.length - 1])
+          : '';
+      const aboveNeighborArtist =
+        arranged.length >= 2
+          ? getQuickPickArtist(arranged[arranged.length - 2])
+          : '';
       const prevArtist =
         arranged.length > 0
           ? getQuickPickArtist(arranged[arranged.length - 1])
           : '';
-      const nextIdx = pool.findIndex((cand) => {
+
+      // Priority 1: differs from horizontal neighbor, vertical neighbor, AND previous sequential tile
+      let nextIdx = pool.findIndex((cand) => {
         const aKey = getQuickPickArtist(cand);
-        return !prevArtist || !aKey || aKey !== prevArtist;
+        if (!aKey) return true;
+        return (
+          aKey !== leftNeighborArtist &&
+          aKey !== aboveNeighborArtist &&
+          aKey !== prevArtist
+        );
       });
+      // Priority 2: differs from horizontal & vertical neighbors in the 2-column grid
+      if (nextIdx < 0) {
+        nextIdx = pool.findIndex((cand) => {
+          const aKey = getQuickPickArtist(cand);
+          if (!aKey) return true;
+          return aKey !== leftNeighborArtist && aKey !== aboveNeighborArtist;
+        });
+      }
+      // Priority 3: differs from previous sequential tile
+      if (nextIdx < 0) {
+        nextIdx = pool.findIndex((cand) => {
+          const aKey = getQuickPickArtist(cand);
+          return !prevArtist || !aKey || aKey !== prevArtist;
+        });
+      }
       arranged.push(pool.splice(nextIdx >= 0 ? nextIdx : 0, 1)[0]);
     }
 
@@ -4041,11 +5494,414 @@ export function App() {
     latestFreshDrops,
     popularThrowbacks,
     recommendedItems,
+    deterministicRankedTracks,
     spotlightTracks,
     activeAutoMixId,
     resolvedCurrentTrack,
     isPlaying,
   ]);
+
+  // Always-On Zero-Search Discovery: Time-of-Day Smart Mix & Daily Artist-Cluster Mixes
+  // Strictly scoped to active languages with zero cover collisions against Spotlight & Quick Picks
+  const { timeOfDaySmartMix, dailyClusterMixes, screenTopUsedCoverKeys } =
+    useMemo(() => {
+      const used = new Set<string>();
+      for (const sp of spotlightTracks) {
+        markTrackCoverUsed(sp, used);
+      }
+      for (const edMix of editorialHitMixes) {
+        if (edMix?.coverTrack) {
+          markTrackCoverUsed(edMix.coverTrack, used);
+        }
+      }
+      for (const qp of quickPickItems) {
+        if (qp.kind === 'track' && qp.track) {
+          markTrackCoverUsed(qp.track, used);
+        } else if (qp.kind === 'mix' && qp.mix?.coverTrack) {
+          markTrackCoverUsed(qp.mix.coverTrack, used);
+        } else if (qp.kind === 'artist' && qp.artist?.photoVideoId) {
+          const yt = extractCleanYouTubeId(qp.artist.photoVideoId);
+          if (yt) used.add(`yt:${yt.toLowerCase()}`);
+        }
+      }
+
+      const todMix = generateTimeOfDaySmartMix({
+        tracks: exploreScopedTracks,
+        selectedLanguages: exploreScopedLanguages,
+        selectedArtistNames,
+        tasteProfile,
+        excludeCoverKeys: used,
+      });
+
+      const clusters = generateDailyArtistClusterMixes({
+        tracks: exploreScopedTracks,
+        allArtists: resolvedAllArtistsPool,
+        selectedLanguages: exploreScopedLanguages,
+        selectedArtists,
+        tasteProfile,
+        excludeCoverKeys: used,
+        maxMixes: 4,
+      });
+      for (const c of clusters) {
+        markTrackCoverUsed(c.coverTrack, used);
+      }
+
+      return {
+        timeOfDaySmartMix: todMix,
+        dailyClusterMixes: clusters,
+        screenTopUsedCoverKeys: used,
+      };
+    }, [
+      spotlightTracks,
+      editorialHitMixes,
+      quickPickItems,
+      exploreScopedTracks,
+      exploreScopedLanguages,
+      selectedArtistNames,
+      resolvedAllArtistsPool,
+      selectedArtists,
+      tasteProfile,
+    ]);
+
+  // Automatic Album Grouping, Top Albums & EPs Shelf (strictly selectedLanguages-scoped),
+  // and Custom User Albums hydrated from localStorage
+  const { allScopedAlbums, topAlbumsShelf, artistAlbumsMap } = useMemo(
+    () =>
+      buildGroupedAlbumsFromTracks({
+        tracks: exploreScopedTracks,
+        selectedLanguages: exploreScopedLanguages,
+        customUserAlbums,
+        allTracksForCustom: allTracks,
+        excludeTopCoverKeys: screenTopUsedCoverKeys,
+      }),
+    [
+      exploreScopedTracks,
+      exploreScopedLanguages,
+      customUserAlbums,
+      allTracks,
+      screenTopUsedCoverKeys,
+    ]
+  );
+
+  allScopedAlbumsRef.current = allScopedAlbums;
+
+  // Local-first personalized discovery bundle (10 song shelves, Discover Weekly,
+  // Release Radar, and 8 album shelves strictly scoped to selectedLanguages)
+  const personalizationBundle = useMemo(
+    () =>
+      buildPersonalizationBundle({
+        allTracks,
+        allArtists,
+        allScopedAlbums,
+        selectedLanguages: exploreScopedLanguages,
+        selectedArtists,
+        likedIds: favorites,
+        recentTrackIds,
+        playCounts,
+        savedAlbumIds,
+        tasteProfile,
+        currentTrack: activeQueue[currentIndex] || null,
+      }),
+    [
+      allTracks,
+      allArtists,
+      allScopedAlbums,
+      exploreScopedLanguages,
+      selectedArtists,
+      favorites,
+      recentTrackIds,
+      playCounts,
+      savedAlbumIds,
+      tasteProfile,
+      activeQueue,
+      currentIndex,
+      personalizationRevision,
+    ]
+  );
+
+  // Idle background artwork preloader for upcoming queued tracks & top discovery picks
+  useEffect(() => {
+    const queueAhead = activeQueue.slice(
+      Math.max(0, currentIndex - 1),
+      currentIndex + 5
+    );
+    const dwHead = personalizationBundle.discoverWeekly.items
+      .slice(0, 8)
+      .map((i) => i.track);
+    const rrHead = personalizationBundle.releaseRadar.items
+      .slice(0, 6)
+      .map((i) => i.track);
+    const albHead = topAlbumsShelf
+      .slice(0, 6)
+      .map((alb) => alb.tracks[0])
+      .filter((t): t is Track => Boolean(t));
+    preloadSquareArtworkForTracks(
+      [...queueAhead, ...dwHead, ...rrHead, ...albHead],
+      24
+    );
+  }, [activeQueue, currentIndex, personalizationBundle, topAlbumsShelf]);
+
+  // All Saved Albums + Custom User Albums for Vault -> Saved Albums
+  const savedCatalogAlbums = useMemo<CatalogAlbum[]>(() => {
+    const savedSet = new Set(savedAlbumIds);
+    const list: CatalogAlbum[] = [];
+    const seen = new Set<string>();
+
+    for (const alb of allScopedAlbums) {
+      if (alb.isCustomAlbum || savedSet.has(alb.id)) {
+        if (!seen.has(alb.id)) {
+          seen.add(alb.id);
+          list.push(alb);
+        }
+      }
+    }
+
+    return list;
+  }, [allScopedAlbums, savedAlbumIds]);
+
+  // 100% Free Client-Side AI Taste DNA & Playlist Analyzer (persisted in localStorage)
+  const tasteLikedTracks = useMemo<Track[]>(() => {
+    const byId = new Map<string, Track>();
+    for (const t of allTracks) byId.set(t.id, t);
+    return favorites
+      .map((id) => byId.get(id))
+      .filter((t): t is Track => Boolean(t));
+  }, [allTracks, favorites]);
+
+  const tasteRecentTracks = useMemo<Track[]>(() => {
+    const byId = new Map<string, Track>();
+    for (const t of allTracks) byId.set(t.id, t);
+    return recentTrackIds
+      .map((id) => byId.get(id))
+      .filter((t): t is Track => Boolean(t));
+  }, [allTracks, recentTrackIds]);
+
+  const {
+    tasteDna,
+    similarToVault,
+    newFromSimilarArtists,
+    isLoadingLivePeerReleases,
+  } = useTasteProfile({
+    allTracks,
+    scopedTracks: exploreScopedTracks,
+    allScopedAlbums,
+    customPlaylists,
+    importedPlaylists,
+    savedAlbums: savedCatalogAlbums,
+    likedTracks: tasteLikedTracks,
+    likedTrackIds: favorites,
+    recentlyPlayedTracks: tasteRecentTracks,
+    selectedLanguages: exploreScopedLanguages,
+    selectedArtistNames,
+    tasteProfile,
+    spotifySync: spotifySyncState,
+  });
+
+  const crossLanguageVibeBlend = useMemo(
+    () =>
+      generateCrossLanguageVibeBlend({
+        tracks: vibeMixRatio === 'my-languages' ? exploreScopedTracks : allTracks,
+        selectedLanguages: exploreScopedLanguages,
+        customLanguages,
+        mixRatio: vibeMixRatio,
+        favorites,
+        recentTrackIds,
+        playCounts,
+        targetCount: 24,
+      }),
+    [
+      vibeMixRatio,
+      allTracks,
+      exploreScopedTracks,
+      exploreScopedLanguages,
+      customLanguages,
+      favorites,
+      recentTrackIds,
+      playCounts,
+    ]
+  );
+
+  const handlePlayCatalogAlbum = useCallback(
+    (album: CatalogAlbum, startIndex = 0) => {
+      if (!album || album.tracks.length === 0) return;
+      const ordered = [...album.tracks].sort(
+        (a, b) => (a.trackNumber || 999) - (b.trackNumber || 999)
+      );
+      const safeIndex = Math.max(0, Math.min(startIndex, ordered.length - 1));
+      setIsShuffle(false);
+      handleSelectTrack(ordered[safeIndex], ordered, safeIndex, 'selected-languages');
+      showToast(`Playing album: ${album.title}`);
+    },
+    [handleSelectTrack, showToast]
+  );
+
+  const handleShuffleCatalogAlbum = useCallback(
+    (album: CatalogAlbum) => {
+      if (!album || album.tracks.length === 0) return;
+      handleShuffleQueue(album.tracks);
+      showToast(`Shuffling ${album.title}`);
+    },
+    [handleShuffleQueue, showToast]
+  );
+
+  const handleToggleSaveAlbum = useCallback(
+    (album: CatalogAlbum) => {
+      const exists = savedAlbumIds.includes(album.id);
+      const next = exists
+        ? savedAlbumIds.filter((id) => id !== album.id)
+        : [album.id, ...savedAlbumIds];
+      setSavedAlbumIds(next);
+      writeSavedAlbumIds(next);
+      showToast(
+        exists
+          ? `Removed "${album.title}" from Saved Albums`
+          : `Saved "${album.title}" to Vault -> Saved Albums`
+      );
+    },
+    [savedAlbumIds, showToast]
+  );
+
+  const handleCreateCustomAlbum = useCallback(
+    (payload: Omit<CustomUserAlbumRecord, 'id' | 'createdAt'>) => {
+      const newRecord: CustomUserAlbumRecord = {
+        ...payload,
+        id: `custom-album-${Date.now()}`,
+        createdAt: Date.now(),
+      };
+
+      setCustomUserAlbums((prev) => {
+        const next = [newRecord, ...prev];
+        writeCustomUserAlbums(next);
+        return next;
+      });
+
+      setSavedAlbumIds((prev) => {
+        const next = prev.includes(newRecord.id)
+          ? prev
+          : [newRecord.id, ...prev];
+        writeSavedAlbumIds(next);
+        return next;
+      });
+
+      const trackMap = new Map<string, Track>();
+      for (const t of allTracks) trackMap.set(t.id, t);
+      const orderedTracks: Track[] = [];
+      newRecord.trackIds.forEach((id, idx) => {
+        const t = trackMap.get(id);
+        if (t) {
+          orderedTracks.push({
+            ...t,
+            album: newRecord.title,
+            albumTitle: newRecord.title,
+            albumType: newRecord.albumType,
+            trackNumber: idx + 1,
+            releaseYearNumber: newRecord.releaseYear,
+          });
+        }
+      });
+
+      if (orderedTracks.length > 0) {
+        const firstTrack = orderedTracks[0];
+        setActiveDetailAlbum({
+          id: newRecord.id,
+          title: newRecord.title,
+          artist: newRecord.artist,
+          albumType: newRecord.albumType,
+          coverUrl: newRecord.coverUrl || firstTrack.thumbnailUrl || '',
+          coverYoutubeId: firstTrack.youtubeId || '',
+          releaseYear: newRecord.releaseYear,
+          language: newRecord.language || firstTrack.language || 'Punjabi',
+          languageId:
+            newRecord.languageId || firstTrack.languageId || 'punjabi',
+          tracks: orderedTracks,
+          totalDurationSeconds: orderedTracks.reduce(
+            (sum, t) => sum + (t.durationSeconds || 210),
+            0
+          ),
+          isCustomAlbum: true,
+        });
+      }
+
+      showToast(`Created custom album "${newRecord.title}"`);
+    },
+    [allTracks, showToast]
+  );
+
+  const handleDeleteCustomAlbum = useCallback(
+    (albumId: string) => {
+      setCustomUserAlbums((prev) => {
+        const next = prev.filter((a) => a.id !== albumId);
+        writeCustomUserAlbums(next);
+        return next;
+      });
+      setSavedAlbumIds((prev) => {
+        const next = prev.filter((id) => id !== albumId);
+        writeSavedAlbumIds(next);
+        return next;
+      });
+      setActiveDetailAlbum((curr) => (curr?.id === albumId ? null : curr));
+      showToast('Deleted custom album');
+    },
+    [showToast]
+  );
+
+  const handleAddTrackToCustomAlbum = useCallback(
+    (albumId: string, track: Track) => {
+      let added = false;
+      setCustomUserAlbums((prev) => {
+        const next = prev.map((rec) => {
+          if (rec.id !== albumId) return rec;
+          if (rec.trackIds.includes(track.id)) return rec;
+          added = true;
+          return {
+            ...rec,
+            trackIds: [...rec.trackIds, track.id],
+          };
+        });
+        if (added) {
+          writeCustomUserAlbums(next);
+        }
+        return next;
+      });
+
+      setActiveDetailAlbum((curr) => {
+        if (!curr || curr.id !== albumId) return curr;
+        if (curr.tracks.some((t) => t.id === track.id)) return curr;
+        const appended: Track = {
+          ...track,
+          album: curr.title,
+          albumTitle: curr.title,
+          albumType: curr.albumType,
+          trackNumber: curr.tracks.length + 1,
+        };
+        const updatedTracks = [...curr.tracks, appended];
+        return {
+          ...curr,
+          tracks: updatedTracks,
+          totalDurationSeconds: updatedTracks.reduce(
+            (sum, t) => sum + (t.durationSeconds || 210),
+            0
+          ),
+        };
+      });
+
+      showToast(`Added "${track.title}" to custom album`);
+    },
+    [showToast]
+  );
+
+  const copyrightFreeSourceCounts = useMemo(() => {
+    let cc0 = 0;
+    let audius = 0;
+    let archive = 0;
+    for (const t of copyrightFreeTracks) {
+      const kind = getTrackAudioSourceKind(t);
+      if (kind === 'audius') audius += 1;
+      else if (kind === 'archive') archive += 1;
+      else if (kind === 'cc0-starter') cc0 += 1;
+    }
+    return { cc0, audius, archive, total: copyrightFreeTracks.length };
+  }, [copyrightFreeTracks]);
 
   // Unified "All Songs" Catalog: multi-select genre filtering + search query + Sort by ordering
   const filteredExploreTracks = useMemo(() => {
@@ -4348,22 +6204,106 @@ export function App() {
     customLanguages,
   ]);
 
-  // Search local matches
-  const localSearchMatches = useMemo(
-    () => runSmartLocalSearch(allTracks, searchQuery),
-    [allTracks, searchQuery]
-  );
+  // Search local matches strictly scoped to selectedLanguages (plus CC0/Audius/Archive when allowed)
+  const localSearchMatches = useMemo(() => {
+    const strictRegionalPool =
+      selectedLanguages.length > 0 ? modeTracks : allTracks;
+    const searchPool =
+      audioSourceFilter === 'copyright-free'
+        ? copyrightFreeTracks
+        : audioSourceFilter === 'regional-mainstream'
+          ? strictRegionalPool.filter((t) => !isCopyrightFreeTrack(t))
+          : mergeUniqueTracks(strictRegionalPool, copyrightFreeTracks);
+    return runSmartLocalSearch(searchPool, searchQuery);
+  }, [
+    modeTracks,
+    allTracks,
+    selectedLanguages,
+    copyrightFreeTracks,
+    audioSourceFilter,
+    searchQuery,
+  ]);
+
+  // Search-to-Playlist Intelligence: "[Query] Radio", "More Like [Artist]", "[Mood] Mix"
+  // strictly scoped to selectedLanguages
+  const searchGeneratedPlaylists = useMemo(() => {
+    if (searchQuery.trim().length < 2) return [];
+    const strictRegionalPool =
+      selectedLanguages.length > 0 ? modeTracks : allTracks;
+    return generateSearchPlaylists({
+      query: searchQuery,
+      matchedTracks: localSearchMatches.map((m) => m.track),
+      scopedPool: strictRegionalPool,
+      allArtists: resolvedAllArtistsPool,
+      selectedLanguages,
+      tasteProfile,
+    });
+  }, [
+    searchQuery,
+    localSearchMatches,
+    modeTracks,
+    allTracks,
+    resolvedAllArtistsPool,
+    selectedLanguages,
+    tasteProfile,
+  ]);
+
+  // Search-matching Albums strictly scoped to selectedLanguages
+  const searchMatchingAlbums = useMemo<CatalogAlbum[]>(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return [];
+    return allScopedAlbums
+      .filter(
+        (alb) =>
+          alb.title.toLowerCase().includes(q) ||
+          alb.artist.toLowerCase().includes(q) ||
+          alb.language.toLowerCase().includes(q) ||
+          alb.tracks.some((t) => t.title.toLowerCase().includes(q))
+      )
+      .slice(0, 10);
+  }, [allScopedAlbums, searchQuery]);
+
+  // Search-matching Artists strictly scoped to selectedLanguages
+  const searchMatchingArtists = useMemo<ArtistProfile[]>(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return [];
+    return resolvedAllArtistsPool
+      .filter(
+        (artist) =>
+          artistMatchesSelectedLanguages(artist, exploreScopedLanguages) &&
+          (artist.name.toLowerCase().includes(q) ||
+            artist.devanagariName.toLowerCase().includes(q))
+      )
+      .slice(0, 8);
+  }, [resolvedAllArtistsPool, exploreScopedLanguages, searchQuery]);
 
   // --------------------------------------------------------------------------
   // 7. LIVE SEARCH, DISCOVERY & BACKUP HANDLERS
   // --------------------------------------------------------------------------
   const handleDiscoverInternetSong = useCallback(
     async (query: string) => {
-      if (!query.trim()) return;
+      const trimmed = query.trim();
+      if (!trimmed) return;
+      const seq = ++discoverSeqRef.current;
       setIsDiscoveringInternet(true);
       try {
-        const res = await discoverInternetSong360(query.trim());
+        const res = await discoverInternetSong360(trimmed);
+        if (
+          discoverSeqRef.current !== seq ||
+          searchQueryRef.current.trim().toLowerCase() !== trimmed.toLowerCase()
+        ) {
+          return;
+        }
         if (res.track) {
+          if (
+            selectedLanguages.length > 0 &&
+            !isValidTrackForLanguages(res.track, selectedLanguages)
+          ) {
+            showToast(
+              `Skipped "${res.track.title}" because it is outside your active languages.`
+            );
+            return;
+          }
           setInternetDiscoveredTrack(res.track);
           handleSelectTrack(res.track);
           showToast(`Discovered "${res.track.title}"`);
@@ -4371,17 +6311,19 @@ export function App() {
           showToast('No direct match found — try the live YouTube results below.');
         }
       } finally {
-        setIsDiscoveringInternet(false);
+        if (discoverSeqRef.current === seq) {
+          setIsDiscoveringInternet(false);
+        }
       }
     },
-    [handleSelectTrack, showToast]
+    [selectedLanguages, handleSelectTrack, showToast]
   );
 
   const handleAddDiscoveredMatches = useCallback(
     (matches: LiveYouTubeMatch[], yearLabel?: string) => {
       if (!matches || matches.length === 0) return;
       const baseTs = Date.now();
-      const newTracks = filterCleanSingleTracks(
+      const builtTracks = filterCleanSingleTracks(
         matches.map((m, idx) => {
           const t = buildTrackFromLiveMatch(
             m,
@@ -4398,11 +6340,15 @@ export function App() {
           return t;
         })
       );
+      const newTracks =
+        selectedLanguages.length > 0
+          ? filterTracksBySelectedLanguagesStrict(builtTracks, selectedLanguages)
+          : builtTracks;
       if (newTracks.length === 0) return;
       setCustomTracks((prev) => mergeUniqueTracks(newTracks, prev));
       showToast(`Added ${newTracks.length} newest songs to top of All Songs`);
     },
-    [showToast]
+    [selectedLanguages, showToast]
   );
 
   const handlePlayLiveFetchedMatch = useCallback(
@@ -4460,10 +6406,10 @@ export function App() {
         addedAt: Date.now(),
       };
       setCustomTracks((prev) => mergeUniqueTracks([track], prev));
-      handleSelectTrack(track);
+      handlePlayCopyrightFreeTrack(track, [track, ...copyrightFreeTracks]);
       showToast(`Streaming open-licensed "${track.title}"`);
     },
-    [handleSelectTrack, showToast]
+    [copyrightFreeTracks, handlePlayCopyrightFreeTrack, showToast]
   );
 
   const handleExportBackup = useCallback(() => {
@@ -4910,8 +6856,7 @@ export function App() {
         const prefs = parsed.preferences as Record<string, unknown>;
         if (
           prefs.themePreference === 'light' ||
-          prefs.themePreference === 'dark' ||
-          prefs.themePreference === 'system'
+          prefs.themePreference === 'dark'
         ) {
           handleChangeThemePreference(prefs.themePreference);
         }
@@ -5095,7 +7040,7 @@ export function App() {
         lastSyncedAt: Date.now(),
       });
       showToast(
-        `Synced ${eligible.length} Creative Commons & Artist-Approved tracks to Offline Vault`
+        `Synced ${eligible.length} Creative Commons & Artist-Approved tracks to Downloads`
       );
     } finally {
       setIsSyncingOfflineBlobs(false);
@@ -5294,13 +7239,13 @@ export function App() {
     >
       {/* MAIN APP COLUMN */}
       <div className="flex-1 flex flex-col min-w-0 lg:h-dvh lg:overflow-y-auto">
-        {/* TOP HEADER BAR (Mobile-Responsive with Safe-Area Top Padding & 40px+ Touch Targets) */}
+        {/* MINIMAL TRANSPARENT TOP BAR */}
         <header
-          className="sticky top-0 z-30 kafal-glass border-b kafal-hairline"
-          style={{ paddingTop: 'max(env(safe-area-inset-top, 0px), 28px)' }}
+          className="sticky top-0 z-30 backdrop-blur-xl bg-white/80 dark:bg-[#09090B]/75 border-b border-black/[0.06] dark:border-white/[0.04]"
+          style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
         >
-          <div className="max-w-5xl mx-auto px-4 sm:px-6 min-h-[60px] py-2 flex items-center justify-between gap-3">
-            {/* Brand Mark */}
+          <div className="max-w-5xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
+            {/* Clean Kafal FM Wordmark */}
             <button
               type="button"
               onClick={() => {
@@ -5308,296 +7253,228 @@ export function App() {
                 setSelectedArtist(null);
                 setExploreSubPanel('none');
               }}
-              className="flex items-center gap-2.5 min-w-0 min-h-[40px] cursor-pointer group"
+              className="flex items-baseline gap-2 min-w-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF3B5C] rounded-lg"
             >
-              <div className="w-10 h-10 rounded-xl kafal-btn-primary flex items-center justify-center shrink-0 shadow-sm group-hover:scale-105 transition-transform">
-                <Mountain className="w-5 h-5" />
-              </div>
-              <div className="text-left min-w-0">
-                <div className="flex items-baseline gap-1.5">
-                  <span className="font-display font-extrabold text-[15px] sm:text-base tracking-tight kafal-text-primary leading-none whitespace-nowrap">
-                    Kafal FM
-                  </span>
-                  <span className="font-devanagari text-xs font-bold kafal-accent-text leading-none whitespace-nowrap">
-                    काफल
-                  </span>
-                </div>
-                <p className="text-[10px] font-medium kafal-text-muted truncate hidden sm:block mt-0.5">
-                  Fresh Music in Your Languages
-                </p>
-              </div>
+              <span className="font-display font-bold text-xl tracking-tight text-[#09090B] dark:text-white leading-none whitespace-nowrap">
+                Kafal FM
+              </span>
+              <span className="font-devanagari text-xs font-semibold text-[#FF3B5C] leading-none whitespace-nowrap">
+                काफल
+              </span>
             </button>
 
-            {/* Right Controls: Borderless 44px Utility Icons */}
-            <div className="flex items-center gap-1 sm:gap-2 shrink-0">
-              {/* Theme Palette Picker Popover (Borderless 44px Icon Button) */}
-              <div ref={palettePickerRef} className="relative">
+            {/* Right Controls: Live Equalizer + Theme Toggle + Circular Search Icon */}
+            <div className="flex items-center gap-2 shrink-0">
+              {isPlaying && (
                 <button
                   type="button"
-                  onClick={() => setIsPalettePickerOpen((prev) => !prev)}
-                  title="Choose Theme Palette"
-                  aria-label="Choose theme palette"
-                  aria-expanded={isPalettePickerOpen}
-                  className={`w-11 h-11 rounded-full flex items-center justify-center transition-colors cursor-pointer kafal-press ${
-                    isPalettePickerOpen
-                      ? 'kafal-tab-active'
-                      : 'kafal-text-secondary hover:bg-[var(--bg-elevated)] hover:kafal-accent-text'
-                  }`}
+                  onClick={() => setIsFullScreenOpen(true)}
+                  aria-label="Open Now Playing"
+                  title="Now Playing"
+                  className="w-10 h-10 rounded-full hover:bg-black/5 dark:hover:bg-white/10 flex items-center justify-center shrink-0 cursor-pointer transition-colors"
                 >
-                  <Palette className="w-[19px] h-[19px]" />
+                  <span className="flex items-end gap-[2.5px] h-3.5">
+                    <span className="w-[2.5px] h-full rounded-full bg-[#FF3B5C] origin-bottom animate-eq-1" />
+                    <span className="w-[2.5px] h-full rounded-full bg-[#FF6B81] origin-bottom animate-eq-2" />
+                    <span className="w-[2.5px] h-full rounded-full bg-[#FF3B5C] origin-bottom animate-eq-3" />
+                  </span>
                 </button>
-
-                {isPalettePickerOpen && (
-                  <div className="absolute right-0 top-full mt-2 w-64 kafal-card rounded-2xl p-2 shadow-2xl z-50 space-y-1 animate-fade-in-up">
-                    <div className="px-2.5 py-1 flex items-center justify-between">
-                      <span className="text-[10.5px] font-bold uppercase tracking-wider kafal-text-muted">
-                        Theme Palette
-                      </span>
-                      <span className="text-[10px] font-semibold kafal-accent-text">
-                        Live Sync
-                      </span>
-                    </div>
-                    {THEME_PRESETS.map((preset) => {
-                      const active = visualStyle === preset.id;
-                      return (
-                        <button
-                          key={preset.id}
-                          type="button"
-                          onClick={() => {
-                            setVisualStyle(preset.id);
-                            const nextPref: ThemePreference =
-                              preset.defaultMode === 'nanda-devi-dark'
-                                ? 'dark'
-                                : 'light';
-                            setThemePreference(nextPref);
-                            saveThemePreference(nextPref);
-                            setIsPalettePickerOpen(false);
-                            showToast(`Theme: ${preset.name}`);
-                          }}
-                          className={`w-full p-2.5 rounded-xl text-left flex items-center justify-between gap-2.5 transition-colors cursor-pointer kafal-press ${
-                            active
-                              ? 'kafal-tab-active'
-                              : 'hover:bg-[var(--bg-elevated)]'
-                          }`}
-                        >
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <div className="flex items-center -space-x-1 shrink-0">
-                              {preset.swatches.map((hex, sIdx) => (
-                                <span
-                                  key={sIdx}
-                                  className="w-4 h-4 rounded-full ring-1 ring-black/15 dark:ring-white/20"
-                                  style={{ backgroundColor: hex }}
-                                />
-                              ))}
-                            </div>
-                            <div className="min-w-0">
-                              <p className="text-xs font-bold kafal-text-primary truncate">
-                                {preset.name}
-                              </p>
-                              <p className="text-[10.5px] kafal-text-muted truncate">
-                                {preset.subtitle}
-                              </p>
-                            </div>
-                          </div>
-                          {active && (
-                            <Check className="w-4 h-4 kafal-accent-text shrink-0" />
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-
-              {/* Direct Settings Shortcut (Borderless 44px Icon Button) */}
+              )}
               <button
                 type="button"
                 onClick={() => {
-                  setActiveTab('profile');
-                  setProfileSubTab('settings');
+                  const next = theme === 'nanda-devi-dark' ? 'light' : 'dark';
+                  handleChangeThemePreference(next);
+                  showToast(next === 'light' ? 'Switched to White theme' : 'Switched to Obsidian Pulse (Dark)');
                 }}
-                title="Open Settings"
-                aria-label="Open Settings"
-                className={`w-11 h-11 rounded-full flex items-center justify-center transition-colors cursor-pointer kafal-press ${
-                  activeTab === 'profile' && profileSubTab === 'settings'
-                    ? 'kafal-tab-active'
-                    : 'kafal-text-secondary hover:bg-[var(--bg-elevated)] hover:kafal-accent-text'
-                }`}
+                aria-label={theme === 'nanda-devi-dark' ? 'Switch to White theme' : 'Switch to Dark theme'}
+                title={theme === 'nanda-devi-dark' ? 'Switch to White theme' : 'Switch to Dark theme'}
+                className="w-10 h-10 rounded-full bg-[#F7F7F8] dark:bg-[#141417] border border-black/[0.08] dark:border-white/[0.08] hover:border-black/20 dark:hover:border-white/20 flex items-center justify-center text-[#09090B] dark:text-white transition-colors cursor-pointer active:scale-95"
               >
-                <Settings className="w-[19px] h-[19px]" />
-              </button>
-
-              {/* Light / Dark Mode Toggle (Borderless 44px Icon Button) */}
-              <button
-                type="button"
-                onClick={handleToggleLightDark}
-                title={
-                  theme === 'nanda-devi-light'
-                    ? 'Switch to Midnight Ridge (Dark)'
-                    : 'Switch to Alpine Snow (Light)'
-                }
-                aria-label="Toggle light and dark theme"
-                className="w-11 h-11 rounded-full flex items-center justify-center kafal-text-secondary hover:bg-[var(--bg-elevated)] hover:kafal-accent-text transition-colors cursor-pointer kafal-press"
-              >
-                {theme === 'nanda-devi-light' ? (
-                  <Moon className="w-[19px] h-[19px]" />
+                {theme === 'nanda-devi-dark' ? (
+                  <Sun className="w-[18px] h-[18px]" />
                 ) : (
-                  <Sun className="w-[19px] h-[19px]" />
+                  <Moon className="w-[18px] h-[18px]" />
                 )}
               </button>
-
-              {/* Search Modal Trigger (Borderless 44px Icon Button) */}
               <button
                 type="button"
                 onClick={() => {
                   setIsSearchOpen(true);
                   window.setTimeout(() => searchInputRef.current?.focus(), 60);
                 }}
-                aria-label="Search songs, artists, and YouTube"
-                className="w-11 h-11 rounded-full flex items-center justify-center kafal-text-secondary hover:bg-[var(--bg-elevated)] hover:kafal-text-primary transition-colors cursor-pointer kafal-press"
+                aria-label="Search songs, albums, and artists"
+                className="w-10 h-10 rounded-full bg-[#F7F7F8] dark:bg-[#141417] border border-black/[0.08] dark:border-white/[0.08] hover:border-black/20 dark:hover:border-white/20 flex items-center justify-center text-[#09090B] dark:text-white transition-colors cursor-pointer active:scale-95"
               >
-                <Search className="w-[19px] h-[19px]" />
+                <Search className="w-[18px] h-[18px]" />
               </button>
             </div>
           </div>
 
-          {/* Offline Notice Banner (only when browser is offline) */}
+          {/* Offline Notice (only when offline) */}
           {isOffline && (
-            <div className="px-4 py-1.5 bg-amber-500/15 border-t border-amber-500/30 text-amber-800 dark:text-amber-300 text-xs font-semibold flex items-center justify-center gap-2">
-              <WifiOff className="w-3.5 h-3.5" />
-              <span>
-                Offline Mode — Play your {offlineEntriesList.length} saved Vault tracks or Folk Synth.
-              </span>
+            <div className="max-w-5xl mx-auto px-4 sm:px-6 pb-2">
+              <div className="px-4 py-1.5 rounded-xl bg-[#FF3B5C]/12 border border-[#FF3B5C]/30 text-[#E11D48] dark:text-[#FF6B81] text-xs font-semibold flex items-center justify-center gap-2">
+                <WifiOff className="w-3.5 h-3.5" />
+                <span>
+                  Offline — {offlineEntriesList.length} saved Vault tracks ready.
+                </span>
+              </div>
             </div>
           )}
 
-          {/* Optional PWA Install Prompt (Chromium & iOS Safari) */}
+          {/* Optional PWA Install Notice */}
           {(pwa.isInstallable || pwa.isIOS) && !pwa.isInstalled && !pwa.isDismissed && (
-            <div className="px-4 py-1.5 kafal-elevated border-t kafal-hairline flex items-center justify-center gap-3 text-xs">
-              <span className="font-semibold kafal-text-secondary">
-                {pwa.isInstallable
-                  ? 'Install Kafal FM as an app for background & lock-screen play'
-                  : 'Install Kafal FM: tap Share → Add to Home Screen for background play'}
-              </span>
-              {pwa.isInstallable && (
-                <button
-                  type="button"
-                  onClick={() => void pwa.install()}
-                  className="px-2.5 py-0.5 rounded-lg kafal-btn-primary text-[11px] font-bold cursor-pointer shrink-0"
-                >
-                  Install
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={pwa.dismissBanner}
-                aria-label="Dismiss install banner"
-                className="kafal-text-muted hover:kafal-text-primary cursor-pointer shrink-0"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
+            <div className="max-w-5xl mx-auto px-4 sm:px-6 pb-2">
+              <div className="px-3.5 py-2 rounded-xl bg-[#F7F7F8] dark:bg-[#141417] border border-black/[0.08] dark:border-white/[0.06] flex items-center justify-between gap-2.5 text-xs">
+                <span className="font-medium text-[#52525B] dark:text-[#A1A1AA] truncate">
+                  {pwa.isInstallable
+                    ? 'Install Kafal FM for lock-screen playback'
+                    : 'Tap Share → Add to Home Screen'}
+                </span>
+                <div className="flex items-center gap-2 shrink-0">
+                  {pwa.isInstallable && (
+                    <button
+                      type="button"
+                      onClick={() => void pwa.install()}
+                      className="px-3 py-1 rounded-full bg-[#FF3B5C] text-white text-[11px] font-bold cursor-pointer"
+                    >
+                      Install
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={pwa.dismissBanner}
+                    aria-label="Dismiss install banner"
+                    className="text-[#71717A] hover:text-white cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
             </div>
           )}
         </header>
 
-        {/* TOP LANGUAGE FILTER BAR DIRECTLY BELOW KAFAL FM HEADER (Explore View) */}
+        {/* SINGLE-LINE HORIZONTALLY SCROLLABLE FILTER STRIP (All · User Languages · Albums) */}
         {activeTab === 'explore' && exploreSubPanel === 'none' && (
           <nav
             aria-label="Active language filter"
-            className="border-b kafal-hairline bg-[var(--bg-canvas)]/96"
+            className="bg-transparent"
           >
-            <div className="max-w-5xl mx-auto px-4 sm:px-6 py-2.5 flex items-center gap-2">
-              <div
-                role="tablist"
-                aria-label="Filter Explore shelves by language"
-                className="flex-1 min-w-0 flex items-center gap-2 overflow-x-auto no-scrollbar scroll-px-4 pr-4"
+            <div
+              role="tablist"
+              aria-label="Filter Explore shelves by language"
+              className="max-w-5xl mx-auto pt-3 pb-1 flex items-center gap-2 overflow-x-auto no-scrollbar px-4 sm:px-6 scroll-px-4"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={exploreActiveLanguage === 'all'}
+                onClick={() => setExploreActiveLanguage('all')}
+                className={`min-h-[36px] px-4 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                  exploreActiveLanguage === 'all'
+                    ? 'bg-[#FF3B5C] text-white'
+                    : 'bg-[#F7F7F8] dark:bg-[#141417] text-[#52525B] dark:text-[#A1A1AA] border border-black/[0.08] dark:border-white/[0.06] hover:text-[#09090B] dark:hover:text-white'
+                }`}
               >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={exploreActiveLanguage === 'all'}
-                  onClick={() => setExploreActiveLanguage('all')}
-                  className={`min-h-[38px] px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors kafal-press ${
-                    exploreActiveLanguage === 'all'
-                      ? 'kafal-btn-primary shadow-xs'
-                      : 'kafal-card kafal-text-secondary hover:kafal-text-primary'
-                  }`}
-                >
-                  All Selected
-                </button>
+                All
+              </button>
 
-                {exploreQuickLanguages.map((lang) => {
-                  const isActive = exploreActiveLanguage === lang.id;
-                  return (
-                    <button
-                      key={lang.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={isActive}
-                      onClick={() =>
-                        setExploreActiveLanguage((prev) =>
-                          prev === lang.id ? 'all' : lang.id
-                        )
-                      }
-                      className={`min-h-[38px] px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors kafal-press ${
-                        isActive
-                          ? 'kafal-btn-primary shadow-xs'
-                          : 'kafal-card kafal-text-secondary hover:kafal-text-primary'
-                      }`}
-                    >
-                      {lang.label}
-                    </button>
-                  );
-                })}
-              </div>
+              {exploreQuickLanguages.map((lang) => {
+                const isActive = exploreActiveLanguage === lang.id;
+                return (
+                  <button
+                    key={lang.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    onClick={() =>
+                      setExploreActiveLanguage((prev) =>
+                        prev === lang.id ? 'all' : lang.id
+                      )
+                    }
+                    className={`min-h-[36px] px-4 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                      isActive
+                        ? 'bg-[#FF3B5C] text-white'
+                        : 'bg-[#F7F7F8] dark:bg-[#141417] text-[#52525B] dark:text-[#A1A1AA] border border-black/[0.08] dark:border-white/[0.06] hover:text-[#09090B] dark:hover:text-white'
+                    }`}
+                  >
+                    {lang.label}
+                  </button>
+                );
+              })}
 
-              <div className="flex items-center gap-2 shrink-0 pl-1 border-l kafal-hairline">
-                <button
-                  type="button"
-                  onClick={openQuickLanguageEditor}
-                  aria-label="Edit selected languages"
-                  title="Add or remove active languages"
-                  className="min-h-[38px] px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap shrink-0 inline-flex items-center gap-1 border border-dashed border-[var(--border-hairline)] kafal-text-secondary hover:kafal-accent-text hover:border-[var(--accent-primary)] transition-colors cursor-pointer kafal-press"
-                >
-                  <Plus className="w-3.5 h-3.5 shrink-0" />
-                  <span>Edit</span>
-                </button>
+              <button
+                type="button"
+                onClick={() => setExploreSubPanel('albums')}
+                aria-label="Browse all Albums and EPs"
+                className="min-h-[36px] px-4 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 bg-[#F7F7F8] dark:bg-[#141417] text-[#09090B] dark:text-white border border-black/[0.08] dark:border-white/[0.06] hover:border-black/20 dark:hover:border-white/20 transition-colors cursor-pointer"
+              >
+                <Disc3 className="w-3.5 h-3.5 text-[#FF3B5C] shrink-0" />
+                <span>Albums</span>
+              </button>
 
-                <button
-                  type="button"
-                  onClick={handleTriggerGenreShuffle}
-                  aria-label={
-                    activeGenreShuffle
-                      ? `Genre Shuffle active: ${activeGenreShuffle.genre}. Tap to shuffle another random genre.`
-                      : 'Genre Shuffle'
-                  }
-                  title={
-                    activeGenreShuffle
-                      ? `Shuffling ${activeGenreShuffle.genre} — tap for another genre`
-                      : 'Genre Shuffle'
-                  }
-                  className={`w-[38px] h-[38px] rounded-full shrink-0 inline-flex items-center justify-center cursor-pointer transition-colors kafal-press ${
-                    activeGenreShuffle
-                      ? 'kafal-btn-primary shadow-sm'
-                      : 'kafal-feature-pill hover:kafal-accent-text'
-                  }`}
-                >
-                  <Shuffle className="w-4 h-4 shrink-0" />
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={openQuickLanguageEditor}
+                aria-label="Edit selected languages"
+                title="Add or remove languages"
+                className="min-h-[36px] px-4 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 inline-flex items-center gap-1 bg-transparent text-[#52525B] dark:text-[#A1A1AA] border border-dashed border-black/15 dark:border-white/[0.12] hover:text-[#09090B] dark:hover:text-white hover:border-black/30 dark:hover:border-white/25 transition-colors cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5 shrink-0" />
+                <span>Languages</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleTriggerGenreShuffle}
+                aria-label={
+                  activeGenreShuffle
+                    ? `Genre Shuffle active: ${activeGenreShuffle.genre}. Tap for another genre.`
+                    : 'Genre Shuffle'
+                }
+                title="Genre Shuffle"
+                className={`w-9 h-9 rounded-full shrink-0 inline-flex items-center justify-center cursor-pointer transition-colors ${
+                  activeGenreShuffle
+                    ? 'bg-[#FF3B5C] text-white'
+                    : 'bg-[#F7F7F8] dark:bg-[#141417] text-[#52525B] dark:text-[#A1A1AA] border border-black/[0.08] dark:border-white/[0.06] hover:text-[#09090B] dark:hover:text-white'
+                }`}
+              >
+                <Shuffle className="w-3.5 h-3.5 shrink-0" />
+              </button>
             </div>
           </nav>
         )}
 
         {/* MAIN SCROLLABLE CONTENT */}
-        <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 pt-4 pb-[calc(11.5rem+env(safe-area-inset-bottom,0px))] space-y-7">
+        <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 pt-4 sm:pt-5 kafal-main-clearance space-y-8">
           {/* ============================================================== */}
           {/* TAB 1: EXPLORE                                                 */}
           {/* ============================================================== */}
           {activeTab === 'explore' && (
-            <div className="space-y-6 animate-fade-in-up">
+            <div className="space-y-8 animate-fade-in-up">
               {/* Sub-panel toggle view (Landing Showcase, Albums, AI Mood, Sonic Atlas, FM Radio) */}
-              {exploreSubPanel === 'showcase' ? (
+              {exploreSubPanel === 'albums' ? (
+                <AlbumsHubBrowser
+                  albums={allScopedAlbums}
+                  savedAlbumIds={savedAlbumIds}
+                  currentTrackId={resolvedCurrentTrack?.id || null}
+                  isPlaying={isPlaying}
+                  languageSummary={exploreScopedLanguages
+                    .map(
+                      (id) =>
+                        getLanguageEntry(id, customLanguages)?.shortLabel || id
+                    )
+                    .join(' · ')}
+                  onBack={() => setExploreSubPanel('none')}
+                  onOpenAlbum={(album) => setActiveDetailAlbum(album)}
+                  onPlayAlbum={(album) => handlePlayCatalogAlbum(album, 0)}
+                  onTogglePlayPause={handlePlayPause}
+                  onToggleSaveAlbum={handleToggleSaveAlbum}
+                  onCreateAlbum={() => setIsCreateAlbumOpen(true)}
+                />
+              ) : exploreSubPanel === 'showcase' ? (
                 <div className="space-y-4">
                   <button
                     type="button"
@@ -5643,44 +7520,6 @@ export function App() {
                 </div>
               ) : audioSourceFilter === 'copyright-free' ? (
                 <div className="space-y-5">
-                  <div
-                    role="tablist"
-                    aria-label="Music audio source filter"
-                    className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5"
-                  >
-                    {(
-                      [
-                        { id: 'all', label: 'All Sources' },
-                        {
-                          id: 'copyright-free',
-                          label: `CC / Free MP3 (${copyrightFreeTracks.length})`,
-                        },
-                        {
-                          id: 'regional-mainstream',
-                          label: 'Regional & Mainstream',
-                        },
-                      ] as const
-                    ).map((opt) => {
-                      const active = audioSourceFilter === opt.id;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          role="tab"
-                          aria-selected={active}
-                          onClick={() => handleChangeAudioSourceFilter(opt.id)}
-                          className={`px-3 py-1 rounded-full text-[11px] font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors kafal-press ${
-                            active
-                              ? 'bg-[#0F766E] text-white shadow-xs'
-                              : 'kafal-card kafal-text-secondary hover:kafal-text-primary'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-
                   <CopyrightFreeShelf
                     tracks={copyrightFreeTracks}
                     currentTrackId={resolvedCurrentTrack?.id}
@@ -5690,51 +7529,15 @@ export function App() {
                     onRefresh={() => {
                       void handleRefreshCopyrightFreeCatalog(true);
                     }}
+                    onPlayNext={handlePlayNext}
+                    onAddToQueue={handleAddToQueue}
+                    onStartArtistRadio={handleStartArtistRadio}
                     standaloneMode={true}
                   />
                 </div>
               ) : (
                 <>
-                  {/* Compact 1-Tap Audio Source Switcher (Synced with Settings & localStorage) */}
-                  <div
-                    role="tablist"
-                    aria-label="Music audio source filter"
-                    className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5"
-                  >
-                    {(
-                      [
-                        { id: 'all', label: 'All Sources' },
-                        {
-                          id: 'copyright-free',
-                          label: `CC / Free MP3 (${copyrightFreeTracks.length})`,
-                        },
-                        {
-                          id: 'regional-mainstream',
-                          label: 'Regional & Mainstream',
-                        },
-                      ] as const
-                    ).map((opt) => {
-                      const active = audioSourceFilter === opt.id;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          role="tab"
-                          aria-selected={active}
-                          onClick={() => handleChangeAudioSourceFilter(opt.id)}
-                          className={`px-3 py-1 rounded-full text-[11px] font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors kafal-press ${
-                            active
-                              ? 'bg-[#0F766E] text-white shadow-xs'
-                              : 'kafal-card kafal-text-secondary hover:kafal-text-primary'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {/* 0A. Compact Balanced "Spotlight · 2026" Hero Card (Strictly Verified 2026 Releases) */}
+                  {/* 1. Full-Width Cinematic Spotlight Hero Card */}
                   <SpotlightCarousel
                     tracks={spotlightTracks}
                     currentTrack={resolvedCurrentTrack}
@@ -5746,7 +7549,7 @@ export function App() {
                     onPlayPause={handlePlayPause}
                   />
 
-                  {/* 0B. Top 2-Column Compact "Quick Picks" Grid (6 Distinct Non-Overlapping Jump Tiles) */}
+                  {/* 2. Quick Picks Jump Grid */}
                   <QuickPicksGrid
                     items={quickPickItems}
                     onSelectItem={(item) => {
@@ -5758,48 +7561,125 @@ export function App() {
                       } else if (item.kind === 'track' && item.track) {
                         handleSelectTrack(
                           item.track,
-                          latestFreshDrops.length > 0
-                            ? latestFreshDrops
-                            : exploreScopedTracks
+                          [
+                            item.track,
+                            ...exploreScopedTracks.filter(
+                              (t) => t.id !== item.track!.id
+                            ),
+                          ],
+                          undefined,
+                          'selected-languages'
                         );
                       }
                     }}
                   />
 
-                  {/* 1. Curated Language & Mood Radio (Strictly Matching selectedLanguages) */}
-                  <LanguageMoodRadioShelf
-                    selectedLanguages={exploreScopedLanguages}
-                    customLanguages={customLanguages}
-                    rankedTracks={deterministicRankedTracks}
-                    activeRadioId={activeRadioStationId}
+                  {/* 3. Top Albums & EPs Showcase */}
+                  <TopAlbumsShelf
+                    albums={topAlbumsShelf}
+                    totalAlbumCount={allScopedAlbums.length}
+                    currentTrackId={resolvedCurrentTrack?.id || null}
                     isPlaying={isPlaying}
-                    onPlayRadioChannel={(channel: CuratedRadioChannel) => {
-                      if (channel.tracks.length === 0) return;
-                      setActiveRadioStationId(channel.id);
-                      handleSelectTrack(
-                        channel.tracks[0],
-                        channel.tracks,
-                        0,
-                        'selected-languages'
+                    savedAlbumIds={savedAlbumIds}
+                    languageLabel={exploreScopedLanguages
+                      .map(
+                        (id) =>
+                          getLanguageEntry(id, customLanguages)?.shortLabel ||
+                          id
+                      )
+                      .join(' · ')}
+                    onOpenAlbum={(album) => setActiveDetailAlbum(album)}
+                    onPlayAlbum={(album) => handlePlayCatalogAlbum(album, 0)}
+                    onTogglePlayPause={handlePlayPause}
+                    onToggleSaveAlbum={handleToggleSaveAlbum}
+                    onCreateAlbum={() => setIsCreateAlbumOpen(true)}
+                    onViewAllAlbums={() => setExploreSubPanel('albums')}
+                  />
+
+                  {/* 3b. Personalized Discovery (Discover Weekly, Release Radar, 10 Song Shelves, 8 Album Shelves) */}
+                  <PersonalizedDiscoveryHub
+                    bundle={personalizationBundle}
+                    currentTrackId={resolvedCurrentTrack?.id || null}
+                    isPlaying={isPlaying}
+                    favorites={favorites}
+                    savedAlbumIds={savedAlbumIds}
+                    onPlayTrack={(track, queue) =>
+                      handleSelectTrack(track, queue, undefined, 'selected-languages')
+                    }
+                    onTogglePlayPause={handlePlayPause}
+                    onToggleFavorite={handleToggleFavorite}
+                    onSavePlaylist={(title, tracks) => {
+                      handleSaveQueueAsPlaylist(
+                        title,
+                        tracks.map((t) => t.id)
                       );
+                    }}
+                    onRefreshDiscoverWeekly={() => {
+                      refreshDiscoverWeekly();
+                      setPersonalizationRevision((v) => v + 1);
+                      showToast('Discover Weekly refreshed with new picks');
+                    }}
+                    onOpenAlbum={(album) => setActiveDetailAlbum(album)}
+                    onPlayAlbum={(album) => handlePlayCatalogAlbum(album, 0)}
+                    onToggleSaveAlbum={(albumId) => {
+                      const target = allScopedAlbums.find((a) => a.id === albumId);
+                      if (target) handleToggleSaveAlbum(target);
                     }}
                   />
 
-                  {/* 2. Copyright-Free Focus & Chill (Audius / Internet Archive / Instant CC0 Direct MP3) */}
-                  {audioSourceFilter === 'all' && (
-                    <CopyrightFreeShelf
-                      tracks={copyrightFreeTracks}
-                      currentTrackId={resolvedCurrentTrack?.id}
-                      isPlaying={isPlaying}
-                      isRefreshing={isRefreshingCopyrightFree}
-                      onSelectTrack={handlePlayCopyrightFreeTrack}
-                      onRefresh={() => {
-                        void handleRefreshCopyrightFreeCatalog(true);
-                      }}
-                    />
-                  )}
+                  {/* 4. Vibe Mix Ratio + Import Spotify + Playlists & Similar Songs */}
+                  <PlaylistAiDiscoveryHub
+                    tasteDna={tasteDna}
+                    vibeBlend={crossLanguageVibeBlend}
+                    vibeMixRatio={vibeMixRatio}
+                    onChangeVibeMixRatio={(nextMode) => {
+                      handleChangeVibeMixRatio(nextMode);
+                      const label =
+                        nextMode === 'my-languages'
+                          ? 'My Languages Only'
+                          : nextMode === '70-30'
+                            ? '70/30 Cross-Language Vibe Blend'
+                            : 'Global Vibe Match';
+                      showToast(`Vibe Mix Ratio · ${label}`);
+                    }}
+                    onPlayVibeBlend={(blendTracks) => {
+                      if (blendTracks.length === 0) return;
+                      handleSelectTrack(
+                        blendTracks[0],
+                        blendTracks,
+                        0,
+                        vibeMixRatio === 'my-languages'
+                          ? 'selected-languages'
+                          : 'track-language'
+                      );
+                      showToast(
+                        `Playing ${crossLanguageVibeBlend.mixTitle} (${blendTracks.length} tracks)`
+                      );
+                    }}
+                    similarToVault={similarToVault}
+                    newFromSimilarArtists={newFromSimilarArtists}
+                    isLoadingLivePeerReleases={isLoadingLivePeerReleases}
+                    currentTrackId={resolvedCurrentTrack?.id || null}
+                    isPlaying={isPlaying}
+                    favorites={favorites}
+                    importedPlaylists={importedPlaylists}
+                    onOpenImportedPlaylist={(pl) => setActiveImportedPlaylist(pl)}
+                    onPlayImportedPlaylist={handlePlayImportedPlaylist}
+                    onPlayTrack={(track, queue) =>
+                      handleSelectTrack(track, queue, undefined, 'selected-languages')
+                    }
+                    onTogglePlayPause={handlePlayPause}
+                    onToggleFavorite={handleToggleFavorite}
+                    onPlayNext={(track) => handlePlayNext(track)}
+                    onOpenVault={() => {
+                      setVaultSubTab('playlists');
+                      setMediaPlayerFocus({ mode: 'music', musicSource: 'streaming', nonce: Date.now() });
+                      setActiveTab('media-player');
+                    }}
+                    onOpenImportPlaylist={() => setIsImportPlaylistOpen(true)}
+                  />
 
-                  {/* 3. Fresh 2026 Drops Horizontal Shelf */}
+                  {/* 5. Fresh 2026 Drops Horizontal Shelf */}
                   <LatestReleasesShelf
                     latestTracks={latestFreshDrops}
                     currentTrack={resolvedCurrentTrack}
@@ -5822,56 +7702,20 @@ export function App() {
                         String(Math.max(2026, getCurrentYear()))
                       )
                     }
+                    onPlayNext={handlePlayNext}
+                    onAddToQueue={handleAddToQueue}
+                    onStartArtistRadio={handleStartArtistRadio}
                   />
 
-                  {/* 4. Popular Hits & Throwbacks (2021–2025 & Earlier Favorites with Honest Year Badges) */}
-                  <PopularThrowbacksShelf
-                    tracks={popularThrowbacks}
-                    currentTrack={resolvedCurrentTrack}
-                    isPlaying={isPlaying}
-                    favorites={favorites}
-                    hasPersonalizedHistory={
-                      scopedLikedSeedIds.length > 0 ||
-                      scopedRecentSeedIds.length > 0 ||
-                      scopedFollowedArtistIdsForExplore.length > 0
-                    }
-                    onSelectTrack={(track, q) => handleSelectTrack(track, q)}
-                    onPlayAll={(tracks) => handlePlayShelfMix(tracks)}
-                    onToggleFavorite={handleToggleFavorite}
-                  />
-
-                  {/* 5. "More like [Top Artist] Mix" & Editorial Hit Mixes (`[Language] 101`, `Today's biggest hits`) */}
-                  <EditorialMixShelves
-                    editorialHitMixes={editorialHitMixes}
-                    moreLikeArtistShelves={moreLikeArtistShelves}
+                  {/* 6. Daily Artist-Cluster Mixes */}
+                  <DailyArtistClusterShelf
+                    mixes={dailyClusterMixes}
                     activeMixId={activeAutoMixId}
-                    currentTrack={resolvedCurrentTrack}
                     isPlaying={isPlaying}
-                    order="artist-first"
                     onPlayMix={handlePlayAutoMix}
-                    onSelectArtist={(artist) => {
-                      setSelectedArtist(artist);
-                      setActiveTab('artists');
-                    }}
                   />
 
-                  {/* 6. Recommended for You Horizontal Shelf (Strictly Scoped to Active Languages) */}
-                  <RecommendedForYouShelf
-                    items={recommendedItems}
-                    currentTrack={resolvedCurrentTrack}
-                    isPlaying={isPlaying}
-                    favorites={favorites}
-                    hasPersonalizedHistory={
-                      scopedLikedSeedIds.length > 0 ||
-                      scopedRecentSeedIds.length > 0 ||
-                      scopedFollowedArtistIdsForExplore.length > 0
-                    }
-                    onSelectTrack={(track, q) => handleSelectTrack(track, q)}
-                    onPlayMix={(tracks) => handlePlayShelfMix(tracks)}
-                    onToggleFavorite={handleToggleFavorite}
-                  />
-
-                  {/* 7. Recently Added Shelf (Shown when user has custom library uploads) */}
+                  {/* Recently Added Shelf (Only shown when user uploads custom songs) */}
                   {recentlyAddedTracks.length > 0 && (
                     <RecentlyAddedShelf
                       tracks={recentlyAddedTracks}
@@ -5889,139 +7733,46 @@ export function App() {
                     />
                   )}
 
-                  {/* 2. 4-Column Bento Quick-Action Grid ("Live FM", "Podcasts", "Cassettes", "AI Mix") */}
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setExploreSubPanel((p) =>
-                          p === 'radio' ? 'none' : 'radio'
-                        )
-                      }
-                      className={`p-3 rounded-2xl text-left flex flex-col justify-between gap-2.5 cursor-pointer kafal-press border transition-all ${
-                        exploreSubPanel === 'radio'
-                          ? 'kafal-card-active ring-1 ring-[var(--accent-primary)]'
-                          : 'kafal-card hover:border-[var(--accent-primary)]/40'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="w-8 h-8 rounded-xl kafal-sync-pill flex items-center justify-center">
-                          <Radio className="w-4 h-4" />
-                        </span>
-                        <span className="text-[10px] font-bold uppercase tracking-wider kafal-accent-text kafal-tabular">
-                          {modeRadioStations.length} FM
-                        </span>
-                      </div>
-                      <div className="min-w-0">
-                        <p className="font-display font-bold text-xs sm:text-[13px] kafal-text-primary truncate">
-                          Live FM
-                        </p>
-                        <p className="text-[10.5px] kafal-text-muted truncate">
-                          Regional Radio
-                        </p>
-                      </div>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setExploreSubPanel((p) =>
-                          p === 'podcasts' ? 'none' : 'podcasts'
-                        )
-                      }
-                      className={`p-3 rounded-2xl text-left flex flex-col justify-between gap-2.5 cursor-pointer kafal-press border transition-all ${
-                        exploreSubPanel === 'podcasts'
-                          ? 'kafal-card-active ring-1 ring-[var(--accent-primary)]'
-                          : 'kafal-card hover:border-[var(--accent-primary)]/40'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="w-8 h-8 rounded-xl kafal-feature-pill flex items-center justify-center">
-                          <Mic className="w-4 h-4" />
-                        </span>
-                        <span className="text-[10px] font-bold kafal-text-muted kafal-tabular">
-                          {modePodcasts.length}
-                        </span>
-                      </div>
-                      <div className="min-w-0">
-                        <p className="font-display font-bold text-xs sm:text-[13px] kafal-text-primary truncate">
-                          Podcasts
-                        </p>
-                        <p className="text-[10.5px] kafal-text-muted truncate">
-                          Synced Shows
-                        </p>
-                      </div>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setExploreSubPanel((p) =>
-                          p === 'albums' ? 'none' : 'albums'
-                        )
-                      }
-                      className={`p-3 rounded-2xl text-left flex flex-col justify-between gap-2.5 cursor-pointer kafal-press border transition-all ${
-                        exploreSubPanel === 'albums'
-                          ? 'kafal-card-active ring-1 ring-[var(--accent-primary)]'
-                          : 'kafal-card hover:border-[var(--accent-primary)]/40'
-                      }`}
-                    >
-                      <span className="w-8 h-8 rounded-xl kafal-amber-pill flex items-center justify-center">
-                        <Disc3 className="w-4 h-4" />
-                      </span>
-                      <div className="min-w-0">
-                        <p className="font-display font-bold text-xs sm:text-[13px] kafal-text-primary truncate">
-                          Cassettes
-                        </p>
-                        <p className="text-[10.5px] kafal-text-muted truncate kafal-tabular">
-                          {retroVaultTracks.length > 0
-                            ? `${retroVaultTracks.length} Classics`
-                            : 'Retro Vault'}
-                        </p>
-                      </div>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setExploreSubPanel((p) =>
-                          p === 'ai-mood' ? 'none' : 'ai-mood'
-                        )
-                      }
-                      className={`p-3 rounded-2xl text-left flex flex-col justify-between gap-2.5 cursor-pointer kafal-press border transition-all ${
-                        exploreSubPanel === 'ai-mood'
-                          ? 'kafal-card-active ring-1 ring-[var(--accent-primary)]'
-                          : 'kafal-card hover:border-[var(--accent-primary)]/40'
-                      }`}
-                    >
-                      <span className="w-8 h-8 rounded-xl kafal-tab-active flex items-center justify-center">
-                        <Sparkles className="w-4 h-4" />
-                      </span>
-                      <div className="min-w-0">
-                        <p className="font-display font-bold text-xs sm:text-[13px] kafal-text-primary truncate">
-                          AI Mix
-                        </p>
-                        <p className="text-[10.5px] kafal-text-muted truncate">
-                          Smart Moods
-                        </p>
-                      </div>
-                    </button>
-                  </div>
-
-                  {/* Subtle Secondary Utilities Row (Sonic Atlas, Heritage Home, + Add Song) */}
-                  <div className="flex items-center justify-between gap-2 px-0.5">
-                    <div className="flex items-center gap-3 overflow-x-auto no-scrollbar">
+                  {/* Compact Single-Line Discovery Bar (More tools tucked out of the main feed) */}
+                  <div className="pt-2 border-t border-[var(--border-hairline)] flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pr-2">
                       <button
                         type="button"
                         onClick={() =>
-                          setExploreSubPanel((p) =>
-                            p === 'atlas' ? 'none' : 'atlas'
-                          )
+                          setExploreSubPanel((p) => (p === 'radio' ? 'none' : 'radio'))
                         }
-                        className={`text-[11.5px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer transition-colors ${
+                        className={`min-h-[38px] px-3.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                          exploreSubPanel === 'radio'
+                            ? 'bg-[#FF3B5C] text-white'
+                            : 'bg-[#F7F7F8] dark:bg-[#141417] text-[#52525B] dark:text-[#A1A1AA] border border-black/[0.08] dark:border-white/[0.06] hover:text-[#09090B] dark:hover:text-white'
+                        }`}
+                      >
+                        <Radio className="w-3.5 h-3.5" />
+                        <span>Live FM</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExploreSubPanel((p) => (p === 'ai-mood' ? 'none' : 'ai-mood'))
+                        }
+                        className={`min-h-[38px] px-3.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                          exploreSubPanel === 'ai-mood'
+                            ? 'bg-[#FF3B5C] text-white'
+                            : 'bg-[#F7F7F8] dark:bg-[#141417] text-[#52525B] dark:text-[#A1A1AA] border border-black/[0.08] dark:border-white/[0.06] hover:text-[#09090B] dark:hover:text-white'
+                        }`}
+                      >
+                        <Sparkles className="w-3.5 h-3.5" />
+                        <span>AI Mix</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExploreSubPanel((p) => (p === 'atlas' ? 'none' : 'atlas'))
+                        }
+                        className={`min-h-[38px] px-3.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                           exploreSubPanel === 'atlas'
-                            ? 'kafal-highlight-text'
-                            : 'kafal-text-secondary hover:kafal-accent-text'
+                            ? 'bg-[#FF3B5C] text-white'
+                            : 'bg-[#F7F7F8] dark:bg-[#141417] text-[#52525B] dark:text-[#A1A1AA] border border-black/[0.08] dark:border-white/[0.06] hover:text-[#09090B] dark:hover:text-white'
                         }`}
                       >
                         <MapPin className="w-3.5 h-3.5" />
@@ -6030,21 +7781,20 @@ export function App() {
                       <button
                         type="button"
                         onClick={() => setExploreSubPanel('showcase')}
-                        className="text-[11.5px] font-semibold inline-flex items-center gap-1 whitespace-nowrap kafal-text-secondary hover:kafal-accent-text cursor-pointer transition-colors"
+                        className="min-h-[38px] px-3.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors bg-[#F7F7F8] dark:bg-[#141417] text-[#52525B] dark:text-[#A1A1AA] border border-black/[0.08] dark:border-white/[0.06] hover:text-[#09090B] dark:hover:text-white"
                       >
                         <Home className="w-3.5 h-3.5" />
-                        <span>Heritage Home</span>
+                        <span>Heritage</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setIsAddSongOpen(true)}
+                        className="min-h-[38px] px-3.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer text-[#E11D48] dark:text-[#FF3B5C] hover:bg-[#FF3B5C]/10 transition-colors"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Add Song</span>
                       </button>
                     </div>
-
-                    <button
-                      type="button"
-                      onClick={() => setIsAddSongOpen(true)}
-                      className="text-[11.5px] font-bold inline-flex items-center gap-1 whitespace-nowrap kafal-accent-text hover:opacity-80 cursor-pointer shrink-0"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>Add Song</span>
-                    </button>
                   </div>
 
                   {/* Expandable Feature Panels */}
@@ -6103,123 +7853,6 @@ export function App() {
                           );
                         })}
                       </div>
-                    </section>
-                  )}
-
-                  {exploreSubPanel === 'podcasts' && (
-                    <section className="kafal-card rounded-2xl p-4 space-y-3 animate-fade-in-up">
-                      <div className="flex items-center justify-between gap-2">
-                        <div>
-                          <h3 className="font-display font-bold text-sm kafal-text-primary flex items-center gap-1.5">
-                            <Mic className="w-4 h-4 kafal-accent-text" />
-                            <span>Podcasts &amp; Cultural Shows</span>
-                          </h3>
-                          <p className="text-xs kafal-text-muted">
-                            Auto-synced to {formatActiveLanguagesSummary(selectedLanguages, customLanguages)}
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setExploreSubPanel('none')}
-                          className="p-1.5 rounded-lg kafal-elevated kafal-text-muted hover:kafal-text-primary cursor-pointer"
-                        >
-                          <X className="w-4 h-4" />
-                        </button>
-                      </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                        {modePodcasts.map((ep) => {
-                          const isCurrentEp =
-                            resolvedCurrentTrack?.id === `podcast-${ep.id}`;
-                          return (
-                            <button
-                              key={ep.id}
-                              type="button"
-                              onClick={() => handlePlayPodcastEpisode(ep)}
-                              className={`p-3 rounded-xl text-left flex items-start justify-between gap-3 cursor-pointer transition-all ${
-                                isCurrentEp
-                                  ? 'kafal-card-active'
-                                  : 'kafal-elevated hover:opacity-90'
-                              }`}
-                            >
-                              <div className="min-w-0 space-y-1">
-                                <p className="font-display font-bold text-xs kafal-text-primary line-clamp-2 leading-snug">
-                                  {ep.title}
-                                </p>
-                                <p className="text-[11px] kafal-text-secondary truncate">
-                                  {ep.host} · {ep.durationText}
-                                </p>
-                                <p className="text-[11px] kafal-text-muted line-clamp-2 leading-relaxed">
-                                  {ep.summary}
-                                </p>
-                              </div>
-                              <div className="w-8 h-8 rounded-full kafal-btn-primary flex items-center justify-center shrink-0 mt-0.5">
-                                <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
-                              </div>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </section>
-                  )}
-
-                  {exploreSubPanel === 'albums' && (
-                    <section className="space-y-4 animate-fade-in-up">
-                      {retroVaultTracks.length > 0 && (
-                        <div className="kafal-card rounded-2xl p-4 space-y-3">
-                          <div className="flex items-center justify-between gap-2">
-                            <div>
-                              <span className="text-[10px] font-bold uppercase tracking-wider kafal-highlight-text">
-                                Cassettes · Retro Vault
-                              </span>
-                              <h3 className="font-display font-bold text-sm kafal-text-primary">
-                                Classic &amp; Evergreen Archive
-                              </h3>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handleShuffleQueue(retroVaultTracks)
-                              }
-                              className="px-3 py-1 rounded-full kafal-amber-pill text-[11px] font-bold flex items-center gap-1 cursor-pointer"
-                            >
-                              <Shuffle className="w-3 h-3" />
-                              <span>Play Classics ({retroVaultTracks.length})</span>
-                            </button>
-                          </div>
-                          <div className="divide-y divide-[var(--border-hairline)] max-h-72 overflow-y-auto">
-                            {retroVaultTracks.map((track, idx) => (
-                              <EditorialTrackRow
-                                key={track.id}
-                                index={idx}
-                                track={track}
-                                isCurrent={resolvedCurrentTrack?.id === track.id}
-                                isPlaying={isPlaying}
-                                isFavorite={favorites.includes(track.id)}
-                                isCached={cachedTrackIds.has(track.id)}
-                                onPlay={() =>
-                                  handleSelectTrack(track, retroVaultTracks)
-                                }
-                                onToggleFavorite={(e) =>
-                                  handleToggleFavorite(track.id, e)
-                                }
-                                onToggleCache={(e) =>
-                                  handleToggleCacheTrack(track, e)
-                                }
-                                onAddToQueue={(e) => handleAddToQueue(track, e)}
-                              />
-                            ))}
-                          </div>
-                        </div>
-                      )}
-                      <AlbumView
-                        albums={scopedExploreAlbums}
-                        allTracks={modeTracks}
-                        selectedAlbumId={selectedAlbumId}
-                        onSelectAlbum={setSelectedAlbumId}
-                        currentTrack={resolvedCurrentTrack}
-                        isPlaying={isPlaying}
-                        onSelectTrack={(t) => handleSelectTrack(t, modeTracks)}
-                      />
                     </section>
                   )}
 
@@ -6293,91 +7926,6 @@ export function App() {
                     onToggleCacheTrack={handleToggleCacheTrack}
                     onAddTrackToQueue={handleAddToQueue}
                   />
-
-                  {/* 3B. Auto-Synced Regional Podcasts Horizontal Shelf */}
-                  {modePodcasts.length > 0 && (
-                    <section
-                      aria-label="Synced Regional Podcasts"
-                      className="space-y-2.5"
-                    >
-                      <div className="flex items-end justify-between gap-2 px-0.5">
-                        <div>
-                          <h3 className="font-display font-bold text-[16px] sm:text-[17px] tracking-tight kafal-text-primary">
-                            Podcasts &amp; Cultural Stories
-                          </h3>
-                          <p className="text-[11.5px] kafal-text-muted">
-                            Auto-synced to your selected languages · {modePodcasts.length}{' '}
-                            {modePodcasts.length === 1 ? 'episode' : 'episodes'}
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setExploreSubPanel('podcasts')}
-                          className="text-xs font-bold kafal-accent-text hover:underline cursor-pointer whitespace-nowrap shrink-0"
-                        >
-                          See All
-                        </button>
-                      </div>
-
-                      <motion.div
-                        key={modePodcasts
-                          .slice(0, 6)
-                          .map((ep) => ep.id)
-                          .join('|')}
-                        variants={SHELF_CONTAINER_VARIANTS}
-                        initial="hidden"
-                        whileInView="visible"
-                        viewport={SHELF_VIEWPORT}
-                        className="flex gap-3 overflow-x-auto snap-x snap-mandatory no-scrollbar pb-1 -mx-4 px-4 sm:-mx-6 sm:px-6 scroll-px-4 sm:scroll-px-6"
-                      >
-                        {modePodcasts.slice(0, 8).map((ep, idx) => {
-                          const isCurrentEp =
-                            resolvedCurrentTrack?.id === `podcast-${ep.id}`;
-                          return (
-                            <motion.button
-                              key={ep.id}
-                              custom={idx}
-                              variants={exploreShelfCardVariants}
-                              whileTap={
-                                prefersReducedMotion ? undefined : { scale: 0.98 }
-                              }
-                              type="button"
-                              onClick={() => handlePlayPodcastEpisode(ep)}
-                              className={`snap-start w-64 sm:w-72 shrink-0 rounded-2xl p-3.5 text-left flex flex-col justify-between gap-2.5 transition-colors cursor-pointer ${
-                                isCurrentEp
-                                  ? 'kafal-card-active ring-1 ring-[var(--accent-primary)]'
-                                  : 'kafal-card'
-                              }`}
-                            >
-                              <div className="space-y-1">
-                                <div className="flex items-center justify-between gap-2 text-[10.5px] font-semibold kafal-accent-text">
-                                  <span className="truncate">{ep.category}</span>
-                                  <span className="kafal-text-muted kafal-tabular shrink-0">
-                                    {ep.durationText}
-                                  </span>
-                                </div>
-                                <h4 className="font-display font-bold text-xs sm:text-[13px] kafal-text-primary line-clamp-2 leading-snug">
-                                  {ep.title}
-                                </h4>
-                                <p className="text-[11px] kafal-text-secondary line-clamp-2 leading-relaxed">
-                                  {ep.summary}
-                                </p>
-                              </div>
-                              <div className="flex items-center justify-between gap-2 pt-1 border-t border-[var(--border-hairline)]">
-                                <span className="text-[11px] font-medium kafal-text-muted truncate">
-                                  {ep.host}
-                                </span>
-                                <span className="inline-flex items-center gap-1 text-[11px] font-bold kafal-accent-text shrink-0">
-                                  <Play className="w-3 h-3 fill-current" />
-                                  <span>Listen</span>
-                                </span>
-                              </div>
-                            </motion.button>
-                          );
-                        })}
-                      </motion.div>
-                    </section>
-                  )}
 
                   {/* 4. Live Catalog Fetcher Card */}
                   <FetchSongsByArtistGenre
@@ -6559,7 +8107,14 @@ export function App() {
                             onToggleCache={(e) =>
                               handleToggleCacheTrack(track, e)
                             }
+                            onPlayNext={(e) => {
+                              e.stopPropagation();
+                              handlePlayNext(track);
+                            }}
                             onAddToQueue={(e) => handleAddToQueue(track, e)}
+                            onStartArtistRadio={(e) =>
+                              handleStartArtistRadio(track, e)
+                            }
                           />
                         ))}
                       </div>
@@ -6609,11 +8164,13 @@ export function App() {
           {/* TAB 2: ARTISTS (Matched Layout + Full ArtistProfileSheet)      */}
           {/* ============================================================== */}
           {activeTab === 'artists' && (
-            <div className="space-y-5 animate-fade-in-up">
+            <div className="space-y-5 pb-36 animate-fade-in-up">
               {selectedArtist ? (
                 <ArtistProfileSheet
                   artist={selectedArtist}
-                  allTracks={allTracks}
+                  allTracks={
+                    artistScopeMode === 'my-languages' ? modeTracks : allTracks
+                  }
                   allAlbums={allAlbums}
                   allArtists={allArtists}
                   currentTrack={resolvedCurrentTrack}
@@ -6633,9 +8190,17 @@ export function App() {
                   onOpenVaultAlbum={(album) => {
                     setSelectedAlbumId(album.id);
                     setSelectedArtist(null);
-                    setActiveTab('vault');
-                    setVaultSubTab('playlists');
+                    setMediaPlayerFocus({ mode: 'music', musicSource: 'streaming', nonce: Date.now() });
+                    setActiveTab('media-player');
+                    setVaultSubTab('albums');
                   }}
+                  artistGroupedAlbums={
+                    artistAlbumsMap.get(selectedArtist.name.toLowerCase()) || []
+                  }
+                  onOpenCatalogAlbum={(album) => setActiveDetailAlbum(album)}
+                  onPlayCatalogAlbum={(album) =>
+                    handlePlayCatalogAlbum(album, 0)
+                  }
                   onSelectGenre={(genre) => {
                     setSelectedArtist(null);
                     setActiveTab('explore');
@@ -6940,10 +8505,27 @@ export function App() {
                         </div>
                       </div>
                     )
-                  ) : artistScopeMode === 'my-languages' &&
-                    groupedArtistsByLanguage.length > 0 ? (
+                  ) : (() => {
+                    const spotlightExcludedId =
+                      !artistQuery.trim() && filteredArtists.length > 1
+                        ? filteredArtists[0].id
+                        : null;
+                    const displayGroups = groupedArtistsByLanguage
+                      .map((group) => ({
+                        ...group,
+                        artists: spotlightExcludedId
+                          ? group.artists.filter((a) => a.id !== spotlightExcludedId)
+                          : group.artists,
+                      }))
+                      .filter((group) => group.artists.length > 0);
+                    const displayFlatArtists = spotlightExcludedId
+                      ? filteredArtists.filter((a) => a.id !== spotlightExcludedId)
+                      : filteredArtists;
+
+                    return artistScopeMode === 'my-languages' &&
+                      displayGroups.length > 0 ? (
                     <div className="space-y-6">
-                      {groupedArtistsByLanguage.map((group) => (
+                      {displayGroups.map((group) => (
                         <section key={group.languageId} className="space-y-3">
                           <div className="flex items-baseline justify-between gap-2 px-0.5">
                             <div className="flex items-baseline gap-2 min-w-0">
@@ -7055,7 +8637,7 @@ export function App() {
                     </div>
                   ) : (
                     <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3.5">
-                      {filteredArtists.map((artist) => {
+                      {displayFlatArtists.map((artist) => {
                         const meta =
                           ARTIST_EXTENDED_META[artist.id] ||
                           MULTI_LANGUAGE_ARTIST_META[artist.id];
@@ -7137,12 +8719,15 @@ export function App() {
                         );
                       })}
                     </div>
-                  )}
+                  );
+                  })()}
 
                   {/* Fetch Songs for Any Artist or Genre directly from Artists Tab */}
                   <FetchSongsByArtistGenre
                     artists={modeArtists}
-                    allTracks={allTracks}
+                    allTracks={
+                      artistScopeMode === 'my-languages' ? modeTracks : allTracks
+                    }
                     currentTrack={resolvedCurrentTrack}
                     isPlaying={isPlaying}
                     savedVideoIds={savedVideoIds}
@@ -7156,9 +8741,9 @@ export function App() {
           )}
 
           {/* ============================================================== */}
-          {/* TAB 3: VAULT (Personal Music Library)                          */}
+          {/* TAB 3: MEDIA PLAYER (Local Audio/Video + Preserved Vault)      */}
           {/* ============================================================== */}
-          {activeTab === 'vault' && (() => {
+          {activeTab === 'media-player' && (() => {
             const syncEligiblePool =
               scopedEligibleLicensedTracks.length > 0
                 ? scopedEligibleLicensedTracks
@@ -7171,11 +8756,11 @@ export function App() {
               followedArtists.includes(a.id)
             );
 
-            return (
+            const vaultElement = (
               <VaultScreen
                 activeSubTab={vaultSubTab}
                 onChangeSubTab={setVaultSubTab}
-                allTracks={allTracks}
+                allTracks={[...sessionLocalTracks, ...allTracks]}
                 likedTracks={scopedLikedTracks}
                 recentlyPlayedTracks={scopedRecentlyPlayedTracks}
                 customPlaylists={scopedCustomPlaylists}
@@ -7184,6 +8769,7 @@ export function App() {
                 followedArtists={allFollowedArtistProfiles}
                 customSongNames={customSongNames}
                 favorites={favorites}
+                playCounts={playCounts}
                 cachedTrackIds={cachedTrackIds}
                 offlineEntries={scopedOfflineEntriesList}
                 offlineSyncProgress={offlineSyncProgress}
@@ -7234,6 +8820,51 @@ export function App() {
                 }}
                 onGoToExplore={() => setActiveTab('explore')}
                 onGoToArtists={() => setActiveTab('artists')}
+                savedAlbums={savedCatalogAlbums}
+                allScopedAlbums={allScopedAlbums}
+                savedAlbumIds={savedAlbumIds}
+                onOpenCatalogAlbum={(album) => setActiveDetailAlbum(album)}
+                onPlayCatalogAlbum={(album) =>
+                  handlePlayCatalogAlbum(album, 0)
+                }
+                onToggleSaveAlbum={handleToggleSaveAlbum}
+                onOpenCreateAlbum={() => setIsCreateAlbumOpen(true)}
+                selectedLanguages={exploreScopedLanguages}
+                scopedDiscoveryTracks={exploreScopedTracks}
+                tasteDna={tasteDna}
+                localAudioTracks={sessionLocalTracks}
+                onImportLocalAudioFiles={handleImportLocalAudioFiles}
+                onRemoveLocalAudioTrack={handleRemoveLocalAudioTrack}
+                onOpenImportPlaylist={() => setIsImportPlaylistOpen(true)}
+                onExportPlaylistFeedback={(msg) => showToast(msg)}
+                highlightedPlaylistId={highlightedImportedPlaylistId}
+                importedPlaylists={importedPlaylists}
+                refreshingImportedPlaylistId={refreshingImportedPlaylistId}
+                onOpenImportedPlaylist={(pl) => setActiveImportedPlaylist(pl)}
+                onPlayImportedPlaylist={handlePlayImportedPlaylist}
+                onRefreshImportedPlaylist={handleRefreshImportedPlaylist}
+                onDeleteImportedPlaylist={handleDeleteImportedPlaylist}
+                spotifySyncProps={{
+                  spotifySession,
+                  spotifySyncState,
+                  isConnectingSpotify,
+                  isSyncingSpotify,
+                  isImportingPublicLink: isImportingPublicSpotify,
+                  feedback: spotifyFeedback,
+                  onDismissFeedback: () => setSpotifyFeedback(null),
+                  onConnectSpotify: handleConnectSpotify,
+                  onSyncSpotifyNow: handleSyncSpotifyNow,
+                  onDisconnectSpotify: handleDisconnectSpotify,
+                  onImportPublicSpotifyUrl: handleImportPublicSpotifyUrl,
+                }}
+              />
+            );
+
+            return (
+              <MediaPlayerScreen
+                vaultContent={vaultElement}
+                preferredFocus={mediaPlayerFocus}
+                onOpenGlobalEqualizer={() => setIsEqualizerOpen(true)}
               />
             );
           })()}
@@ -7242,7 +8873,7 @@ export function App() {
           {/* TAB 4: PROFILE & SETTINGS                                      */}
           {/* ============================================================== */}
           {activeTab === 'profile' && (
-            <div className="space-y-5 animate-fade-in-up">
+            <div className="space-y-5 pb-36 animate-fade-in-up">
               {/* Top Segmented Switcher: Profile & Studio | Settings */}
               <div className="flex items-center justify-between gap-3 flex-wrap">
                 <div
@@ -7276,7 +8907,7 @@ export function App() {
                     }`}
                   >
                     <Settings className="w-3.5 h-3.5" />
-                    <span>Audio &amp; App Settings</span>
+                    <span>UI &amp; Audio Settings</span>
                   </button>
                 </div>
               </div>
@@ -7288,10 +8919,10 @@ export function App() {
                   allArtists={allArtists}
                   customLanguages={customLanguages}
                   onChangeSelectedLanguages={(next) => {
-                    setSelectedLanguages(next);
+                    handleUpdateSelectedLanguages(next);
                   }}
                   onUpdateLanguagesAndPickArtists={(next) => {
-                    setSelectedLanguages(next);
+                    handleUpdateSelectedLanguages(next);
                     setIsArtistPickerOpen(true);
                   }}
                   onOpenArtistPicker={() => setIsArtistPickerOpen(true)}
@@ -7315,19 +8946,20 @@ export function App() {
                     handleChangeThemePreference(pref);
                     showToast(
                       pref === 'light'
-                        ? 'Theme: Alpine Snow (Light)'
-                        : pref === 'dark'
-                          ? 'Theme: Midnight Ridge (Dark)'
-                          : 'Theme: System Auto'
+                        ? 'Theme: White'
+                        : 'Theme: Obsidian Pulse (Dark)'
                     );
                   }}
-                  regionAccentTintEnabled={regionAccentTintEnabled}
-                  onToggleRegionAccentTint={handleToggleRegionAccentTint}
-                  activeTintLabel={activeRegionTintInfo.label}
                   streamQuality={streamQuality}
                   onChangeStreamQuality={handleChangeStreamQuality}
                   audioSourceFilter={audioSourceFilter}
                   onChangeAudioSourceFilter={handleChangeAudioSourceFilter}
+                  copyrightFreeSourceCounts={copyrightFreeSourceCounts}
+                  onRefreshCopyrightFree={() => {
+                    void handleRefreshCopyrightFreeCatalog(true);
+                  }}
+                  eqPreset={eqPreset}
+                  onOpenEqualizer={() => setIsEqualizerOpen(true)}
                   backgroundPlayEnabled={backgroundPlayEnabled}
                   onToggleBackgroundPlay={handleToggleBackgroundPlay}
                   crossfadeEnabled={crossfadeEnabled}
@@ -7348,18 +8980,50 @@ export function App() {
                   offlineCachedCount={offlineEntriesList.length}
                   totalThumbnailBlobBytes={totalThumbnailBlobBytes}
                   favoritesCount={favorites.length}
+                  isRefreshingCatalog={
+                    isRefreshingLatestReleases || isRefreshingCopyrightFree
+                  }
+                  onRefreshCatalogAndClearStaleCache={
+                    handleRefreshCatalogAndClearStaleCache
+                  }
                   onClearCachedMetadata={handleClearCachedMetadata}
                   onResetAllPreferences={handleResetAllPreferences}
+                  onResetRecommendations={() => {
+                    resetRecommendationsCache();
+                    setPersonalizationRevision((v) => v + 1);
+                    showToast('Recommendations rebuilt for your languages');
+                  }}
+                  onClearPersonalizationHistory={() => {
+                    resetPersonalizationHistory();
+                    setTasteProfile(readTasteProfile());
+                    setPersonalizationRevision((v) => v + 1);
+                    showToast('Cleared local listening & skip history');
+                  }}
+                  onClearArtworkCache={() => {
+                    clearSquareArtworkCache();
+                    void clearAllCachedThumbnailBlobs().then(() => {
+                      setTotalThumbnailBlobBytes(0);
+                      showToast('Cleared cached artwork');
+                    });
+                  }}
                 />
               ) : (
-                <div className="space-y-5">
+                <div className="space-y-4 sm:space-y-5 overflow-x-hidden">
+                  <ProfileHeaderCard
+                    favoritesCount={favorites.length}
+                    followedArtistsCount={followedArtists.length}
+                    recentlyPlayedCount={recentlyPlayedTracks.length}
+                    offlineCachedCount={offlineEntriesList.length}
+                    onOpenSettings={() => setProfileSubTab('settings')}
+                  />
+
                   <ProfileHubSection
                     selectedLanguages={selectedLanguages}
                     selectedArtists={selectedArtists}
                     allArtists={allArtists}
                     customLanguages={customLanguages}
                     onChangeSelectedLanguages={(next) => {
-                      setSelectedLanguages(next);
+                      handleUpdateSelectedLanguages(next);
                     }}
                     onOpenArtistPicker={() => setIsArtistPickerOpen(true)}
                     onFinishedEditingLanguages={() =>
@@ -7392,8 +9056,8 @@ export function App() {
                       handleChangeThemePreference(mode);
                       showToast(
                         mode === 'light'
-                          ? 'Theme: Alpine Snow (Light)'
-                          : 'Theme: Midnight Ridge (Dark)'
+                          ? 'Theme: White'
+                          : 'Theme: Obsidian Pulse (Dark)'
                       );
                     }}
                     dynamicThumbnailAccentEnabled={
@@ -7412,83 +9076,29 @@ export function App() {
                       setActiveTab('artists');
                     }}
                     onPlayTrack={(t, q) => handleSelectTrack(t, q)}
+                    spotifySyncProps={{
+                      spotifySession,
+                      spotifySyncState,
+                      isConnectingSpotify,
+                      isSyncingSpotify,
+                      isImportingPublicLink: isImportingPublicSpotify,
+                      feedback: spotifyFeedback,
+                      onDismissFeedback: () => setSpotifyFeedback(null),
+                      onConnectSpotify: handleConnectSpotify,
+                      onSyncSpotifyNow: handleSyncSpotifyNow,
+                      onDisconnectSpotify: handleDisconnectSpotify,
+                      onImportPublicSpotifyUrl: handleImportPublicSpotifyUrl,
+                    }}
+                    onOpenOtherImportModal={() => setIsImportPlaylistOpen(true)}
                   />
 
-                  {/* 100% Free & Community-First Material Card */}
-                  <section className="kafal-card rounded-3xl p-5 sm:p-6 space-y-4">
-                    <div className="flex items-start gap-3.5">
-                      <div className="w-11 h-11 rounded-2xl kafal-sync-pill flex items-center justify-center shrink-0">
-                        <ShieldCheck className="w-5 h-5" />
-                      </div>
-                      <div className="space-y-1">
-                        <span className="text-[11px] font-bold uppercase tracking-wider kafal-accent-text">
-                          100% Free &amp; Community-First
-                        </span>
-                        <h3 className="font-display font-extrabold text-base sm:text-lg kafal-text-primary leading-snug">
-                          Kafal FM is 100% free forever — no ads, no subscriptions, built to celebrate Uttarakhandi &amp; world music.
-                        </h3>
-                        <p className="text-xs kafal-text-secondary leading-relaxed">
-                          Every YouTube stream links directly to the original artist&apos;s official channel, and offline Vault saving is strictly reserved for Creative Commons and artist-approved independent releases.
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2.5 pt-1">
-                      <button
-                        type="button"
-                        onClick={() => setCommunityModal('submit-indie')}
-                        className="px-4 py-2.5 rounded-xl kafal-btn-primary text-xs font-bold flex items-center gap-1.5 cursor-pointer kafal-press"
-                      >
-                        <Music className="w-3.5 h-3.5" />
-                        <span>Submit Your Song (Indie Artists)</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setCommunityModal('credits')}
-                        className="px-4 py-2.5 rounded-xl kafal-feature-pill text-xs font-bold flex items-center gap-1.5 cursor-pointer kafal-press"
-                      >
-                        <ShieldCheck className="w-3.5 h-3.5" />
-                        <span>Credits &amp; Copyright Policy</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={handleToggleBackgroundPlay}
-                        className={`px-3.5 py-2.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer kafal-press ${
-                          backgroundPlayEnabled
-                            ? 'kafal-sync-pill'
-                            : 'kafal-feature-pill'
-                        }`}
-                      >
-                        <Headphones className="w-3.5 h-3.5" />
-                        <span>
-                          Background Play: {backgroundPlayEnabled ? 'On' : 'Off'}
-                        </span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => void wakeLock.toggleWakeLock()}
-                        className={`px-3.5 py-2.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer kafal-press ${
-                          wakeLock.isWakeLockActive
-                            ? 'kafal-sync-pill'
-                            : 'kafal-feature-pill'
-                        }`}
-                      >
-                        <Radio className="w-3.5 h-3.5" />
-                        <span>
-                          Keep Screen Awake:{' '}
-                          {wakeLock.isWakeLockActive ? 'On' : 'Off'}
-                        </span>
-                      </button>
-                    </div>
-                  </section>
-
-                  {/* Full Admin & Profile Tab */}
+                  {/* Media Player Integration, Downloads & Authorized CMS (hidden for ordinary users) */}
                   <AdminAndProfileTab
+                    isAuthorizedAdmin={false}
                     theme={theme}
-                    activeThemeName="Nanda Devi Glacier & Copper"
+                    activeThemeName={
+                      theme === 'nanda-devi-dark' ? 'Obsidian Pulse' : 'White'
+                    }
                     onToggleTheme={handleToggleLightDark}
                     allTracks={allTracks}
                     allArtists={allArtists}
@@ -7499,10 +9109,6 @@ export function App() {
                     offlineCachedCount={offlineEntriesList.length}
                     cachedEntriesList={offlineEntriesList}
                     totalThumbnailBlobBytes={totalThumbnailBlobBytes}
-                    audioQuality={audioQuality}
-                    onChangeAudioQuality={(q) => {
-                      handleChangeStreamQuality(audioBitrateToStreamQuality(q));
-                    }}
                     autoCacheEnabled={autoCacheEnabled}
                     onToggleAutoCache={() => {
                       const next = !autoCacheEnabled;
@@ -7543,25 +9149,104 @@ export function App() {
                     onAddAlbum={(album) => {
                       setCustomAlbums((prev) => [album, ...prev]);
                     }}
-                    onExportBackup={handleExportBackup}
-                    onImportBackupJson={handleImportBackupJson}
+                    onOpenLocalMusic={() => {
+                      setMediaPlayerFocus({
+                        mode: 'music',
+                        musicSource: 'local',
+                        nonce: Date.now(),
+                      });
+                      setActiveTab('media-player');
+                    }}
+                    onOpenLocalVideo={() => {
+                      setMediaPlayerFocus({
+                        mode: 'video',
+                        nonce: Date.now(),
+                      });
+                      setActiveTab('media-player');
+                    }}
+                    onOpenDownloads={() => {
+                      setVaultSubTab('liked');
+                      setMediaPlayerFocus({
+                        mode: 'music',
+                        musicSource: 'streaming',
+                        nonce: Date.now(),
+                      });
+                      setActiveTab('media-player');
+                    }}
+                    onOpenSettings={() => setProfileSubTab('settings')}
+                    onOpenEqualizer={() => setIsEqualizerOpen(true)}
                   />
+
+                  {/* 100% Free & Community-First Card */}
+                  <section className="kafal-card rounded-3xl p-4 sm:p-5 space-y-3.5">
+                    <div className="flex items-start gap-3">
+                      <div className="w-10 h-10 rounded-2xl kafal-sync-pill flex items-center justify-center shrink-0">
+                        <ShieldCheck className="w-5 h-5" />
+                      </div>
+                      <div className="space-y-1 min-w-0">
+                        <span className="text-[10.5px] font-bold uppercase tracking-wider text-purple-400">
+                          100% Free &amp; Community-First
+                        </span>
+                        <h3 className="font-display font-extrabold text-sm sm:text-base kafal-text-primary leading-snug">
+                          Ad-free listening celebrating regional &amp; world music.
+                        </h3>
+                        <p className="text-xs kafal-text-secondary leading-relaxed">
+                          Downloads support local media imports alongside Creative Commons and artist-approved releases.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setCommunityModal('submit-indie')}
+                        className="px-3.5 py-2 rounded-xl kafal-btn-primary text-xs font-bold flex items-center gap-1.5 cursor-pointer kafal-press"
+                      >
+                        <Music className="w-3.5 h-3.5" />
+                        <span>Submit Your Song</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setCommunityModal('credits')}
+                        className="px-3.5 py-2 rounded-xl kafal-feature-pill text-xs font-bold flex items-center gap-1.5 cursor-pointer kafal-press"
+                      >
+                        <ShieldCheck className="w-3.5 h-3.5" />
+                        <span>Credits &amp; Policy</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => void wakeLock.toggleWakeLock()}
+                        className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer kafal-press ${
+                          wakeLock.isWakeLockActive
+                            ? 'kafal-sync-pill'
+                            : 'kafal-feature-pill'
+                        }`}
+                      >
+                        <Radio className="w-3.5 h-3.5" />
+                        <span>
+                          Keep Screen Awake: {wakeLock.isWakeLockActive ? 'On' : 'Off'}
+                        </span>
+                      </button>
+                    </div>
+                  </section>
                 </div>
               )}
             </div>
           )}
         </main>
 
-        {/* FLOATING ALPINE SNOW / HIMALAYAN DARK COLLAPSIBLE MINI-PLAYER */}
-        <FloatingMiniPlayer
-          isDark={theme === 'nanda-devi-dark'}
+        {/* UNIFIED BOTTOM FLOATING CAPSULE DOCK (Interactive Track Bar + 4-Tab Pill Switcher) */}
+        <UnifiedBottomCapsuleDock
+          activeTab={activeTab}
+          onSelectTab={(tab) => {
+            setActiveTab(tab);
+            if (tab !== 'artists') setSelectedArtist(null);
+          }}
           currentTrack={resolvedCurrentTrack}
           isPlaying={isPlaying}
-          isFavorite={isCurrentFavorite}
           isNowPlayingOpen={isFullScreenOpen}
-          isMiniPlayerCollapsed={isMiniPlayerCollapsed}
-          onToggleCollapse={setIsMiniPlayerCollapsed}
-          onDismissPlayer={handleDismissPlayer}
           onOpenFullPlayer={() => {
             setHasUserInitiatedPlayback(true);
             setIsFullScreenOpen(true);
@@ -7569,62 +9254,9 @@ export function App() {
           onPlayPause={handlePlayPause}
           onNextTrack={handleNextTrack}
           onPreviousTrack={handlePrevTrack}
+          onDismissPlayer={handleDismissPlayer}
           onSeek={handleSeek}
-          onToggleFavorite={(e) => {
-            if (resolvedCurrentTrack) {
-              handleToggleFavorite(resolvedCurrentTrack.id, e);
-            }
-          }}
         />
-
-        {/* MATERIAL 3 OPAQUE BOTTOM NAVIGATION BAR */}
-        <nav
-          aria-label="Primary Navigation"
-          className="fixed bottom-0 inset-x-0 lg:sticky lg:bottom-0 z-40 bg-[var(--bg-surface)] border-t kafal-hairline shadow-[0_-4px_20px_rgba(0,0,0,0.06)] dark:shadow-[0_-4px_24px_rgba(0,0,0,0.35)]"
-          style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
-        >
-          <div className="max-w-5xl mx-auto px-2 h-[66px] grid grid-cols-4 items-center">
-            {(
-              [
-                { id: 'explore', label: 'Explore', icon: Compass },
-                { id: 'artists', label: 'Artists', icon: Users },
-                { id: 'vault', label: 'Vault', icon: Heart },
-                { id: 'profile', label: 'Profile', icon: User },
-              ] as const
-            ).map(({ id, label, icon: Icon }) => {
-              const active = activeTab === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => {
-                    setActiveTab(id);
-                    if (id !== 'artists') setSelectedArtist(null);
-                  }}
-                  aria-current={active ? 'page' : undefined}
-                  className={`flex flex-col items-center justify-center gap-1 py-1 transition-colors cursor-pointer kafal-press ${
-                    active
-                      ? 'kafal-accent-text font-bold'
-                      : 'kafal-text-muted hover:kafal-text-primary font-medium'
-                  }`}
-                >
-                  <span
-                    className={`w-14 h-7 rounded-full flex items-center justify-center transition-all duration-200 ${
-                      active ? 'kafal-tab-active' : 'bg-transparent'
-                    }`}
-                  >
-                    <Icon
-                      className={`w-[19px] h-[19px] transition-transform duration-200 ${
-                        active ? 'stroke-[2.4] scale-105' : 'stroke-[1.85]'
-                      }`}
-                    />
-                  </span>
-                  <span className="text-[10.5px] leading-none">{label}</span>
-                </button>
-              );
-            })}
-          </div>
-        </nav>
       </div>
 
       {/* PERSISTENT RIGHT-DOCK (Desktop) & FULL-SCREEN NOW PLAYING SHEET */}
@@ -7634,11 +9266,16 @@ export function App() {
         activeQueue={activeQueue}
         currentIndex={currentIndex}
         onSelectQueueIndex={handleSelectQueueIndex}
+        onReorderQueue={handleReorderQueue}
+        onSaveQueueAsPlaylist={handleSaveQueueAsPlaylist}
         allTracks={modeTracks}
         selectedLanguages={selectedLanguages}
         albums={allAlbums}
         isPlaying={isPlaying}
         isShuffle={isShuffle}
+        isSmartShuffle={isSmartShuffle}
+        onToggleSmartShuffle={handleToggleSmartShuffle}
+        smartShuffleTrackIds={smartShuffleTrackIds}
         isLoop={isLoop}
         repeatMode={repeatMode}
         onCycleRepeatMode={handleCycleRepeatMode}
@@ -7703,6 +9340,10 @@ export function App() {
         sleepTimeRemainingSec={sleepTimeRemainingSec}
         audioQuality={audioQuality}
         eqPreset={eqPreset}
+        eqBands={eqBands}
+        onOpenEqualizer={() => setIsEqualizerOpen(true)}
+        onWebAudioEqActiveChange={setIsWebAudioEqActive}
+        onStartArtistRadio={(t) => handleStartArtistRadio(t)}
         onPlayNext={handlePlayNext}
         onAddToQueue={(t) => handleAddToQueue(t)}
         onToggleTrackInPlaylist={handleToggleTrackInPlaylist}
@@ -7726,18 +9367,11 @@ export function App() {
         onSelectAudioQuality={(quality) => {
           handleChangeStreamQuality(audioBitrateToStreamQuality(quality));
         }}
-        onSelectEqPreset={(preset) => {
-          setEqPreset(preset);
-          try {
-            localStorage.setItem(EQ_PRESET_KEY, preset);
-          } catch {
-            // ignore
-          }
-          showToast(`Equalizer: ${preset}`);
-        }}
+        onSelectEqPreset={handleSelectEqPreset}
         backgroundPlayEnabled={backgroundPlayEnabled}
         onToggleBackgroundPlay={handleToggleBackgroundPlay}
         onShareTrack={handleSharePlayerTrack}
+        onStreamToast={showToast}
         onSelectArtist={(artistId) => {
           if (!resolvedCurrentTrack) return;
           const parsedTrack = parseTrackEntities(resolvedCurrentTrack);
@@ -7822,8 +9456,9 @@ export function App() {
 
             <SpotlightSearch
               searchQuery={searchQuery}
-              onSearchChange={setSearchQuery}
+              onSearchChange={handleSearchChange}
               localMatches={localSearchMatches}
+              selectedLanguages={selectedLanguages}
               onPlayLiveMatch={(item) => {
                 const track = buildTrackFromLiveMatch(item);
                 handleSelectTrack(track);
@@ -7835,7 +9470,10 @@ export function App() {
               }}
               onPlayGlobalFreeMatch={(item) => {
                 const track = buildTrackFromGlobalFreeMatch(item);
-                handleSelectTrack(track);
+                handlePlayCopyrightFreeTrack(track, [
+                  track,
+                  ...copyrightFreeTracks,
+                ]);
                 setIsSearchOpen(false);
               }}
               onSaveGlobalFreeMatch={(item) => {
@@ -7851,42 +9489,286 @@ export function App() {
               inputRef={searchInputRef}
             />
 
-            {/* Instant Local Matches inside Search Overlay */}
-            {searchQuery.trim().length > 0 && localSearchMatches.length > 0 && (
-              <div className="space-y-2 pt-2 border-t kafal-hairline">
-                <p className="text-[11px] font-bold uppercase tracking-wider kafal-text-muted">
-                  In Kafal FM Catalog ({localSearchMatches.length})
-                </p>
-                <div
-                  key={`search-rows-${searchQuery.trim().toLowerCase()}`}
-                  className="divide-y divide-[var(--border-hairline)] max-h-64 overflow-y-auto"
-                >
-                  {localSearchMatches.slice(0, 8).map(({ track }, idx) => (
-                    <EditorialTrackRow
-                      key={track.id}
-                      index={idx}
-                      track={track}
-                      isCurrent={resolvedCurrentTrack?.id === track.id}
-                      isPlaying={isPlaying}
-                      isFavorite={favorites.includes(track.id)}
-                      isCached={cachedTrackIds.has(track.id)}
-                      onPlay={() => {
-                        handleSelectTrack(track);
-                        setIsSearchOpen(false);
-                      }}
-                      onToggleFavorite={(e) =>
-                        handleToggleFavorite(track.id, e)
-                      }
-                      onToggleCache={(e) => handleToggleCacheTrack(track, e)}
-                      onAddToQueue={(e) => handleAddToQueue(track, e)}
-                    />
+            {/* Search-to-Playlist Intelligence: Instant Generated Playlists */}
+            {searchQuery.trim().length >= 2 && searchGeneratedPlaylists.length > 0 && (
+              <SearchGeneratedPlaylistsStrip
+                playlists={searchGeneratedPlaylists}
+                activeMixId={activeAutoMixId}
+                isPlaying={isPlaying}
+                onPlayPlaylist={(pl) => {
+                  handlePlayAutoMix(pl);
+                  setIsSearchOpen(false);
+                }}
+              />
+            )}
+
+            {/* Search Result Filter Tabs: All | Songs | Albums | Artists */}
+            {searchQuery.trim().length > 0 &&
+              (localSearchMatches.length > 0 ||
+                searchMatchingAlbums.length > 0 ||
+                searchMatchingArtists.length > 0) && (
+                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-1">
+                  {(
+                    [
+                      { id: 'all', label: 'All' },
+                      {
+                        id: 'songs',
+                        label: `Songs (${localSearchMatches.length})`,
+                      },
+                      {
+                        id: 'albums',
+                        label: `Albums (${searchMatchingAlbums.length})`,
+                      },
+                      {
+                        id: 'artists',
+                        label: `Artists (${searchMatchingArtists.length})`,
+                      },
+                    ] as const
+                  ).map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setSearchFilterTab(tab.id)}
+                      className={`px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                        searchFilterTab === tab.id
+                          ? 'bg-[#FF3B5C] text-white'
+                          : 'bg-[#F7F7F8] dark:bg-[#141417] text-[#52525B] dark:text-[#A1A1AA] hover:text-[#09090B] dark:hover:text-white border border-black/[0.08] dark:border-white/[0.06]'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
                   ))}
                 </div>
-              </div>
-            )}
+              )}
+
+            {/* Dedicated Albums Row inside Search Overlay */}
+            {searchQuery.trim().length > 0 &&
+              (searchFilterTab === 'all' || searchFilterTab === 'albums') &&
+              searchMatchingAlbums.length > 0 && (
+                <div className="space-y-2 pt-2 border-t kafal-hairline">
+                  <p className="text-[11px] font-bold uppercase tracking-wider kafal-text-muted">
+                    Albums &amp; EPs ({searchMatchingAlbums.length})
+                  </p>
+                  <div className="flex items-stretch gap-2.5 overflow-x-auto no-scrollbar pb-1">
+                    {searchMatchingAlbums.map((alb) => (
+                      <button
+                        key={alb.id}
+                        type="button"
+                        onClick={() => {
+                          setIsSearchOpen(false);
+                          setActiveDetailAlbum(alb);
+                        }}
+                        className="w-36 shrink-0 rounded-2xl p-2 kafal-card border border-[var(--border-ink)] hover:border-[var(--accent-primary)]/50 text-left cursor-pointer transition-all"
+                      >
+                        <div className="aspect-square w-full rounded-xl overflow-hidden border border-[var(--border-ink)]/50 bg-[var(--bg-elevated)] mb-1.5">
+                          <SafeCoverImage
+                            src={alb.coverUrl}
+                            videoId={alb.coverYoutubeId}
+                            alt={alb.title}
+                            title={alb.title}
+                            artist={alb.artist}
+                            className="w-full h-full"
+                            imgClassName="w-full h-full object-cover"
+                          />
+                        </div>
+                        <p className="font-display font-bold text-xs kafal-text-primary truncate">
+                          {alb.title}
+                        </p>
+                        <p className="text-[11px] kafal-text-secondary truncate">
+                          {alb.artist}
+                        </p>
+                        <p className="text-[10px] font-semibold kafal-text-muted truncate mt-0.5">
+                          {alb.albumType} · {alb.tracks.length}{' '}
+                          {alb.tracks.length === 1 ? 'track' : 'tracks'}
+                        </p>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+            {/* Dedicated Artists Row inside Search Overlay */}
+            {searchQuery.trim().length > 0 &&
+              (searchFilterTab === 'all' || searchFilterTab === 'artists') &&
+              searchMatchingArtists.length > 0 && (
+                <div className="space-y-2 pt-2 border-t kafal-hairline">
+                  <p className="text-[11px] font-bold uppercase tracking-wider kafal-text-muted">
+                    Artists ({searchMatchingArtists.length})
+                  </p>
+                  <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+                    {searchMatchingArtists.map((art) => (
+                      <button
+                        key={art.id}
+                        type="button"
+                        onClick={() => {
+                          setIsSearchOpen(false);
+                          setSelectedArtist(art);
+                          setActiveTab('artists');
+                        }}
+                        className="px-3 py-2 rounded-2xl kafal-card border border-[var(--border-ink)] hover:border-[var(--accent-primary)]/50 flex items-center gap-2 shrink-0 cursor-pointer"
+                      >
+                        <ArtistPortraitAvatar
+                          artist={art}
+                          name={art.name}
+                          sizeClass="w-8 h-8"
+                          roundedClass="rounded-full"
+                          textClass="text-xs"
+                        />
+                        <span className="text-xs font-bold kafal-text-primary whitespace-nowrap">
+                          {art.name}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+            {/* Instant Local Song Matches inside Search Overlay */}
+            {searchQuery.trim().length > 0 &&
+              (searchFilterTab === 'all' || searchFilterTab === 'songs') &&
+              localSearchMatches.length > 0 && (
+                <div className="space-y-2 pt-2 border-t kafal-hairline">
+                  <p className="text-[11px] font-bold uppercase tracking-wider kafal-text-muted">
+                    Songs in Kafal FM Catalog ({localSearchMatches.length})
+                  </p>
+                  <div
+                    key={`search-rows-${searchQuery.trim().toLowerCase()}`}
+                    className="divide-y divide-[var(--border-hairline)] max-h-64 overflow-y-auto"
+                  >
+                    {localSearchMatches.slice(0, 8).map(({ track }, idx) => (
+                      <EditorialTrackRow
+                        key={track.id}
+                        index={idx}
+                        track={track}
+                        isCurrent={resolvedCurrentTrack?.id === track.id}
+                        isPlaying={isPlaying}
+                        isFavorite={favorites.includes(track.id)}
+                        isCached={cachedTrackIds.has(track.id)}
+                        onPlay={() => {
+                          if (isCopyrightFreeTrack(track)) {
+                            handlePlayCopyrightFreeTrack(
+                              track,
+                              copyrightFreeTracks
+                            );
+                          } else {
+                            handleSelectTrack(track);
+                          }
+                          setIsSearchOpen(false);
+                        }}
+                        onToggleFavorite={(e) =>
+                          handleToggleFavorite(track.id, e)
+                        }
+                        onToggleCache={(e) => handleToggleCacheTrack(track, e)}
+                        onPlayNext={(e) => {
+                          e.stopPropagation();
+                          handlePlayNext(track);
+                        }}
+                        onAddToQueue={(e) => handleAddToQueue(track, e)}
+                        onStartArtistRadio={(e) =>
+                          handleStartArtistRadio(track, e)
+                        }
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
           </div>
         </div>
       )}
+
+      {/* INTERACTIVE ALBUM DETAIL MODAL */}
+      <AlbumDetailModal
+        album={activeDetailAlbum}
+        allScopedAlbums={allScopedAlbums}
+        allCatalogTracks={allTracks}
+        currentTrack={resolvedCurrentTrack}
+        isPlaying={isPlaying}
+        isSaved={Boolean(
+          activeDetailAlbum &&
+            (activeDetailAlbum.isCustomAlbum ||
+              savedAlbumIds.includes(activeDetailAlbum.id))
+        )}
+        favorites={favorites}
+        onClose={() => setActiveDetailAlbum(null)}
+        onSelectAlbum={(nextAlbum) => setActiveDetailAlbum(nextAlbum)}
+        onPlayAlbum={(album, startIndex = 0) =>
+          handlePlayCatalogAlbum(album, startIndex)
+        }
+        onShuffleAlbum={handleShuffleCatalogAlbum}
+        onTogglePlayPause={handlePlayPause}
+        onToggleSaveAlbum={handleToggleSaveAlbum}
+        onDeleteCustomAlbum={handleDeleteCustomAlbum}
+        onSelectArtistByName={(artistName, artistId) => {
+          const found = resolvedAllArtistsPool.find(
+            (a) =>
+              (artistId && a.id === artistId) ||
+              a.name.toLowerCase() === artistName.toLowerCase() ||
+              a.name.toLowerCase().includes(artistName.toLowerCase())
+          );
+          setIsFullScreenOpen(false);
+          if (found) {
+            setSelectedArtist(found);
+            setActiveTab('artists');
+          } else {
+            setActiveTab('artists');
+            setArtistQuery(artistName);
+          }
+        }}
+        onToggleFavorite={handleToggleFavorite}
+        onPlayNext={(track) => handlePlayNext(track)}
+        selectedLanguages={exploreScopedLanguages}
+        tasteDna={tasteDna}
+        onAddTrackToCustomAlbum={handleAddTrackToCustomAlbum}
+        onPlaySingleTrack={(track, queue) =>
+          handleSelectTrack(track, queue, undefined, 'selected-languages')
+        }
+      />
+
+      {/* CREATE CUSTOM ALBUM MODAL (Vault -> Saved Albums) */}
+      <CreateCustomAlbumModal
+        isOpen={isCreateAlbumOpen}
+        availableTracks={
+          exploreScopedTracks.length > 0 ? exploreScopedTracks : allTracks
+        }
+        likedTrackIds={favorites}
+        defaultLanguage={
+          exploreScopedLanguages[0]
+            ? getLanguageEntry(exploreScopedLanguages[0], customLanguages)
+                ?.shortLabel || 'Punjabi'
+            : 'Punjabi'
+        }
+        onClose={() => setIsCreateAlbumOpen(false)}
+        onCreateAlbum={handleCreateCustomAlbum}
+      />
+
+      {/* IMPORT SPOTIFY & OTHER APP PLAYLISTS / RECOMMENDATIONS MODAL */}
+      <ImportPlaylistModal
+        isOpen={isImportPlaylistOpen}
+        onClose={() => setIsImportPlaylistOpen(false)}
+        allTracks={allTracks}
+        selectedLanguages={exploreScopedLanguages}
+        tasteDna={tasteDna}
+        onImportComplete={handleImportExternalPlaylist}
+      />
+
+      {/* IMPORTED SPOTIFY PLAYLIST DETAIL VIEW / SHEET */}
+      <ImportedPlaylistDetailSheet
+        playlist={activeImportedPlaylist}
+        currentTrackId={resolvedCurrentTrack?.id || null}
+        isPlaying={isPlaying}
+        isRefreshing={
+          Boolean(
+            activeImportedPlaylist &&
+              refreshingImportedPlaylistId === activeImportedPlaylist.id
+          )
+        }
+        onClose={() => setActiveImportedPlaylist(null)}
+        onPlayTrack={handlePlayImportedPlaylistTrack}
+        onShufflePlaylist={handleShuffleImportedPlaylist}
+        onTogglePlayPause={handlePlayPause}
+        onRefreshPlaylist={handleRefreshImportedPlaylist}
+        onDeletePlaylist={handleDeleteImportedPlaylist}
+      />
 
       {/* ADD SONG MODAL */}
       <AddSongModal
@@ -7993,19 +9875,7 @@ export function App() {
                     className="px-3.5 py-2.5 rounded-xl kafal-elevated text-xs kafal-text-primary focus:outline-none"
                   />
                 </div>
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
-                  <a
-                    href={`mailto:Joshihimanshu199798@gmail.com?subject=${encodeURIComponent(
-                      `Kafal FM Indie Song Submission — ${indieForm.songTitle || 'New Track'}`
-                    )}&body=${encodeURIComponent(
-                      `Artist: ${indieForm.artistName}\nSong: ${indieForm.songTitle}\nDialect: ${indieForm.dialect}\nLink: ${indieForm.youtubeOrAudioLink}\nLicense: ${indieForm.licenseNote}`
-                    )}`}
-                    className="text-xs font-bold kafal-accent-text hover:underline inline-flex items-center gap-1"
-                  >
-                    <Mail className="w-3.5 h-3.5" />
-                    <span>Or email Kafal FM</span>
-                    <ExternalLink className="w-3 h-3" />
-                  </a>
+                <div className="flex items-center justify-end gap-2 pt-2">
                   <button
                     type="submit"
                     className="px-4 py-2 rounded-xl kafal-btn-primary text-xs font-bold cursor-pointer"
@@ -8030,7 +9900,7 @@ export function App() {
                 </p>
                 <p>
                   <strong className="kafal-text-primary">
-                    Offline Vault Eligibility:
+                    Media Player Downloads Eligibility:
                   </strong>{' '}
                   Offline saving is only enabled for Creative Commons (CC0 / CC-BY / CC-BY-NC) and directly artist-approved independent recordings.
                 </p>
@@ -8108,13 +9978,7 @@ export function App() {
                 disabled={draftQuickLanguages.length === 0}
                 onClick={() => {
                   if (draftQuickLanguages.length === 0) return;
-                  const saved = setSelectedLanguages(draftQuickLanguages);
-                  if (
-                    exploreActiveLanguage !== 'all' &&
-                    !saved.includes(exploreActiveLanguage)
-                  ) {
-                    setExploreActiveLanguage('all');
-                  }
+                  handleUpdateSelectedLanguages(draftQuickLanguages);
                   setIsQuickLanguageEditorOpen(false);
                   setIsArtistPickerOpen(true);
                 }}
@@ -8127,13 +9991,7 @@ export function App() {
                 disabled={draftQuickLanguages.length === 0}
                 onClick={() => {
                   if (draftQuickLanguages.length === 0) return;
-                  const saved = setSelectedLanguages(draftQuickLanguages);
-                  if (
-                    exploreActiveLanguage !== 'all' &&
-                    !saved.includes(exploreActiveLanguage)
-                  ) {
-                    setExploreActiveLanguage('all');
-                  }
+                  const saved = handleUpdateSelectedLanguages(draftQuickLanguages);
                   setIsQuickLanguageEditorOpen(false);
                   showToast(
                     `Active languages: ${formatActiveLanguagesSummary(
@@ -8178,6 +10036,20 @@ export function App() {
           }}
         />
       )}
+
+      {/* 5-BAND EQUALIZER & AUDIO FX MODAL */}
+      <EqualizerModal
+        isOpen={isEqualizerOpen}
+        isDark={theme === 'nanda-devi-dark'}
+        eqPreset={eqPreset}
+        eqBands={eqBands}
+        isWebAudioEqActive={isWebAudioEqActive}
+        currentTrackTitle={resolvedCurrentTrack?.title}
+        onSelectPreset={handleSelectEqPreset}
+        onChangeBand={handleChangeEqBand}
+        onResetFlat={handleResetEqFlat}
+        onClose={() => setIsEqualizerOpen(false)}
+      />
 
       {/* SUBTLE TOAST NOTIFICATION */}
       {toastMessage && (

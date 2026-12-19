@@ -81,7 +81,7 @@ export function resolveTrackMoodTheme(track: Track): MoodAtmosphereTheme {
       id: 'khuded-twilight',
       label: 'Khuded & Longing · Uttarakhand Twilight',
       backdropClass:
-        'bg-gradient-to-br from-indigo-500/20 via-sky-500/10 to-purple-500/5',
+        'bg-gradient-to-br from-indigo-500/20 via-sky-500/10 to-rose-500/5',
       ringColor: 'rgba(99, 102, 241, 0.35)',
       accentHex: '#6366F1',
     };

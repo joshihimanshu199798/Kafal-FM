@@ -1,4 +1,8 @@
 import { Track, ALBUMS } from '../data/tracks';
+import {
+  getTrackAudioSourceKind,
+  searchCopyrightFreeCatalog,
+} from '../services/audioSourceEngine';
 
 export interface SmartSearchMatch {
   track: Track;
@@ -30,7 +34,12 @@ export interface GlobalFreeTrackMatch {
   durationText: string;
   license: string;
   licenseUrl?: string;
-  sourceName: 'Openverse' | 'Internet Archive' | 'Wikimedia Commons';
+  sourceName:
+    | 'Openverse'
+    | 'Internet Archive'
+    | 'Wikimedia Commons'
+    | 'Audius'
+    | 'CC0 Starter';
   sourceUrl: string;
   thumbnail?: string;
 }
@@ -294,13 +303,23 @@ function buildContextualMusicQuery(
   return `${q} official song`;
 }
 
-async function fetchWithTimeout(url: string, timeoutMs = 3800): Promise<Response> {
+async function fetchWithTimeout(
+  url: string,
+  timeoutMs = 3800,
+  externalSignal?: AbortSignal
+): Promise<Response> {
+  if (externalSignal?.aborted) {
+    throw new DOMException('Aborted', 'AbortError');
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const onExternalAbort = () => controller.abort();
+  externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
   try {
     return await fetch(url, { signal: controller.signal });
   } finally {
     clearTimeout(timer);
+    externalSignal?.removeEventListener('abort', onExternalAbort);
   }
 }
 
@@ -309,14 +328,17 @@ async function fetchWithTimeout(url: string, timeoutMs = 3800): Promise<Response
  */
 async function raceInvidiousAndPipedSearch(
   query: string,
-  selectedLanguages?: string[]
+  selectedLanguages?: string[],
+  signal?: AbortSignal
 ): Promise<LiveYouTubeMatch[]> {
+  if (signal?.aborted) return [];
   const searchQuery = buildContextualMusicQuery(query, selectedLanguages);
 
   const invidiousPromises = INVIDIOUS_INSTANCES.map(async (base): Promise<LiveYouTubeMatch[]> => {
     const res = await fetchWithTimeout(
       `${base}/api/v1/search?q=${encodeURIComponent(searchQuery)}&type=video`,
-      3500
+      3500,
+      signal
     );
     if (!res.ok) throw new Error('Invidious status error');
     const items = await res.json();
@@ -340,7 +362,8 @@ async function raceInvidiousAndPipedSearch(
   const pipedPromises = PIPED_INSTANCES.map(async (base): Promise<LiveYouTubeMatch[]> => {
     const res = await fetchWithTimeout(
       `${base}/search?q=${encodeURIComponent(searchQuery)}&filter=videos`,
-      3500
+      3500,
+      signal
     );
     if (!res.ok) throw new Error('Piped status error');
     const data = await res.json();
@@ -376,8 +399,10 @@ async function raceInvidiousAndPipedSearch(
  */
 async function fallbackYouTubeScraper(
   query: string,
-  selectedLanguages?: string[]
+  selectedLanguages?: string[],
+  signal?: AbortSignal
 ): Promise<LiveYouTubeMatch[]> {
+  if (signal?.aborted) return [];
   const searchQuery = buildContextualMusicQuery(query, selectedLanguages);
   const langsParam =
     selectedLanguages && selectedLanguages.length > 0
@@ -388,7 +413,8 @@ async function fallbackYouTubeScraper(
   try {
     const serverRes = await fetchWithTimeout(
       `/api/yt-search?q=${encodeURIComponent(searchQuery)}${langsParam}`,
-      4200
+      4200,
+      signal
     );
     if (serverRes.ok) {
       const data = await serverRes.json();
@@ -409,15 +435,19 @@ async function fallbackYouTubeScraper(
       }
     }
   } catch {
+    if (signal?.aborted) return [];
     // Proceed to AllOrigins proxy fallback
   }
+
+  if (signal?.aborted) return [];
 
   // 3B: AllOrigins CORS proxy fallback
   try {
     const targetUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(searchQuery)}`;
     const proxyRes = await fetchWithTimeout(
       `https://api.allorigins.win/get?url=${encodeURIComponent(targetUrl)}`,
-      4500
+      4500,
+      signal
     );
     if (proxyRes.ok) {
       const payload = await proxyRes.json();
@@ -451,17 +481,52 @@ async function fallbackYouTubeScraper(
   return [];
 }
 
+const SEARCH_CACHE_TTL_MS = 5 * 60 * 1000;
+const SEARCH_CACHE_MAX_ENTRIES = 80;
+const liveSearchCache = new Map<
+  string,
+  { ts: number; items: LiveYouTubeMatch[] }
+>();
+const suggestCache = new Map<string, { ts: number; items: string[] }>();
+
+function getFreshCacheEntry<T>(
+  cache: Map<string, { ts: number; items: T }>,
+  key: string
+): T | null {
+  const entry = cache.get(key);
+  if (!entry) return null;
+  if (Date.now() - entry.ts > SEARCH_CACHE_TTL_MS) {
+    cache.delete(key);
+    return null;
+  }
+  return entry.items;
+}
+
+function setFreshCacheEntry<T>(
+  cache: Map<string, { ts: number; items: T }>,
+  key: string,
+  items: T
+) {
+  if (cache.size >= SEARCH_CACHE_MAX_ENTRIES) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey !== undefined) cache.delete(oldestKey);
+  }
+  cache.set(key, { ts: Date.now(), items });
+}
+
 /**
  * Combined Live YouTube Search Pipeline (Tiers 1 + 2 + 3)
  * Ensures Top-Most Live Results strictly honor active languages & non-music filters.
+ * Uses a fast in-memory TTL cache so repeated/backspaced queries resolve instantaneously.
  */
 export async function searchLiveYouTubeMatches(
   rawQuery: string,
   localMatches: SmartSearchMatch[],
-  selectedLanguages?: string[]
+  selectedLanguages?: string[],
+  signal?: AbortSignal
 ): Promise<LiveYouTubeMatch[]> {
   const trimmed = rawQuery.trim();
-  if (!trimmed) return [];
+  if (!trimmed || signal?.aborted) return [];
 
   // Convert top local encyclopedia matches into immediate verified video items
   const localVerified: LiveYouTubeMatch[] = localMatches.slice(0, 6).map((m) => ({
@@ -477,15 +542,27 @@ export async function searchLiveYouTubeMatches(
     sourceTier: 'Encyclopedia Verified',
   }));
 
+  const cacheKey = `${trimmed.toLowerCase()}::${(selectedLanguages || []).slice().sort().join(',')}`;
+  const cachedRemote = getFreshCacheEntry(liveSearchCache, cacheKey);
+  if (cachedRemote) {
+    return mergeUniqueVideos(localVerified, cachedRemote);
+  }
+
   const [mirrorsRes, scraperRes] = await Promise.allSettled([
-    raceInvidiousAndPipedSearch(trimmed, selectedLanguages),
-    fallbackYouTubeScraper(trimmed, selectedLanguages),
+    raceInvidiousAndPipedSearch(trimmed, selectedLanguages, signal),
+    fallbackYouTubeScraper(trimmed, selectedLanguages, signal),
   ]);
+
+  if (signal?.aborted) return [];
 
   const mirrorItems = mirrorsRes.status === 'fulfilled' ? mirrorsRes.value : [];
   const scraperItems = scraperRes.status === 'fulfilled' ? scraperRes.value : [];
+  const combinedRemote = [...scraperItems, ...mirrorItems];
+  if (combinedRemote.length > 0) {
+    setFreshCacheEntry(liveSearchCache, cacheKey, combinedRemote);
+  }
 
-  return mergeUniqueVideos(localVerified, [...scraperItems, ...mirrorItems]);
+  return mergeUniqueVideos(localVerified, combinedRemote);
 }
 
 function mergeUniqueVideos(
@@ -503,69 +580,56 @@ function mergeUniqueVideos(
 }
 
 /**
- * Tier 4: CORS-Free JSONP Live Suggestions from YouTube Autocomplete
- * (`suggestqueries.google.com/complete/search?client=youtube&ds=yt`)
+ * Tier 4: Live Suggestions from YouTube Autocomplete via same-origin server proxy
+ * (`/api/yt-suggest`), avoiding cross-origin JSONP `<script>` injection and
+ * uncaught cross-origin "Script error." exceptions on rapid typing/aborts.
  */
-export function fetchYouTubeJsonpSuggestions(rawQuery: string): Promise<string[]> {
+export async function fetchYouTubeJsonpSuggestions(
+  rawQuery: string,
+  signal?: AbortSignal
+): Promise<string[]> {
   const trimmed = rawQuery.trim();
-  if (!trimmed || trimmed.length < 2) return Promise.resolve([]);
+  if (!trimmed || trimmed.length < 2 || signal?.aborted) {
+    return [];
+  }
 
-  return new Promise((resolve) => {
-    const cbName = `__kafalYtSuggest_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
-    const script = document.createElement('script');
-    let settled = false;
+  const cacheKey = trimmed.toLowerCase();
+  const cached = getFreshCacheEntry(suggestCache, cacheKey);
+  if (cached) return cached;
 
-    const cleanup = () => {
-      try {
-        delete (window as unknown as Record<string, unknown>)[cbName];
-        if (script.parentNode) script.parentNode.removeChild(script);
-      } catch {
-        // Ignore
-      }
-    };
+  const controller = new AbortController();
+  const handleAbort = () => controller.abort();
+  signal?.addEventListener('abort', handleAbort, { once: true });
+  const timer = window.setTimeout(() => controller.abort(), 2500);
 
-    const timer = window.setTimeout(() => {
-      if (!settled) {
-        settled = true;
-        cleanup();
-        resolve([]);
-      }
-    }, 2500);
-
-    (window as unknown as Record<string, unknown>)[cbName] = (data: unknown) => {
-      if (settled) return;
-      settled = true;
-      window.clearTimeout(timer);
-      cleanup();
-      try {
-        if (Array.isArray(data) && Array.isArray(data[1])) {
-          const suggestions = data[1]
-            .map((entry: unknown) => (Array.isArray(entry) ? String(entry[0]) : String(entry)))
-            .filter(Boolean)
-            .slice(0, 6);
-          resolve(suggestions);
-          return;
-        }
-      } catch {
-        // Ignore
-      }
-      resolve([]);
-    };
-
+  try {
     const queryWithHint = transliterateDevanagariToLatin(trimmed);
-    script.src = `https://suggestqueries.google.com/complete/search?client=youtube&ds=yt&q=${encodeURIComponent(
-      queryWithHint
-    )}&callback=${cbName}`;
-    script.onerror = () => {
-      if (!settled) {
-        settled = true;
-        window.clearTimeout(timer);
-        cleanup();
-        resolve([]);
-      }
-    };
-    document.body.appendChild(script);
-  });
+    const res = await fetch(
+      `/api/yt-suggest?q=${encodeURIComponent(queryWithHint)}`,
+      { signal: controller.signal }
+    );
+    if (!res.ok || signal?.aborted) return [];
+
+    const data: unknown = await res.json();
+    const list =
+      data && typeof data === 'object' && Array.isArray((data as { suggestions?: unknown }).suggestions)
+        ? (data as { suggestions: unknown[] }).suggestions
+        : [];
+
+    const results = list
+      .map((entry) => String(entry ?? '').trim())
+      .filter(Boolean)
+      .slice(0, 6);
+    if (results.length > 0) {
+      setFreshCacheEntry(suggestCache, cacheKey, results);
+    }
+    return results;
+  } catch {
+    return [];
+  } finally {
+    window.clearTimeout(timer);
+    signal?.removeEventListener('abort', handleAbort);
+  }
 }
 
 let directAudioCooldownUntil = 0;
@@ -622,26 +686,74 @@ export async function resolveDirectAudioStream(videoId: string): Promise<string 
  * Internet Archive Open Music, and Wikimedia Commons.
  * Works globally for any song, instrument, or genre — not limited to YouTube.
  */
+function formatDurationLabel(sec: number): string {
+  const safe = Math.max(0, Math.round(sec || 0));
+  const m = Math.floor(safe / 60);
+  const s = safe % 60;
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
 export async function searchGlobalCopyrightFreeMusic(
-  rawQuery: string
+  rawQuery: string,
+  signal?: AbortSignal
 ): Promise<GlobalFreeTrackMatch[]> {
   const trimmed = transliterateDevanagariToLatin(rawQuery).trim();
-  if (!trimmed || trimmed.length < 2) return [];
+  if (!trimmed || trimmed.length < 2 || signal?.aborted) return [];
 
-  try {
-    const res = await fetchWithTimeout(
-      `/api/global-free-search?q=${encodeURIComponent(trimmed)}`,
-      5800
-    );
-    if (!res.ok) return [];
-    const data = await res.json();
-    if (Array.isArray(data?.results)) {
-      return data.results as GlobalFreeTrackMatch[];
-    }
-    return [];
-  } catch {
-    return [];
+  const [apiRes, clientRes] = await Promise.allSettled([
+    (async () => {
+      const res = await fetchWithTimeout(
+        `/api/global-free-search?q=${encodeURIComponent(trimmed)}`,
+        5000,
+        signal
+      );
+      if (!res.ok) return [] as GlobalFreeTrackMatch[];
+      const data = await res.json();
+      return Array.isArray(data?.results)
+        ? (data.results as GlobalFreeTrackMatch[])
+        : [];
+    })(),
+    searchCopyrightFreeCatalog(trimmed),
+  ]);
+
+  if (signal?.aborted) return [];
+
+  const apiMatches = apiRes.status === 'fulfilled' ? apiRes.value : [];
+  const clientTracks = clientRes.status === 'fulfilled' ? clientRes.value : [];
+
+  const mappedClient: GlobalFreeTrackMatch[] = clientTracks
+    .filter((t) => Boolean(t.audioUrl))
+    .map((t) => {
+      const kind = getTrackAudioSourceKind(t);
+      const sourceName: GlobalFreeTrackMatch['sourceName'] =
+        kind === 'audius'
+          ? 'Audius'
+          : kind === 'archive'
+            ? 'Internet Archive'
+            : 'CC0 Starter';
+      return {
+        id: t.id,
+        title: t.title,
+        artist: t.artist,
+        audioUrl: t.audioUrl!,
+        durationSeconds: t.durationSeconds || 210,
+        durationText: formatDurationLabel(t.durationSeconds || 210),
+        license: t.license || 'CC-BY',
+        licenseUrl: t.licenseUrl,
+        sourceName,
+        sourceUrl: t.sourceUrl || 'https://audius.co',
+        thumbnail: t.thumbnailUrl,
+      };
+    });
+
+  const merged: GlobalFreeTrackMatch[] = [];
+  const seen = new Set<string>();
+  for (const item of [...mappedClient, ...apiMatches]) {
+    if (!item?.audioUrl || seen.has(item.audioUrl)) continue;
+    seen.add(item.audioUrl);
+    merged.push(item);
   }
+  return merged;
 }
 
 export interface ArtistCatalogSearchResult {

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
 import {
   CheckCircle2,
@@ -30,6 +30,11 @@ import {
   isVerified2026Track,
 } from '../utils/freshnessEngine';
 import { parseTrackEntities } from '../utils/trackMetadataParser';
+import {
+  getCachedSquareArtworkUrl,
+  resolveUniqueSquareArtwork,
+} from '../utils/squareArtworkResolver';
+import { TrackCardQuickMenu } from './TrackCardQuickMenu';
 
 interface LatestReleasesShelfProps {
   latestTracks: Track[];
@@ -45,6 +50,9 @@ interface LatestReleasesShelfProps {
   onSelectTrack: (track: Track) => void;
   onPlayAllNewDrops: (tracks: Track[]) => void;
   onAddFetched2026Drops: (matches: LiveYouTubeMatch[]) => void;
+  onPlayNext?: (track: Track, e?: React.MouseEvent) => void;
+  onAddToQueue?: (track: Track, e?: React.MouseEvent) => void;
+  onStartArtistRadio?: (track: Track, e?: React.MouseEvent) => void;
 }
 
 function formatSyncStatusLabel(
@@ -74,14 +82,77 @@ export const LatestReleasesShelf: React.FC<LatestReleasesShelfProps> = ({
   onSelectTrack,
   onPlayAllNewDrops,
   onAddFetched2026Drops,
+  onPlayNext,
+  onAddToQueue,
+  onStartArtistRadio,
 }) => {
   const [fetchingLive2026Local, setFetchingLive2026Local] = useState(false);
+  const [resolvedArtworkByTrackId, setResolvedArtworkByTrackId] = useState<
+    Record<string, string>
+  >({});
   const fetchingLive2026 = isRefreshingLatest || fetchingLive2026Local;
   const currentYear = Math.max(2026, getCurrentYear());
-  const verifiedLatestTracks = useMemo(
-    () => latestTracks.filter((track) => isVerified2026Track(track, currentYear)),
-    [latestTracks, currentYear]
-  );
+
+  // Enforce unique cover & videoId per Fresh 2026 card so two songs never share the same thumbnail
+  const verifiedLatestTracks = useMemo(() => {
+    const filtered = latestTracks.filter((track) =>
+      isVerified2026Track(track, currentYear)
+    );
+    const seenVideoIds = new Set<string>();
+    const unique: Track[] = [];
+    for (const track of filtered) {
+      const ytKey = (track.youtubeId || '').trim();
+      if (ytKey && seenVideoIds.has(ytKey)) continue;
+      if (ytKey) seenVideoIds.add(ytKey);
+      unique.push(track);
+    }
+    return unique;
+  }, [latestTracks, currentYear]);
+
+  // Resolve and cache clean, text-free 1:1 square album/single artwork for every Fresh 2026 card
+  useEffect(() => {
+    if (verifiedLatestTracks.length === 0) return;
+    let cancelled = false;
+
+    const initialMap: Record<string, string> = {};
+    const usedUrls = new Set<string>();
+
+    for (const track of verifiedLatestTracks) {
+      const cached = getCachedSquareArtworkUrl(track);
+      if (cached && !usedUrls.has(cached)) {
+        initialMap[track.id] = cached;
+        usedUrls.add(cached);
+      }
+    }
+
+    if (Object.keys(initialMap).length > 0) {
+      setResolvedArtworkByTrackId((prev) => ({ ...prev, ...initialMap }));
+    }
+
+    const unresolved = verifiedLatestTracks.filter((t) => !initialMap[t.id]);
+    if (unresolved.length === 0) return;
+
+    void (async () => {
+      for (const track of unresolved) {
+        if (cancelled) return;
+        const cleanSquareUrl = await resolveUniqueSquareArtwork(track, usedUrls);
+        if (cancelled) return;
+        if (cleanSquareUrl && !usedUrls.has(cleanSquareUrl)) {
+          usedUrls.add(cleanSquareUrl);
+          setResolvedArtworkByTrackId((prev) =>
+            prev[track.id] === cleanSquareUrl
+              ? prev
+              : { ...prev, [track.id]: cleanSquareUrl }
+          );
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [verifiedLatestTracks]);
+
   const prefersReducedMotion = useReducedMotion();
   const cardVariants = useMemo(
     () => createShelfCardVariants(prefersReducedMotion),
@@ -129,7 +200,7 @@ export const LatestReleasesShelf: React.FC<LatestReleasesShelfProps> = ({
   return (
     <section
       aria-labelledby="fresh-drops-heading"
-      className="space-y-4 pb-5 border-b kafal-hairline"
+      className="space-y-4"
     >
       {/* Crisp Section Header ("Fresh 2026 Drops" + Refresh + Play All — single language bar lives at top of Explore) */}
       <div className="flex items-end justify-between gap-3">
@@ -198,12 +269,13 @@ export const LatestReleasesShelf: React.FC<LatestReleasesShelfProps> = ({
           variants={SHELF_CONTAINER_VARIANTS}
           initial="hidden"
           animate="visible"
-          className="-mx-4 px-4 sm:-mx-6 sm:px-6 scroll-px-4 sm:scroll-px-6 flex items-stretch gap-3.5 overflow-x-auto snap-x snap-mandatory no-scrollbar pb-1"
+          className="-mx-4 px-4 pr-4 sm:-mx-6 sm:px-6 sm:pr-6 scroll-px-4 sm:scroll-px-6 flex items-stretch gap-3.5 overflow-x-auto snap-x snap-mandatory no-scrollbar pb-1"
         >
           {verifiedLatestTracks.map((track, idx) => {
             const isCurrent = currentTrack?.id === track.id;
             const parsed = parseTrackEntities(track);
             const displayYear = getDynamicDisplayYear(track) || String(currentYear);
+            const cleanSquareCover = resolvedArtworkByTrackId[track.id];
 
             return (
               <motion.div
@@ -213,11 +285,21 @@ export const LatestReleasesShelf: React.FC<LatestReleasesShelfProps> = ({
                 whileTap={prefersReducedMotion ? undefined : { scale: 0.98 }}
                 role="button"
                 tabIndex={0}
-                onClick={() => onSelectTrack(track)}
+                onClick={() =>
+                  onSelectTrack(
+                    cleanSquareCover
+                      ? { ...track, thumbnailUrl: cleanSquareCover }
+                      : track
+                  )
+                }
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault();
-                    onSelectTrack(track);
+                    onSelectTrack(
+                      cleanSquareCover
+                        ? { ...track, thumbnailUrl: cleanSquareCover }
+                        : track
+                    );
                   }
                 }}
                 className="group snap-start w-[152px] sm:w-[168px] shrink-0 text-left cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)] rounded-xl"
@@ -232,14 +314,18 @@ export const LatestReleasesShelf: React.FC<LatestReleasesShelfProps> = ({
                 >
                   <SafeCoverImage
                     trackId={track.id}
+                    uniqueOwnerId={`track:${track.id}`}
                     videoId={track.youtubeId}
-                    src={track.thumbnailUrl}
+                    src={cleanSquareCover || track.thumbnailUrl}
                     title={parsed.cleanTitle}
                     artist={parsed.primaryArtist}
+                    fallbackQueryTitle={parsed.cleanTitle}
+                    artworkKind="track"
+                    loading={idx < 4 ? 'eager' : 'lazy'}
                     alt={parsed.cleanTitle}
                     variant="card"
-                    className="w-full h-full rounded-xl"
-                    imgClassName="w-full h-full object-cover object-center scale-105 group-hover:scale-110 transition-transform duration-300"
+                    className="w-full h-full aspect-square rounded-xl"
+                    imgClassName="w-full h-full object-cover object-center group-hover:scale-[1.04] transition-transform duration-300"
                     isActive={isCurrent}
                     isPlaying={isPlaying}
                     showEqualizer={true}
@@ -251,7 +337,7 @@ export const LatestReleasesShelf: React.FC<LatestReleasesShelfProps> = ({
                     className={`absolute bottom-2 right-2 w-8 h-8 rounded-full flex items-center justify-center shadow-md transition-all duration-150 ${
                       isCurrent
                         ? 'kafal-btn-primary opacity-100 scale-100'
-                        : 'bg-[#0D1318]/85 text-white ring-1 ring-white/20 opacity-95 group-hover:bg-[var(--accent-primary)] group-hover:opacity-100 group-hover:scale-105'
+                        : 'bg-[#09090B]/80 backdrop-blur-md text-white ring-1 ring-white/15 opacity-95 group-hover:bg-[#FF3B5C] group-hover:opacity-100 group-hover:scale-105'
                     }`}
                   >
                     {isCurrent && isPlaying ? (
@@ -264,13 +350,29 @@ export const LatestReleasesShelf: React.FC<LatestReleasesShelfProps> = ({
 
                 {/* Clean 1-Line Title, Artist Subtitle & Unboxed Release Year Below Artwork */}
                 <div className="mt-2.5 min-w-0 space-y-0.5">
-                  <h3
-                    className={`font-display text-[13.5px] font-bold truncate leading-snug ${
-                      isCurrent ? 'kafal-accent-text' : 'kafal-text-primary'
-                    }`}
-                  >
-                    {parsed.cleanTitle}
-                  </h3>
+                  <div className="flex items-start justify-between gap-1">
+                    <h3
+                      className={`font-display text-[13.5px] font-bold truncate leading-snug ${
+                        isCurrent ? 'kafal-accent-text' : 'kafal-text-primary'
+                      }`}
+                    >
+                      {parsed.cleanTitle}
+                    </h3>
+                    <TrackCardQuickMenu
+                      trackTitle={parsed.cleanTitle}
+                      onPlayNext={
+                        onPlayNext ? (e) => onPlayNext(track, e) : undefined
+                      }
+                      onAddToQueue={
+                        onAddToQueue ? (e) => onAddToQueue(track, e) : undefined
+                      }
+                      onStartArtistRadio={
+                        onStartArtistRadio
+                          ? (e) => onStartArtistRadio(track, e)
+                          : undefined
+                      }
+                    />
+                  </div>
                   <p className="text-xs kafal-text-secondary truncate leading-snug">
                     {parsed.displayArtistLine}
                   </p>

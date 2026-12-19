@@ -106,25 +106,25 @@ export const HomeArtistStrip: React.FC<HomeArtistStripProps> = ({
 }) => {
   return (
     <section className="space-y-3">
-      <div className="flex items-center justify-between">
+      <div className="flex items-end justify-between gap-3">
         <div>
-          <h2 className="font-display text-base sm:text-lg font-extrabold tracking-tight kafal-text-primary">
-            Pahadi Artists & Maestros
+          <h2 className="font-display text-lg sm:text-xl font-extrabold tracking-tight kafal-text-primary">
+            Artists
           </h2>
-          <p className="text-xs kafal-text-secondary">
-            Tap any artist portrait to explore their complete discography & live YouTube catalog
+          <p className="text-xs kafal-text-muted mt-0.5">
+            Tap a portrait to explore their discography
           </p>
         </div>
         <button
           type="button"
           onClick={onViewAllArtists}
-          className="text-xs font-semibold kafal-accent-text hover:underline cursor-pointer active:scale-[0.97] transition-transform"
+          className="text-xs font-semibold kafal-accent-text hover:underline cursor-pointer active:scale-[0.97] transition-transform shrink-0 pb-0.5"
         >
-          See All Artists →
+          See All
         </button>
       </div>
 
-      <div className="flex items-start gap-4 overflow-x-auto no-scrollbar pt-2 pb-5">
+      <div className="flex items-start gap-4 overflow-x-auto no-scrollbar pt-1 pb-2 -mx-1 px-1">
         {artists.map((artist, idx) => {
           const count = allTracks.filter(
             (t) =>
@@ -140,29 +140,26 @@ export const HomeArtistStrip: React.FC<HomeArtistStripProps> = ({
               key={artist.id}
               type="button"
               onClick={() => onSelectArtist(artist.id)}
-              style={{ animationDelay: `${idx * 35}ms` }}
-              className="group flex flex-col items-center text-center w-32 sm:w-36 shrink-0 px-1 pb-3 cursor-pointer transition-transform duration-150 active:scale-95 animate-fade-in-up"
+              style={{ animationDelay: `${idx * 30}ms` }}
+              className="group flex flex-col items-center text-center w-[96px] sm:w-[112px] shrink-0 cursor-pointer transition-transform duration-150 active:scale-95 animate-fade-in-up"
             >
               <div
-                className={`p-0.5 rounded-full transition-all ${
+                className={`p-[3px] rounded-full transition-all duration-200 ${
                   isSelected
-                    ? 'ring-2 ring-[#F43F5E] shadow-md'
-                    : 'group-hover:ring-2 group-hover:ring-[#F43F5E]/60'
+                    ? 'ring-2 ring-[#FF3B5C] shadow-[0_6px_20px_rgba(255,59,92,0.28)]'
+                    : 'ring-1 ring-black/[0.06] dark:ring-white/[0.08] group-hover:ring-2 group-hover:ring-[#FF3B5C]/70'
                 }`}
               >
                 <CircularArtistAvatar
                   artist={artist}
-                  sizeClass="w-20 h-20 sm:w-22 sm:h-22"
+                  sizeClass="w-[82px] h-[82px] sm:w-[96px] sm:h-[96px]"
                 />
               </div>
-              <p className="font-display text-xs font-bold leading-relaxed kafal-text-primary w-full mt-2.5 pb-0.5 group-hover:text-[#F43F5E] transition-colors">
+              <p className="font-display text-xs font-bold leading-snug kafal-text-primary w-full mt-2.5 truncate group-hover:text-[#FF3B5C] transition-colors">
                 {artist.name}
               </p>
-              <p className="font-devanagari text-[11px] leading-relaxed kafal-text-secondary w-full pb-0.5">
-                {artist.devanagariName}
-              </p>
-              <span className="text-[10px] leading-normal kafal-text-muted mt-0.5">
-                {count} Songs
+              <span className="text-[11px] leading-snug kafal-text-muted mt-0.5 truncate w-full">
+                {count} tracks
               </span>
             </button>
           );
@@ -782,7 +779,7 @@ export const ArtistHub: React.FC<ArtistHubProps> = ({
     }
 
     return (
-      <div className="space-y-6 pb-28 animate-fade-in-up">
+      <div className="space-y-6 pb-4 animate-fade-in-up">
         {renderArtistShareModal()}
 
         {/* Back to Artists Directory Button */}
@@ -792,100 +789,95 @@ export const ArtistHub: React.FC<ArtistHubProps> = ({
             onSelectArtistId(null);
             setInArtistQuery('');
           }}
-          className="inline-flex items-center gap-1.5 text-xs font-semibold kafal-text-secondary hover:kafal-text-primary cursor-pointer transition-transform duration-150 active:scale-95"
+          className="inline-flex items-center gap-1.5 min-h-[36px] text-xs font-semibold kafal-text-secondary hover:kafal-text-primary cursor-pointer transition-transform duration-150 active:scale-95"
         >
           <ArrowLeft className="w-4 h-4" />
-          <span>Back to All Artists</span>
+          <span>All Artists</span>
         </button>
 
-        {/* Sleek Borderless Editorial Artist Profile Header Card */}
-        <div className="kafal-card rounded-3xl p-5 sm:p-6 flex flex-col sm:flex-row items-center sm:items-start gap-5">
-          <CircularArtistAvatar
-            artist={selectedArtist}
-            sizeClass="w-24 h-24 sm:w-28 sm:h-28 ring-2 ring-[#F43F5E]/30 shadow-lg"
-          />
+        {/* Borderless Editorial Artist Hero */}
+        <div className="relative pt-1 pb-2 flex flex-col sm:flex-row items-center sm:items-end gap-5 sm:gap-6 border-b border-[var(--border-hairline)]">
+          <div className="p-1 rounded-full ring-2 ring-[#FF3B5C]/30 shadow-[0_14px_38px_rgba(0,0,0,0.22)] shrink-0">
+            <CircularArtistAvatar
+              artist={selectedArtist}
+              sizeClass="w-28 h-28 sm:w-32 sm:h-32"
+            />
+          </div>
 
-          <div className="flex-1 text-center sm:text-left space-y-2 min-w-0">
-            <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 text-xs">
-              <span className="font-bold kafal-accent-text">
-                {selectedArtist.region} Tradition
+          <div className="flex-1 text-center sm:text-left space-y-2.5 min-w-0 pb-3">
+            <div className="flex flex-wrap items-center justify-center sm:justify-start gap-x-2 gap-y-0.5 text-xs">
+              <span className="font-bold kafal-accent-text uppercase tracking-wider text-[10.5px]">
+                {selectedArtist.region}
               </span>
               <span className="kafal-text-muted">·</span>
-              <span className="kafal-text-muted">
-                {unifiedDiscography.length} Songs in Discography
+              <span className="kafal-text-muted kafal-tabular">
+                {unifiedDiscography.length} songs
               </span>
               {selectedArtistPopularTrack && (
                 <>
-                  <span className="kafal-text-muted">·</span>
-                  <span className="kafal-text-secondary font-medium">
-                    Top Hit: {selectedArtistPopularTrack.title}
+                  <span className="kafal-text-muted hidden sm:inline">·</span>
+                  <span className="kafal-text-secondary font-medium truncate max-w-[220px] hidden sm:inline">
+                    Popular: {selectedArtistPopularTrack.title}
                   </span>
                 </>
               )}
             </div>
 
             <div>
-              <h1 className="font-display text-xl sm:text-2xl font-extrabold kafal-text-primary">
-                {selectedArtist.name}{' '}
-                <span className="font-devanagari text-base sm:text-lg font-bold kafal-text-secondary">
-                  ({selectedArtist.devanagariName})
-                </span>
+              <h1 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight kafal-text-primary leading-tight">
+                {selectedArtist.name}
               </h1>
-              <p className="text-xs font-medium kafal-accent-text mt-0.5">
-                {selectedArtist.roleTitle}
+              <p className="font-devanagari text-sm kafal-text-secondary mt-0.5">
+                {selectedArtist.devanagariName} · {selectedArtist.roleTitle}
               </p>
             </div>
 
-            <p className="text-xs kafal-text-secondary leading-relaxed max-w-2xl">
+            <p className="text-xs sm:text-[13px] kafal-text-secondary leading-relaxed max-w-2xl line-clamp-3">
               {selectedArtist.bio}
             </p>
 
             {/* Primary Actions */}
-            <div className="pt-2 flex flex-wrap items-center justify-center sm:justify-start gap-2.5">
+            <div className="pt-1.5 flex flex-wrap items-center justify-center sm:justify-start gap-2">
               <button
                 type="button"
                 onClick={() => onPlayAllArtist(artistAllTracks, false)}
-                className="px-4 py-2 rounded-full kafal-accent-bg text-xs font-bold flex items-center gap-1.5 shadow-sm cursor-pointer transition-transform duration-150 active:scale-95"
+                className="min-h-[40px] px-5 rounded-full bg-[#FF3B5C] hover:bg-[#ff2b4f] text-white text-xs font-bold flex items-center gap-1.5 shadow-[0_6px_18px_rgba(255,59,92,0.3)] cursor-pointer transition-transform duration-150 active:scale-95"
               >
                 <Play className="w-3.5 h-3.5 fill-current" />
-                <span>Play All ({unifiedDiscography.length})</span>
+                <span>Play All</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => onPlayAllArtist(artistAllTracks, true)}
-                className="px-4 py-2 rounded-full kafal-elevated kafal-text-primary text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-transform duration-150 active:scale-95"
+                className="min-h-[40px] px-4 rounded-full kafal-elevated kafal-text-primary text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-transform duration-150 active:scale-95"
               >
                 <Shuffle className="w-3.5 h-3.5 kafal-accent-text" />
-                <span>Shuffle Artist</span>
+                <span>Shuffle</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setShareStudioArtist(selectedArtist)}
-                className="px-4 py-2 rounded-full kafal-elevated kafal-text-primary text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-transform duration-150 active:scale-95"
-                title="Share Artist Profile & Most Popular Track to WhatsApp or Instagram Stories"
+                className="min-h-[40px] w-10 rounded-full kafal-elevated kafal-text-primary flex items-center justify-center cursor-pointer transition-transform duration-150 active:scale-95"
+                title="Share Artist Profile"
+                aria-label="Share Artist Profile"
               >
-                <Share2 className="w-3.5 h-3.5 kafal-accent-text" />
-                <span>Share Artist</span>
+                <Share2 className="w-4 h-4 kafal-accent-text" />
               </button>
 
               <button
                 type="button"
                 onClick={() => handleFetchMoreByArtist(selectedArtist, true)}
                 disabled={loadingMoreForArtist}
-                className="px-4 py-2 rounded-full kafal-elevated kafal-text-primary text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-transform duration-150 active:scale-95 disabled:opacity-50"
+                className="min-h-[40px] px-3.5 rounded-full kafal-elevated kafal-text-secondary hover:kafal-text-primary text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-transform duration-150 active:scale-95 disabled:opacity-50"
               >
                 {loadingMoreForArtist ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin kafal-accent-text" />
                 ) : (
                   <RefreshCw className="w-3.5 h-3.5 kafal-accent-text" />
                 )}
-                <span>
-                  {loadingMoreForArtist
-                    ? 'Fetching Songs...'
-                    : 'Load More Songs'}
-                </span>
+                <span>{loadingMoreForArtist ? 'Syncing...' : 'Refresh'}</span>
               </button>
             </div>
           </div>
@@ -905,7 +897,7 @@ export const ArtistHub: React.FC<ArtistHubProps> = ({
             value={inArtistQuery}
             onChange={(e) => setInArtistQuery(e.target.value)}
             placeholder={`Search all ${selectedArtist.name} songs, Devanagari titles, or albums...`}
-            className="w-full pl-11 pr-20 py-3 rounded-full kafal-card text-xs sm:text-sm kafal-text-primary placeholder:kafal-text-muted focus:outline-none focus:ring-2 focus:ring-[#F43F5E]/60"
+            className="w-full pl-11 pr-20 py-3 rounded-full kafal-card text-xs sm:text-sm kafal-text-primary placeholder:kafal-text-muted focus:outline-none focus:ring-2 focus:ring-[#FF3B5C]/60"
           />
           <div className="absolute right-3.5 flex items-center gap-1.5">
             {(searchingInArtist || loadingMoreForArtist) && (
@@ -943,7 +935,7 @@ export const ArtistHub: React.FC<ArtistHubProps> = ({
             {unifiedDiscography.length > 0 ? (
               unifiedDiscography.map((row, idx) => {
                 if (row.kind === 'encyclopedia') {
-                  const { track, matchedLyric } = row;
+                  const { track } = row;
                   const isCurrent = currentTrack.id === track.id;
                   const isFav = favorites.includes(track.id);
                   const isTopHit = idx === 0 && !inArtistQuery.trim();
@@ -955,7 +947,7 @@ export const ArtistHub: React.FC<ArtistHubProps> = ({
                       style={{ animationDelay: `${Math.min(idx, 12) * 20}ms` }}
                       className={`group flex items-center gap-3 sm:gap-3.5 px-4 py-3 transition-colors cursor-pointer animate-fade-in-up ${
                         isCurrent
-                          ? 'bg-[#F43F5E]/10'
+                          ? 'bg-[#FF3B5C]/10'
                           : 'hover:bg-black/[0.025] dark:hover:bg-white/[0.03]'
                       }`}
                     >
@@ -1044,7 +1036,7 @@ export const ArtistHub: React.FC<ArtistHubProps> = ({
                       style={{ animationDelay: `${Math.min(idx, 12) * 20}ms` }}
                       className={`group flex items-center gap-3 sm:gap-3.5 px-4 py-3 transition-colors cursor-pointer animate-fade-in-up ${
                         isCurrent
-                          ? 'bg-[#F43F5E]/10'
+                          ? 'bg-[#FF3B5C]/10'
                           : 'hover:bg-black/[0.025] dark:hover:bg-white/[0.03]'
                       }`}
                     >
@@ -1124,7 +1116,7 @@ export const ArtistHub: React.FC<ArtistHubProps> = ({
                     onClick={() => onPlayGlobalFreeMatch?.(openItem)}
                     className={`flex items-center gap-3 sm:gap-3.5 px-4 py-3 transition-colors cursor-pointer animate-fade-in-up ${
                       isCurrent
-                        ? 'bg-[#F43F5E]/10'
+                        ? 'bg-[#FF3B5C]/10'
                         : 'hover:bg-black/[0.025] dark:hover:bg-white/[0.03]'
                     }`}
                   >
@@ -1254,7 +1246,7 @@ export const ArtistHub: React.FC<ArtistHubProps> = ({
                       onSelectArtistId(rec.id);
                       setInArtistQuery('');
                     }}
-                    className="kafal-card rounded-2xl p-3.5 flex items-center gap-3 cursor-pointer hover:ring-1 hover:ring-[#F43F5E]/40 transition-all duration-150 active:scale-95 group"
+                    className="kafal-card rounded-2xl p-3.5 flex items-center gap-3 cursor-pointer hover:ring-1 hover:ring-[#FF3B5C]/40 transition-all duration-150 active:scale-95 group"
                   >
                     <CircularArtistAvatar artist={rec} sizeClass="w-12 h-12" />
                     <div className="min-w-0 flex-1">
@@ -1286,16 +1278,19 @@ export const ArtistHub: React.FC<ArtistHubProps> = ({
   // VIEW B: FULL ARTISTS DIRECTORY SCREEN
   // =====================================================================
   return (
-    <div className="space-y-5 pb-28 animate-fade-slide-up">
+    <div className="space-y-6 pb-4 animate-fade-slide-up">
       {renderArtistShareModal()}
 
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
-          <h1 className="font-display text-xl sm:text-2xl font-extrabold kafal-text-primary">
-            Uttarakhandi Artists & Legends
+          <p className="text-[11px] font-bold uppercase tracking-widest kafal-accent-text">
+            Directory
+          </p>
+          <h1 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight kafal-text-primary mt-0.5">
+            Artists
           </h1>
-          <p className="text-xs kafal-text-secondary">
-            Select any artist to browse their discography, stream tracks, or share to WhatsApp &amp; Instagram Stories
+          <p className="text-xs kafal-text-muted mt-0.5">
+            Explore profiles, discographies, and top tracks
           </p>
         </div>
 
@@ -1306,8 +1301,8 @@ export const ArtistHub: React.FC<ArtistHubProps> = ({
             type="text"
             value={directoryQuery}
             onChange={(e) => setDirectoryQuery(e.target.value)}
-            placeholder="Filter artists by name, region, or song..."
-            className="w-full pl-9 pr-8 py-2.5 rounded-full kafal-card text-xs kafal-text-primary placeholder:kafal-text-muted focus:outline-none focus:ring-2 focus:ring-[#F43F5E]/60"
+            placeholder="Filter artists or region..."
+            className="w-full pl-9 pr-8 py-2.5 rounded-full kafal-elevated border border-[var(--border-hairline)] text-xs kafal-text-primary placeholder:kafal-text-muted focus:outline-none focus:ring-2 focus:ring-[#FF3B5C]/50"
           />
           {directoryQuery && (
             <button
@@ -1321,57 +1316,44 @@ export const ArtistHub: React.FC<ArtistHubProps> = ({
         </div>
       </div>
 
-      {/* Responsive Artist Cards Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+      {/* Clean Portrait Grid */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-x-4 gap-y-6">
         {filteredArtists.map((artist, idx) => {
           const artistTracks = getArtistTracks(artist);
-          const popularTrack = artistTracks[0];
 
           return (
             <div
               key={artist.id}
               onClick={() => onSelectArtistId(artist.id)}
-              style={{ animationDelay: `${idx * 35}ms` }}
-              className="kafal-card rounded-2xl p-4 flex items-center gap-4 cursor-pointer hover:ring-1 hover:ring-[#F43F5E]/40 transition-all duration-150 active:scale-95 animate-fade-in-up"
+              style={{ animationDelay: `${Math.min(idx, 12) * 28}ms` }}
+              className="group relative flex flex-col items-center text-center cursor-pointer transition-transform duration-150 active:scale-[0.97] animate-fade-in-up"
             >
-              <CircularArtistAvatar
-                artist={artist}
-                sizeClass="w-16 h-16 sm:w-18 sm:h-18"
-              />
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center justify-between gap-1.5">
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <span className="text-[10px] font-bold uppercase tracking-wider kafal-accent-text">
-                      {artist.region}
-                    </span>
-                    <span className="text-[10px] kafal-text-muted">
-                      · {artistTracks.length} Songs
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setShareStudioArtist(artist);
-                    }}
-                    title={`Share ${artist.name} to WhatsApp or Instagram Story`}
-                    className="p-1.5 rounded-lg kafal-elevated kafal-text-secondary hover:kafal-accent-text cursor-pointer active:scale-[0.92]"
-                  >
-                    <Share2 className="w-3.5 h-3.5" />
-                  </button>
+              <div className="relative">
+                <div className="p-[3px] rounded-full ring-1 ring-black/[0.06] dark:ring-white/[0.08] group-hover:ring-2 group-hover:ring-[#FF3B5C] transition-all duration-200 shadow-sm">
+                  <CircularArtistAvatar
+                    artist={artist}
+                    sizeClass="w-28 h-28 sm:w-32 sm:h-32"
+                  />
                 </div>
-                <h3 className="font-display text-sm sm:text-base font-bold kafal-text-primary truncate mt-0.5">
-                  {artist.name}
-                </h3>
-                <p className="font-devanagari text-xs kafal-text-secondary truncate">
-                  {artist.devanagariName}
-                </p>
-                {popularTrack && (
-                  <p className="text-[11px] kafal-text-muted truncate mt-1">
-                    Top Hit: {popularTrack.title}
-                  </p>
-                )}
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setShareStudioArtist(artist);
+                  }}
+                  aria-label={`Share ${artist.name}`}
+                  title={`Share ${artist.name}`}
+                  className="absolute bottom-1 right-1 w-8 h-8 rounded-full bg-white/95 dark:bg-[#141417]/95 border border-black/[0.08] dark:border-white/[0.12] flex items-center justify-center kafal-text-secondary hover:text-[#FF3B5C] shadow-md cursor-pointer opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity"
+                >
+                  <Share2 className="w-3.5 h-3.5" />
+                </button>
               </div>
+              <h3 className="font-display text-sm font-bold kafal-text-primary truncate w-full mt-3 group-hover:text-[#FF3B5C] transition-colors">
+                {artist.name}
+              </h3>
+              <p className="text-[11px] kafal-text-muted truncate w-full mt-0.5">
+                {artist.region} · {artistTracks.length} tracks
+              </p>
             </div>
           );
         })}
@@ -1400,7 +1382,7 @@ export const ArtistHub: React.FC<ArtistHubProps> = ({
                 <div
                   key={vid.videoId}
                   onClick={() => onPlayLiveMatch(vid)}
-                  className="flex items-center gap-3 p-2.5 rounded-xl kafal-elevated hover:ring-1 hover:ring-[#F43F5E]/45 transition-all duration-150 active:scale-95 cursor-pointer"
+                  className="flex items-center gap-3 p-2.5 rounded-xl kafal-elevated hover:ring-1 hover:ring-[#FF3B5C]/45 transition-all duration-150 active:scale-95 cursor-pointer"
                 >
                   <TrackArtwork
                     videoId={vid.videoId}

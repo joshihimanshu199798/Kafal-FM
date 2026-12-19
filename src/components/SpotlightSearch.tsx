@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Search,
   X,
@@ -15,7 +15,7 @@ import {
   Music,
   ShieldCheck,
 } from 'lucide-react';
-import { QUICK_PHONETIC_CHIPS, Track } from '../data/tracks';
+import { LanguageId, QUICK_PHONETIC_CHIPS, Track } from '../data/tracks';
 import {
   GlobalFreeTrackMatch,
   LiveYouTubeMatch,
@@ -33,6 +33,7 @@ interface SpotlightSearchProps {
   searchQuery: string;
   onSearchChange: (q: string) => void;
   localMatches: SmartSearchMatch[];
+  selectedLanguages?: LanguageId[];
   onPlayLiveMatch: (item: LiveYouTubeMatch) => void;
   onSaveLiveMatch: (item: LiveYouTubeMatch) => void;
   onPlayGlobalFreeMatch: (item: GlobalFreeTrackMatch) => void;
@@ -50,6 +51,7 @@ export const SpotlightSearch: React.FC<SpotlightSearchProps> = ({
   searchQuery,
   onSearchChange,
   localMatches,
+  selectedLanguages = [],
   onPlayLiveMatch,
   onSaveLiveMatch,
   onPlayGlobalFreeMatch,
@@ -72,9 +74,15 @@ export const SpotlightSearch: React.FC<SpotlightSearchProps> = ({
   const [voiceLang, setVoiceLang] = useState<'hi-IN' | 'en-IN'>('hi-IN');
 
   const trimmedQuery = searchQuery.trim();
+  const localMatchesRef = useRef<SmartSearchMatch[]>(localMatches);
+  localMatchesRef.current = localMatches;
+  const requestSeqRef = useRef(0);
 
-  // Trigger 4-Tier Live YouTube Search + Global Copyright-Free Audio Search + JSONP Autocomplete
+  // Trigger 250ms debounced 4-Tier Live YouTube + Global Copyright-Free + JSONP search
+  // while cancelling any stale in-flight network queries immediately on fast typing.
   useEffect(() => {
+    const seq = ++requestSeqRef.current;
+
     if (!trimmedQuery || trimmedQuery.length < 2) {
       setLiveMatches([]);
       setGlobalFreeMatches([]);
@@ -84,43 +92,65 @@ export const SpotlightSearch: React.FC<SpotlightSearchProps> = ({
       return;
     }
 
+    const controller = new AbortController();
     let cancelled = false;
+
+    // Clear outdated network results immediately so fast typing never flashes stale hits
+    setLiveMatches([]);
+    setGlobalFreeMatches([]);
+    setJsonpSuggestions([]);
     setLoadingLive(true);
     setLoadingGlobalFree(true);
 
     const debounceTimer = window.setTimeout(() => {
-      searchLiveYouTubeMatches(trimmedQuery, localMatches)
+      if (cancelled || controller.signal.aborted || requestSeqRef.current !== seq) {
+        return;
+      }
+
+      searchLiveYouTubeMatches(
+        trimmedQuery,
+        localMatchesRef.current,
+        selectedLanguages,
+        controller.signal
+      )
         .then((items) => {
-          if (!cancelled) {
+          if (!cancelled && !controller.signal.aborted && requestSeqRef.current === seq) {
             setLiveMatches(items);
             setLoadingLive(false);
           }
         })
         .catch(() => {
-          if (!cancelled) setLoadingLive(false);
+          if (!cancelled && !controller.signal.aborted && requestSeqRef.current === seq) {
+            setLoadingLive(false);
+          }
         });
 
-      searchGlobalCopyrightFreeMusic(trimmedQuery)
+      searchGlobalCopyrightFreeMusic(trimmedQuery, controller.signal)
         .then((items) => {
-          if (!cancelled) {
+          if (!cancelled && !controller.signal.aborted && requestSeqRef.current === seq) {
             setGlobalFreeMatches(items);
             setLoadingGlobalFree(false);
           }
         })
         .catch(() => {
-          if (!cancelled) setLoadingGlobalFree(false);
+          if (!cancelled && !controller.signal.aborted && requestSeqRef.current === seq) {
+            setLoadingGlobalFree(false);
+          }
         });
 
-      fetchYouTubeJsonpSuggestions(trimmedQuery).then((suggs) => {
-        if (!cancelled) setJsonpSuggestions(suggs);
+      fetchYouTubeJsonpSuggestions(trimmedQuery, controller.signal).then((suggs) => {
+        if (!cancelled && !controller.signal.aborted && requestSeqRef.current === seq) {
+          setJsonpSuggestions(suggs);
+        }
       });
-    }, 200);
+    }, 250);
 
     return () => {
       cancelled = true;
+      controller.abort();
       window.clearTimeout(debounceTimer);
     };
-  }, [trimmedQuery, localMatches]);
+  }, [trimmedQuery, selectedLanguages]);
 
   // Web Speech API Voice Search (en-IN / hi-IN)
   const handleStartVoiceSearch = () => {
@@ -176,8 +206,8 @@ export const SpotlightSearch: React.FC<SpotlightSearchProps> = ({
           type="text"
           value={searchQuery}
           onChange={(e) => onSearchChange(e.target.value)}
-          placeholder="Search Pahadi songs, artists, Devanagari, or open audio..."
-          className="w-full pl-11 pr-28 py-3 rounded-full kafal-card text-sm kafal-text-primary placeholder:kafal-text-muted focus:outline-none focus:ring-2 focus:ring-[#F43F5E]/60 transition-all"
+          placeholder="Search songs, artists, or copyright-free audio..."
+          className="w-full pl-11 pr-28 py-3 rounded-full kafal-card text-sm kafal-text-primary placeholder:kafal-text-muted focus:outline-none focus:ring-2 focus:ring-[var(--accent-primary)]/60 transition-all"
         />
 
         <div className="absolute right-2 flex items-center gap-1.5">
@@ -259,7 +289,7 @@ export const SpotlightSearch: React.FC<SpotlightSearchProps> = ({
               key={sugg}
               type="button"
               onClick={() => onSearchChange(sugg)}
-              className="px-2.5 py-0.5 rounded-full kafal-elevated text-xs kafal-text-primary whitespace-nowrap hover:ring-1 hover:ring-[#F43F5E]/50 transition-all duration-150 active:scale-95 cursor-pointer shrink-0"
+              className="px-2.5 py-0.5 rounded-full kafal-elevated text-xs kafal-text-primary whitespace-nowrap hover:ring-1 hover:ring-[#FF3B5C]/50 transition-all duration-150 active:scale-95 cursor-pointer shrink-0"
             >
               {sugg}
             </button>
@@ -465,7 +495,7 @@ export const SpotlightSearch: React.FC<SpotlightSearchProps> = ({
                         key={item.videoId}
                         className={`flex items-center gap-3 p-2.5 rounded-xl transition-all animate-fade-in-up ${
                           isTopMatch
-                            ? 'kafal-elevated ring-1 ring-[#F43F5E]/60 md:col-span-2'
+                            ? 'kafal-elevated ring-1 ring-[#FF3B5C]/60 md:col-span-2'
                             : 'kafal-elevated'
                         }`}
                       >

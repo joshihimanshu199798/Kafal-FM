@@ -1,219 +1,81 @@
 @import "tailwindcss";
 
-@custom-variant dark (&:where(.dark, .dark *, [data-theme="nanda-devi-dark"], [data-theme="nanda-devi-dark"] *));
+@custom-variant dark (&:where(.dark, .dark *, [data-theme="obsidian"], [data-theme="obsidian"] *));
 
 /* ==========================================================================
-   KAFAL FM (काफल) — MULTI-THEME DESIGN TOKEN SYSTEM
-   Palettes (data-style):
-     0) rnd_82517_dark_light — Vesper Slate (Light) [Default Active Theme]
-     1) alpine-teal          — Alpine Snow & Himalayan Teal
-     2) slate-saffron        — Himalayan Slate & Saffron
-     3) glacier-copper       — Nanda Devi Glacier & Copper
-     4) botanical-sage       — Botanical Sage & Clay
-   Modes (data-theme):
-     - nanda-devi-light (Light)
-     - nanda-devi-dark  (Dark + .dark)
+   KAFAL FM (काफल) — WHITE & OBSIDIAN PULSE DESIGN SYSTEM
+   Two cohesive themes sharing the signature #FF3B5C coral-crimson accent:
+     - White (Light) : #FFFFFF canvas · #F7F7F8 surfaces · #09090B text
+     - Obsidian Pulse (Dark) : #09090B canvas · #141417 surfaces · #FFFFFF text
    ========================================================================== */
 
-/* 0. Alpine Snow & Nanda Devi Glacier / Copper (Default Light) */
 :root,
-[data-theme="nanda-devi-light"],
-[data-theme="nanda-devi-light"][data-style="glacier-copper"] {
+html,
+[data-theme="white"] {
   color-scheme: light;
-  --bg-canvas: #F3F7FA;
-  --bg-card: #FFFFFF;
-  --bg-surface: #FFFFFF;
-  --bg-elevated: #E7F0F5;
-  --bg-active-card: #DCEEF8;
-  --text-primary: #0D1B24;
-  --text-secondary: #415868;
-  --text-muted: #5A7385;
-  --accent-primary: #0284C7;
-  --accent-secondary: #C2592B;
-  --accent-warm: #C2592B;
-  --accent-highlight: #C2592B;
-  --accent-sync-fg: #0284C7;
-  --border-hairline: rgba(13, 27, 36, 0.08);
-  --border-ink: rgba(13, 27, 36, 0.15);
-  --card-shadow: 0 8px 24px -10px rgba(13, 27, 36, 0.08), 0 1px 2px rgba(13, 27, 36, 0.04);
-  --pill-shadow: 0 4px 12px -4px rgba(2, 132, 199, 0.22);
-  --glass-bg: rgba(243, 247, 250, 0.88);
-  --nav-pill-bg: rgba(255, 255, 255, 0.94);
-  --radius-card: 16px;
-  --pad-card: 14px;
-  --font-body: "DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-display: "Plus Jakarta Sans", "Sora", -apple-system, BlinkMacSystemFont, sans-serif;
-  --heading-tracking: -0.02em;
+  --bg-canvas: #FFFFFF;
+  --bg-card: #F7F7F8;
+  --bg-surface: #F7F7F8;
+  --bg-elevated: #EFEFF1;
+  --bg-active-card: #FFF1F3;
+  --text-primary: #09090B;
+  --text-secondary: #52525B;
+  --text-muted: #71717A;
+  --accent-primary: #FF3B5C;
+  --accent-secondary: #E11D48;
+  --accent-text: #E11D48;
+  --accent-warm: #E11D48;
+  --accent-highlight: #FF3B5C;
+  --accent-sync-fg: #E11D48;
+  --border-hairline: rgba(9, 9, 11, 0.08);
+  --border-ink: rgba(9, 9, 11, 0.14);
+  --card-shadow: 0 10px 28px -12px rgba(9, 9, 11, 0.10);
+  --pill-shadow: 0 8px 22px -6px rgba(255, 59, 92, 0.34);
+  --capsule-shadow: 0 18px 40px -12px rgba(9, 9, 11, 0.14), 0 0 0 1px rgba(9, 9, 11, 0.08);
+  --glass-bg: rgba(255, 255, 255, 0.86);
+  --nav-pill-bg: rgba(255, 255, 255, 0.88);
+  --scrubber-track: rgba(9, 9, 11, 0.14);
+  --feature-pill-bg: rgba(9, 9, 11, 0.05);
+  --feature-pill-border: rgba(9, 9, 11, 0.08);
+  --radius-card: 20px;
+  --pad-card: 16px;
+  --font-body: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-display: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --heading-tracking: -0.025em;
   --motion-snap: 160ms;
-  --dialect-garhwali-bg: #C2592B;
-  --dialect-kumaoni-bg: #0284C7;
-  --dialect-jaunsari-bg: #6366F1;
-  --dialect-all-bg: #0284C7;
+  --dialect-garhwali-bg: #FF3B5C;
+  --dialect-kumaoni-bg: #E11D48;
+  --dialect-jaunsari-bg: #FF3B5C;
+  --dialect-all-bg: #FF3B5C;
 }
 
-/* 0b. Midnight Ridge & Nanda Devi Glacier / Copper (Default Dark) */
-[data-theme="nanda-devi-dark"],
-[data-theme="nanda-devi-dark"][data-style="glacier-copper"],
-.dark {
+.dark,
+[data-theme="obsidian"] {
   color-scheme: dark;
-  --bg-canvas: #0D1318;
-  --bg-card: #151E26;
-  --bg-surface: #151E26;
-  --bg-elevated: #1D2833;
-  --bg-active-card: #193244;
-  --text-primary: #F2F7FA;
-  --text-secondary: #A6BCCB;
-  --text-muted: #849DAE;
-  --accent-primary: #38BDF8;
-  --accent-secondary: #E07A47;
-  --accent-warm: #E07A47;
-  --accent-highlight: #E07A47;
-  --accent-sync-fg: #38BDF8;
-  --border-hairline: rgba(226, 240, 250, 0.09);
-  --border-ink: rgba(226, 240, 250, 0.17);
-  --card-shadow: 0 12px 32px -12px rgba(4, 8, 12, 0.56);
-  --pill-shadow: 0 6px 18px -6px rgba(4, 8, 12, 0.5);
-  --glass-bg: rgba(13, 19, 24, 0.88);
-  --nav-pill-bg: rgba(21, 30, 38, 0.95);
-  --radius-card: 16px;
-  --pad-card: 14px;
-  --font-body: "DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-display: "Plus Jakarta Sans", "Sora", -apple-system, BlinkMacSystemFont, sans-serif;
-  --heading-tracking: -0.02em;
-  --motion-snap: 160ms;
-  --dialect-garhwali-bg: #E07A47;
-  --dialect-kumaoni-bg: #38BDF8;
-  --dialect-jaunsari-bg: #A78BFA;
-  --dialect-all-bg: #38BDF8;
-}
-
-/* 1. Alpine Snow & Himalayan Teal (Light) */
-[data-theme="nanda-devi-light"][data-style="alpine-teal"],
-[data-theme="nanda-devi-light"][data-style="slate-saffron"] {
-  color-scheme: light;
-  --bg-canvas: #F8FAFC;
-  --bg-card: #FFFFFF;
-  --bg-surface: #FFFFFF;
-  --bg-elevated: #EFF4F8;
-  --bg-active-card: #E4F2F5;
-  --text-primary: #0F172A;
-  --text-secondary: #435568;
-  --text-muted: #5C7085;
-  --accent-primary: #0F4C5C;
-  --accent-secondary: #D9601A;
-  --accent-warm: #D9601A;
-  --accent-highlight: #D9601A;
-  --accent-sync-fg: #0D9488;
-  --border-hairline: rgba(15, 23, 42, 0.08);
-  --border-ink: rgba(15, 23, 42, 0.14);
-  --card-shadow: 0 8px 24px -10px rgba(15, 23, 42, 0.08), 0 1px 2px rgba(15, 23, 42, 0.04);
-  --pill-shadow: 0 4px 12px -4px rgba(15, 23, 42, 0.14);
-  --glass-bg: rgba(248, 250, 252, 0.88);
-  --nav-pill-bg: rgba(255, 255, 255, 0.94);
-  --font-body: "DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-display: "Plus Jakarta Sans", "Sora", sans-serif;
-  --heading-tracking: -0.02em;
-  --motion-snap: 160ms;
-  --dialect-garhwali-bg: #C2592B;
-  --dialect-kumaoni-bg: #0F4C5C;
-  --dialect-jaunsari-bg: #6B4E9B;
-  --dialect-all-bg: #0F4C5C;
-}
-
-/* 2. Himalayan Slate & Saffron (Dark — Midnight Ridge Layered Surfaces) */
-[data-theme="nanda-devi-dark"][data-style="slate-saffron"],
-[data-theme="nanda-devi-dark"][data-style="alpine-teal"] {
-  color-scheme: dark;
-  --bg-canvas: #0D1318;
-  --bg-card: #151E26;
-  --bg-surface: #151E26;
-  --bg-elevated: #1D2833;
-  --bg-active-card: #163038;
-  --text-primary: #F2F7FA;
-  --text-secondary: #A4BAC8;
-  --text-muted: #849DAE;
-  --accent-primary: #2EC4B6;
-  --accent-secondary: #E8824A;
-  --accent-warm: #E8824A;
-  --accent-highlight: #E8824A;
-  --accent-sync-fg: #2EC4B6;
-  --border-hairline: rgba(226, 240, 250, 0.09);
-  --border-ink: rgba(226, 240, 250, 0.16);
-  --card-shadow: 0 12px 32px -12px rgba(4, 8, 12, 0.56);
-  --pill-shadow: 0 6px 18px -6px rgba(4, 8, 12, 0.5);
-  --glass-bg: rgba(13, 19, 24, 0.88);
-  --nav-pill-bg: rgba(21, 30, 38, 0.94);
-  --font-body: "DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-display: "Plus Jakarta Sans", "Sora", sans-serif;
-  --heading-tracking: -0.02em;
-  --motion-snap: 160ms;
-  --dialect-garhwali-bg: #E8824A;
-  --dialect-kumaoni-bg: #2EC4B6;
-  --dialect-jaunsari-bg: #A78BFA;
-  --dialect-all-bg: #38BDF8;
-}
-
-/* Subtle Region-Adaptive Accent Tint (blended lightly to preserve WCAG AA contrast) */
-[data-theme="nanda-devi-light"][data-region-tint="on"] {
-  --accent-primary: color-mix(in srgb, #0284C7 76%, var(--region-adaptive-accent, #0284C7) 24%);
-  --bg-active-card: color-mix(in srgb, #DCEEF8 86%, var(--region-adaptive-accent, #0284C7) 14%);
-}
-
-[data-theme="nanda-devi-dark"][data-region-tint="on"] {
-  --accent-primary: color-mix(in srgb, #38BDF8 78%, var(--region-adaptive-accent, #38BDF8) 22%);
-  --bg-active-card: color-mix(in srgb, #193244 84%, var(--region-adaptive-accent, #38BDF8) 16%);
-}
-
-/* 4. Botanical Sage & Clay (Light) */
-[data-theme="nanda-devi-light"][data-style="botanical-sage"] {
-  --bg-canvas: #F6F8F5;
-  --bg-card: #FFFFFF;
-  --bg-surface: #FFFFFF;
-  --bg-elevated: #EBEFE9;
-  --bg-active-card: #E3EEE7;
-  --text-primary: #141F18;
-  --text-secondary: #44564B;
-  --text-muted: #5C7063;
-  --accent-primary: #2D5A43;
-  --accent-secondary: #C85A32;
-  --accent-warm: #C85A32;
-  --accent-highlight: #C85A32;
-  --accent-sync-fg: #2D5A43;
-  --border-hairline: rgba(20, 31, 24, 0.08);
-  --border-ink: rgba(20, 31, 24, 0.14);
-  --card-shadow: 0 8px 24px -10px rgba(45, 90, 67, 0.1), 0 1px 2px rgba(20, 31, 24, 0.04);
-  --pill-shadow: 0 4px 12px -4px rgba(45, 90, 67, 0.18);
-  --glass-bg: rgba(246, 248, 245, 0.88);
-  --nav-pill-bg: rgba(255, 255, 255, 0.94);
-  --dialect-garhwali-bg: #C85A32;
-  --dialect-kumaoni-bg: #2D5A43;
-  --dialect-jaunsari-bg: #7C5C9C;
-  --dialect-all-bg: #2D5A43;
-}
-
-/* 4b. Botanical Sage & Clay (Dark) */
-[data-theme="nanda-devi-dark"][data-style="botanical-sage"] {
-  --bg-canvas: #0E1511;
-  --bg-card: #16201A;
-  --bg-surface: #16201A;
-  --bg-elevated: #1E2C23;
-  --bg-active-card: #1E3327;
-  --text-primary: #F2F7F3;
-  --text-secondary: #A6BAA9;
-  --text-muted: #849B8A;
-  --accent-primary: #52B788;
-  --accent-secondary: #E27850;
-  --accent-warm: #E27850;
-  --accent-highlight: #E27850;
-  --accent-sync-fg: #52B788;
-  --border-hairline: rgba(242, 247, 243, 0.09);
-  --border-ink: rgba(242, 247, 243, 0.16);
-  --glass-bg: rgba(14, 21, 17, 0.88);
-  --nav-pill-bg: rgba(22, 32, 26, 0.94);
-  --dialect-garhwali-bg: #E27850;
-  --dialect-kumaoni-bg: #52B788;
-  --dialect-jaunsari-bg: #C084FC;
-  --dialect-all-bg: #52B788;
+  --bg-canvas: #09090B;
+  --bg-card: #141417;
+  --bg-surface: #141417;
+  --bg-elevated: #1C1C21;
+  --bg-active-card: #1E1518;
+  --text-primary: #FFFFFF;
+  --text-secondary: #A1A1AA;
+  --text-muted: #71717A;
+  --accent-primary: #FF3B5C;
+  --accent-secondary: #FF6B81;
+  --accent-text: #FF5C78;
+  --accent-warm: #FF3B5C;
+  --accent-highlight: #FF3B5C;
+  --accent-sync-fg: #FF3B5C;
+  --border-hairline: rgba(255, 255, 255, 0.06);
+  --border-ink: rgba(255, 255, 255, 0.12);
+  --card-shadow: 0 12px 32px -12px rgba(0, 0, 0, 0.65);
+  --pill-shadow: 0 8px 22px -6px rgba(255, 59, 92, 0.36);
+  --capsule-shadow: 0 20px 44px -12px rgba(0, 0, 0, 0.8), 0 0 0 1px rgba(255, 255, 255, 0.06);
+  --glass-bg: rgba(9, 9, 11, 0.82);
+  --nav-pill-bg: rgba(9, 9, 11, 0.80);
+  --scrubber-track: rgba(255, 255, 255, 0.16);
+  --feature-pill-bg: rgba(255, 255, 255, 0.06);
+  --feature-pill-border: rgba(255, 255, 255, 0.08);
 }
 
 /* ==========================================================================
@@ -222,27 +84,29 @@
 html {
   scroll-behavior: smooth;
   -webkit-tap-highlight-color: transparent;
+  background-color: var(--bg-canvas);
 }
 
 body {
-  font-family: var(--font-body, "DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+  font-family: var(--font-body);
   font-size: 14px;
-  line-height: 1.35;
-  letter-spacing: 0px;
+  line-height: 1.45;
+  letter-spacing: 0.005em;
   background-color: var(--bg-canvas);
   color: var(--text-primary);
-  transition: background-color var(--motion-snap, 160ms) ease, color var(--motion-snap, 160ms) ease;
+  overflow-x: hidden;
+  transition: background-color 180ms ease, color 180ms ease;
 }
 
 .font-display {
-  font-family: var(--font-display, "Sora", "DM Sans", sans-serif);
-  letter-spacing: var(--heading-tracking, 0px);
+  font-family: var(--font-display);
+  letter-spacing: var(--heading-tracking);
   font-weight: 700;
-  line-height: 1.35;
+  line-height: 1.25;
 }
 
 .font-devanagari {
-  font-family: "Noto Sans Devanagari", "DM Sans", sans-serif;
+  font-family: "Noto Sans Devanagari", "Plus Jakarta Sans", sans-serif;
 }
 
 .kafal-tabular {
@@ -256,26 +120,12 @@ body {
 .kafal-card {
   background-color: var(--bg-card);
   border: 1px solid var(--border-hairline);
-  box-shadow: var(--card-shadow);
-  transition: background-color var(--motion-snap, 160ms) ease, border-color var(--motion-snap, 160ms) ease, box-shadow var(--motion-snap, 160ms) ease;
-}
-
-/* Vesper Slate SOFT_NEUMORPHIC + 12px radius + HARD_SNAP precision overrides */
-[data-style="rnd_82517_dark_light"] .kafal-card,
-[data-style="rnd_82517_dark_light"] .kafal-card-active {
-  border-radius: var(--radius-card, 12px);
-  border: 1px solid var(--border-hairline);
-}
-
-[data-style="rnd_82517_dark_light"] .kafal-tactile,
-[data-style="rnd_82517_dark_light"] .kafal-press {
-  transition: transform 60ms linear, background-color 60ms linear, color 60ms linear, border-color 60ms linear;
+  transition: background-color var(--motion-snap) ease, border-color var(--motion-snap) ease;
 }
 
 .kafal-card-active {
   background-color: var(--bg-active-card);
-  border: 1px solid var(--accent-primary);
-  box-shadow: var(--card-shadow);
+  border: 1px solid rgba(255, 59, 92, 0.45);
 }
 
 .kafal-elevated {
@@ -287,37 +137,35 @@ body {
   background-color: var(--bg-surface);
 }
 
-.kafal-safe-header {
-  padding-top: max(env(safe-area-inset-top, 0px), 28px);
+/* Frosted Glass Bar Surface */
+.kafal-glass {
+  background-color: var(--glass-bg);
+  backdrop-filter: blur(24px) saturate(160%);
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
 }
 
-@media (min-width: 1024px) and (pointer: fine) {
-  .kafal-safe-header {
-    padding-top: env(safe-area-inset-top, 0px);
-  }
+.kafal-island-capsule,
+.kafal-nav-pill {
+  background-color: var(--nav-pill-bg);
+  border: 1px solid var(--border-hairline);
+  backdrop-filter: blur(24px) saturate(160%);
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
+}
+
+.kafal-safe-header {
+  padding-top: max(env(safe-area-inset-top, 0px), 12px);
 }
 
 .kafal-bottom-dock {
-  background-color: var(--bg-surface);
+  background-color: var(--glass-bg);
+  backdrop-filter: blur(24px) saturate(160%);
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
+  border-top: 1px solid var(--border-hairline);
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
 .kafal-main-clearance {
-  padding-bottom: calc(10.5rem + env(safe-area-inset-bottom, 0px));
-}
-
-.kafal-glass {
-  background-color: var(--glass-bg);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
-}
-
-.kafal-nav-pill {
-  background-color: var(--nav-pill-bg, var(--bg-card));
-  border: 1px solid var(--border-hairline);
-  box-shadow: var(--card-shadow);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
+  padding-bottom: calc(9.5rem + env(safe-area-inset-bottom, 0px));
 }
 
 .kafal-hairline {
@@ -338,7 +186,7 @@ body {
 
 .kafal-tactile {
   border: 1px solid var(--border-hairline);
-  transition: transform 100ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+  transition: transform 120ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms ease, border-color 140ms ease;
 }
 
 .kafal-tactile:active,
@@ -347,7 +195,7 @@ body {
 }
 
 .kafal-press {
-  transition: transform 100ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms ease, color 140ms ease, opacity 140ms ease;
+  transition: transform 120ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms ease, color 140ms ease, opacity 140ms ease;
 }
 
 .kafal-text-primary {
@@ -363,106 +211,64 @@ body {
 }
 
 .kafal-accent-text {
-  color: var(--accent-primary);
+  color: var(--accent-text);
 }
 
 .kafal-secondary-text,
-.kafal-accent-copper-text {
-  color: var(--accent-secondary);
+.kafal-accent-copper-text,
+.kafal-warm-text,
+.kafal-highlight-text {
+  color: var(--accent-text);
 }
 
-.kafal-warm-text {
-  color: var(--accent-warm, var(--accent-highlight));
-}
-
-.kafal-accent-bg {
+.kafal-accent-bg,
+.kafal-btn-primary,
+.kafal-highlight-bg {
   background-color: var(--accent-primary);
-  color: #ffffff;
-}
-
-[data-theme="nanda-devi-dark"] .kafal-accent-bg {
-  color: #0d1318;
+  color: #FFFFFF;
 }
 
 .kafal-btn-primary {
-  background-color: var(--accent-primary);
-  color: #ffffff;
   box-shadow: var(--pill-shadow);
 }
 
-[data-theme="nanda-devi-dark"] .kafal-btn-primary {
-  color: #0d1318;
-}
-
-.kafal-highlight-bg {
-  background-color: var(--accent-highlight);
-  color: #ffffff;
-}
-
-[data-theme="nanda-devi-dark"] .kafal-highlight-bg {
-  color: #0d1318;
-}
-
-.kafal-highlight-text {
-  color: var(--accent-highlight);
-}
-
 .kafal-feature-pill {
-  background-color: var(--bg-elevated);
+  background-color: var(--feature-pill-bg);
   color: var(--text-primary);
-  border: 1px solid var(--border-hairline);
+  border: 1px solid var(--feature-pill-border);
 }
 
 .kafal-sync-pill {
-  background-color: color-mix(in srgb, var(--accent-sync-fg) 14%, var(--bg-card));
-  color: var(--accent-sync-fg);
-  border: 1px solid color-mix(in srgb, var(--accent-sync-fg) 42%, transparent);
+  background-color: rgba(255, 59, 92, 0.12);
+  color: var(--accent-text);
+  border: 1px solid rgba(255, 59, 92, 0.28);
 }
 
 .kafal-sync-dot {
-  background-color: var(--accent-sync-fg);
+  background-color: var(--accent-primary);
 }
 
 .kafal-amber-pill {
-  background-color: color-mix(in srgb, var(--accent-secondary) 14%, var(--bg-card));
-  color: var(--accent-secondary);
-  border: 1px solid color-mix(in srgb, var(--accent-secondary) 42%, transparent);
+  background-color: rgba(255, 59, 92, 0.10);
+  color: var(--accent-text);
+  border: 1px solid rgba(255, 59, 92, 0.24);
 }
 
 .kafal-tab-active {
-  background-color: var(--bg-elevated);
-  color: var(--accent-primary);
-  border: 1px solid var(--border-hairline);
+  background-color: rgba(255, 59, 92, 0.12);
+  color: var(--accent-text);
+  border: 1px solid rgba(255, 59, 92, 0.28);
 }
 
 /* ==========================================================================
-   DIALECT BADGES
+   DIALECT LABELS
    ========================================================================== */
-.kafal-dialect-garhwali {
-  background-color: var(--dialect-garhwali-bg);
-  color: #ffffff;
-}
-
-.kafal-dialect-kumaoni {
-  background-color: var(--dialect-kumaoni-bg);
-  color: #ffffff;
-}
-
-.kafal-dialect-jaunsari {
-  background-color: var(--dialect-jaunsari-bg);
-  color: #ffffff;
-}
-
+.kafal-dialect-garhwali,
+.kafal-dialect-kumaoni,
+.kafal-dialect-jaunsari,
 .kafal-dialect-all {
-  background-color: var(--dialect-all-bg);
-  color: #ffffff;
-}
-
-[data-theme="nanda-devi-dark"] .kafal-dialect-garhwali,
-[data-theme="nanda-devi-dark"] .kafal-dialect-kumaoni,
-[data-theme="nanda-devi-dark"] .kafal-dialect-jaunsari,
-[data-theme="nanda-devi-dark"] .kafal-dialect-all {
-  color: #0d1318;
+  background-color: rgba(255, 59, 92, 0.14);
+  color: var(--accent-text);
 }
 
 /* ==========================================================================
@@ -470,23 +276,25 @@ body {
    ========================================================================== */
 .kafal-lyric-active {
   color: var(--text-primary);
-  background-color: color-mix(in srgb, var(--accent-primary) 12%, transparent);
-  border-left: 3px solid var(--accent-primary);
+  background-color: rgba(255, 59, 92, 0.10);
+  border-radius: 12px;
 }
 
 .kafal-lyric-active-sub {
-  color: var(--accent-primary);
+  color: var(--accent-text);
 }
 
 .sheet-spring {
   transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1), opacity 240ms ease;
 }
 
-.no-scrollbar::-webkit-scrollbar {
+.no-scrollbar::-webkit-scrollbar,
+.scrollbar-none::-webkit-scrollbar {
   display: none;
 }
 
-.no-scrollbar {
+.no-scrollbar,
+.scrollbar-none {
   -ms-overflow-style: none;
   scrollbar-width: none;
 }
@@ -501,9 +309,9 @@ input[type="range"].kafal-range {
 
 input[type="range"].kafal-scrubber::-webkit-slider-runnable-track,
 input[type="range"].kafal-range::-webkit-slider-runnable-track {
-  height: 5px;
+  height: 4px;
   border-radius: 9999px;
-  background: color-mix(in srgb, var(--text-muted) 24%, transparent);
+  background: var(--scrubber-track);
 }
 
 input[type="range"].kafal-scrubber::-webkit-slider-thumb,
@@ -513,14 +321,14 @@ input[type="range"].kafal-range::-webkit-slider-thumb {
   width: 14px;
   height: 14px;
   border-radius: 9999px;
-  background: var(--accent-primary);
-  border: 2px solid var(--bg-card);
-  margin-top: -4.5px;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+  background: #FF3B5C;
+  border: 2px solid #FFFFFF;
+  margin-top: -5px;
+  box-shadow: 0 2px 8px rgba(255, 59, 92, 0.5);
 }
 
 /* ==========================================================================
-   ANIMATIONS — PLAYLIST ENTRANCE, EQUALIZER, HEART POP, FLOATING ORB
+   ANIMATIONS — ENTRANCE, EQUALIZER, HEART POP, AMBIENT GLOW
    ========================================================================== */
 @keyframes kafalFadeInUp {
   from {
@@ -535,7 +343,7 @@ input[type="range"].kafal-range::-webkit-slider-thumb {
 
 .animate-fade-in-up,
 .animate-fade-slide-up {
-  animation: kafalFadeInUp 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: kafalFadeInUp 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 @keyframes kafalPlaylistRowEnter {
@@ -550,56 +358,34 @@ input[type="range"].kafal-range::-webkit-slider-thumb {
 }
 
 .animate-playlist-row-enter {
-  animation: kafalPlaylistRowEnter 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: kafalPlaylistRowEnter 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 @keyframes kafalHeartPop {
-  0% {
-    transform: scale(1);
-  }
-  35% {
-    transform: scale(1.34);
-  }
-  65% {
-    transform: scale(0.92);
-  }
-  100% {
-    transform: scale(1);
-  }
+  0% { transform: scale(1); }
+  35% { transform: scale(1.32); }
+  65% { transform: scale(0.92); }
+  100% { transform: scale(1); }
 }
 
 .animate-heart-pop {
-  animation: kafalHeartPop 340ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: kafalHeartPop 320ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/* Track row equalizer bars */
 .kafal-eq-bar {
   background-color: var(--accent-primary);
   transform-origin: bottom center;
 }
 
 @keyframes kafalEqSimple {
-  0%, 100% {
-    transform: scaleY(0.28);
-  }
-  50% {
-    transform: scaleY(1);
-  }
+  0%, 100% { transform: scaleY(0.28); }
+  50% { transform: scaleY(1); }
 }
 
-.animate-eq-1 {
-  animation: kafalEqSimple 0.62s ease-in-out infinite;
-}
+.animate-eq-1 { animation: kafalEqSimple 0.62s ease-in-out infinite; }
+.animate-eq-2 { animation: kafalEqSimple 0.52s ease-in-out 0.14s infinite; }
+.animate-eq-3 { animation: kafalEqSimple 0.72s ease-in-out 0.26s infinite; }
 
-.animate-eq-2 {
-  animation: kafalEqSimple 0.52s ease-in-out 0.14s infinite;
-}
-
-.animate-eq-3 {
-  animation: kafalEqSimple 0.72s ease-in-out 0.26s infinite;
-}
-
-/* Synchronized 4-bar AnimatedEqualizerIcon */
 .kafal-eq-icon-bar {
   transform-origin: bottom center;
   transition: transform 200ms ease;
@@ -610,59 +396,35 @@ input[type="range"].kafal-range::-webkit-slider-thumb {
   40% { transform: scaleY(0.96); }
   70% { transform: scaleY(0.45); }
 }
-
 @keyframes kafalEqWaveB {
   0%, 100% { transform: scaleY(0.55); }
   30% { transform: scaleY(0.25); }
   65% { transform: scaleY(1); }
 }
-
 @keyframes kafalEqWaveC {
   0%, 100% { transform: scaleY(0.82); }
   45% { transform: scaleY(0.3); }
   80% { transform: scaleY(0.92); }
 }
-
 @keyframes kafalEqWaveD {
   0%, 100% { transform: scaleY(0.35); }
   50% { transform: scaleY(0.88); }
   85% { transform: scaleY(0.42); }
 }
 
-.kafal-eq-playing .kafal-eq-wave-1 {
-  animation: kafalEqWaveA calc(0.78s * var(--eq-tempo, 1)) ease-in-out infinite;
-}
+.kafal-eq-playing .kafal-eq-wave-1 { animation: kafalEqWaveA calc(0.78s * var(--eq-tempo, 1)) ease-in-out infinite; }
+.kafal-eq-playing .kafal-eq-wave-2 { animation: kafalEqWaveB calc(0.66s * var(--eq-tempo, 1)) ease-in-out infinite; }
+.kafal-eq-playing .kafal-eq-wave-3 { animation: kafalEqWaveC calc(0.84s * var(--eq-tempo, 1)) ease-in-out infinite; }
+.kafal-eq-playing .kafal-eq-wave-4 { animation: kafalEqWaveD calc(0.72s * var(--eq-tempo, 1)) ease-in-out infinite; }
 
-.kafal-eq-playing .kafal-eq-wave-2 {
-  animation: kafalEqWaveB calc(0.66s * var(--eq-tempo, 1)) ease-in-out infinite;
-}
-
-.kafal-eq-playing .kafal-eq-wave-3 {
-  animation: kafalEqWaveC calc(0.84s * var(--eq-tempo, 1)) ease-in-out infinite;
-}
-
-.kafal-eq-playing .kafal-eq-wave-4 {
-  animation: kafalEqWaveD calc(0.72s * var(--eq-tempo, 1)) ease-in-out infinite;
-}
-
-.kafal-eq-paused .kafal-eq-wave-1 { transform: scaleY(0.22); }
-.kafal-eq-paused .kafal-eq-wave-2 { transform: scaleY(0.22); }
-.kafal-eq-paused .kafal-eq-wave-3 { transform: scaleY(0.22); }
+.kafal-eq-paused .kafal-eq-wave-1,
+.kafal-eq-paused .kafal-eq-wave-2,
+.kafal-eq-paused .kafal-eq-wave-3,
 .kafal-eq-paused .kafal-eq-wave-4 { transform: scaleY(0.22); }
 
 @keyframes kafalEqPulseRing {
-  0% {
-    transform: scale(0.95);
-    opacity: 0.65;
-  }
-  70% {
-    transform: scale(1.18);
-    opacity: 0;
-  }
-  100% {
-    transform: scale(1.18);
-    opacity: 0;
-  }
+  0% { transform: scale(0.95); opacity: 0.65; }
+  70%, 100% { transform: scale(1.18); opacity: 0; }
 }
 
 .kafal-eq-pulse-ring {
@@ -670,16 +432,49 @@ input[type="range"].kafal-range::-webkit-slider-thumb {
 }
 
 @keyframes kafalOrbSpin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
 }
 
-.kafal-orb-spin {
-  animation: kafalOrbSpin 14s linear infinite;
+.kafal-orb-spin { animation: kafalOrbSpin 14s linear infinite; }
+.kafal-orb-spin-paused { animation: kafalOrbSpin 14s linear infinite; animation-play-state: paused; }
+
+/* Ambient Dynamic Glow (GPU-composited only) */
+@keyframes kafalAmbientDriftA {
+  0%, 100% { transform: translate3d(-6%, -4%, 0) scale(1); opacity: 0.88; }
+  33% { transform: translate3d(8%, 6%, 0) scale(1.12); opacity: 1; }
+  66% { transform: translate3d(-4%, 9%, 0) scale(0.96); opacity: 0.8; }
+}
+@keyframes kafalAmbientDriftB {
+  0%, 100% { transform: translate3d(7%, 4%, 0) scale(1.04); opacity: 0.82; }
+  40% { transform: translate3d(-9%, -5%, 0) scale(0.92); opacity: 0.94; }
+  75% { transform: translate3d(4%, -8%, 0) scale(1.1); opacity: 0.85; }
+}
+@keyframes kafalAmbientDriftC {
+  0%, 100% { transform: translate3d(0%, 5%, 0) scale(0.98); opacity: 0.68; }
+  50% { transform: translate3d(-7%, -6%, 0) scale(1.14); opacity: 0.9; }
+}
+@keyframes kafalCoverHaloPulse {
+  0%, 100% { transform: scale(0.98) translate3d(0, 0, 0); opacity: 0.78; }
+  50% { transform: scale(1.08) translate3d(0, 0, 0); opacity: 0.98; }
+}
+@keyframes kafalAmbientRingSpin {
+  from { transform: rotate(0deg) scale(1.02); }
+  to { transform: rotate(360deg) scale(1.02); }
+}
+
+.kafal-ambient-orb-a { animation: kafalAmbientDriftA calc(15s * var(--ambient-tempo, 1)) ease-in-out infinite; will-change: transform, opacity; }
+.kafal-ambient-orb-b { animation: kafalAmbientDriftB calc(19s * var(--ambient-tempo, 1)) ease-in-out infinite; will-change: transform, opacity; }
+.kafal-ambient-orb-c { animation: kafalAmbientDriftC calc(23s * var(--ambient-tempo, 1)) ease-in-out infinite; will-change: transform, opacity; }
+.kafal-cover-halo-pulse { animation: kafalCoverHaloPulse calc(5.2s * var(--ambient-tempo, 1)) ease-in-out infinite; will-change: transform, opacity; }
+.kafal-ambient-ring-spin { animation: kafalAmbientRingSpin calc(22s * var(--ambient-tempo, 1)) linear infinite; will-change: transform; }
+
+.kafal-ambient-paused .kafal-ambient-orb-a,
+.kafal-ambient-paused .kafal-ambient-orb-b,
+.kafal-ambient-paused .kafal-ambient-orb-c,
+.kafal-ambient-paused .kafal-cover-halo-pulse,
+.kafal-ambient-paused .kafal-ambient-ring-spin {
+  animation-play-state: paused !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -692,7 +487,13 @@ input[type="range"].kafal-range::-webkit-slider-thumb {
   .animate-eq-3,
   .kafal-eq-playing .kafal-eq-icon-bar,
   .kafal-orb-spin,
-  .kafal-eq-pulse-ring {
+  .kafal-orb-spin-paused,
+  .kafal-eq-pulse-ring,
+  .kafal-ambient-orb-a,
+  .kafal-ambient-orb-b,
+  .kafal-ambient-orb-c,
+  .kafal-cover-halo-pulse,
+  .kafal-ambient-ring-spin {
     animation: none !important;
   }
 }

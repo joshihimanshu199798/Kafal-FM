@@ -11,12 +11,24 @@ export type TrackLicenseType =
   | 'CC-BY-NC'
   | 'Artist-Approved'
   | 'YouTube-Stream';
+export type DiscoveryMood =
+  | 'Trending'
+  | 'Night Drive'
+  | 'Chill & Soul'
+  | 'Workout & Hype'
+  | 'Romantic'
+  | 'Focus';
+
+export type TrackEnergy = 'low' | 'medium' | 'high';
+export type AlbumKind = 'Album' | 'EP' | 'Single';
+
 export type MoodType =
   | 'wedding'
   | 'khuded'
   | 'roadtrip'
   | 'jagar'
-  | 'cassette-90s';
+  | 'cassette-90s'
+  | DiscoveryMood;
 
 export type RadioStationId = string;
 
@@ -258,7 +270,7 @@ export const ARTISTS: ArtistProfile[] = [
     region: 'Garhwali',
     roleTitle: 'Melodic Voice of Garhwali Romantics & Ballads',
     bio: 'Celebrated for emotive vocal renditions and evergreen duet hits that captured the hearts of generations across Uttarakhand.',
-    photoVideoId: 'nKjE_RgNipY',
+    photoVideoId: '',
     monogram: 'GS',
     searchKeywords: ['Girish Sundriyal'],
   },
@@ -338,7 +350,11 @@ export interface Track {
   artistId: string;
   albumId: string;
   albumTitle: string;
+  album?: string;
+  albumType?: AlbumKind;
+  trackNumber?: number;
   releaseYear: string;
+  releaseYearNumber?: number;
   releaseDate?: string;
   publishedAt?: number;
   releaseDateTag?: string;
@@ -365,7 +381,12 @@ export interface Track {
   sourceUrl?: string;
   thumbnailUrl?: string;
   durationSeconds: number;
+  subgenre?: string;
   moods: MoodType[];
+  discoveryMoods?: DiscoveryMood[];
+  energy?: TrackEnergy;
+  isTrending?: boolean;
+  similarArtists?: string[];
   culturalNote: string;
   lyrics: {
     devanagari: string[];
@@ -552,7 +573,7 @@ function createRichTrack(params: {
     allowOffline: params.allowOffline ?? false,
     credits: {
       leadSingers: params.artist,
-      coSingers: 'Uttarakhand Folk Ensemble',
+      coSingers: '',
       lyricist: 'Traditional & Original Pahadi Verse',
       composer: params.artist,
       arranger: 'Uttarakhand Studio Collective',

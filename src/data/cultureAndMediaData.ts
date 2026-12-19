@@ -737,7 +737,7 @@ Chapters:
     devanagariTitle: 'जौनसार-बावर की धरोहर: महासू देवता, हारुल व बिस्सू मेला',
     host: 'Devbhoomi Dialogue',
     channelName: 'Devbhoomi Dialogue',
-    guest: 'Jaunsar-Bawar Cultural Ensemble',
+    guest: 'Jaunsar-Bawar Folk Artists',
     category: 'Folklore / Jagar',
     region: 'Jaunsari',
     durationText: '29:15',

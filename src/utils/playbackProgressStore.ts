@@ -14,13 +14,20 @@ let snapshot: PlaybackProgressSnapshot = {
   duration: 240,
 };
 
+let emitScheduled = false;
+
 function emit(): void {
-  listeners.forEach((listener) => {
-    try {
-      listener();
-    } catch {
-      // ignore subscriber errors
-    }
+  if (emitScheduled) return;
+  emitScheduled = true;
+  queueMicrotask(() => {
+    emitScheduled = false;
+    listeners.forEach((listener) => {
+      try {
+        listener();
+      } catch {
+        // ignore subscriber errors
+      }
+    });
   });
 }
 
@@ -77,9 +84,11 @@ export function resetPlaybackProgress(durationSeconds = 240): void {
   emit();
 }
 
-export function usePlaybackProgress(): PlaybackProgressSnapshot {
+const noopSubscribe = (): (() => void) => () => {};
+
+export function usePlaybackProgress(enabled = true): PlaybackProgressSnapshot {
   return useSyncExternalStore(
-    subscribePlaybackProgress,
+    enabled ? subscribePlaybackProgress : noopSubscribe,
     getPlaybackProgressSnapshot,
     getPlaybackProgressSnapshot
   );

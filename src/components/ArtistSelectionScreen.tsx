@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Check, Music2, Search, X } from 'lucide-react';
 import { ArtistProfile } from '../data/tracks';
 import { ARTIST_EXTENDED_META } from '../data/cultureAndMediaData';
@@ -14,6 +14,7 @@ import {
   getLanguageEntry,
   normalizeLanguageId,
 } from '../data/multiLanguageCatalog';
+import { extractCleanYouTubeId } from '../utils/artworkFallback';
 import { ArtistPortraitAvatar } from './ArtistPortraitAvatar';
 
 interface ArtistSelectionScreenProps {
@@ -128,18 +129,68 @@ export const ArtistSelectionScreen: React.FC<ArtistSelectionScreenProps> = ({
     }
   );
 
-  // Sync if scopedIdSet or initialSelectedArtists updates when modal re-opens
+  const initialKey = useMemo(
+    () => (initialSelectedArtists || []).join('|'),
+    [initialSelectedArtists]
+  );
+  const prevInitialKeyRef = useRef<string>(initialKey);
+
+  // Prune out-of-scope IDs if languages change; only re-seed from prop if initialSelectedArtists itself changed
   useEffect(() => {
-    setDraftSelectedIds((prev) => {
-      const validPrev = prev.filter((id) => scopedIdSet.has(id));
-      if (validPrev.length > 0) return validPrev;
-      return Array.from(
-        new Set(
-          (initialSelectedArtists || []).filter((id) => scopedIdSet.has(id))
+    const initialChanged = prevInitialKeyRef.current !== initialKey;
+    prevInitialKeyRef.current = initialKey;
+    if (initialChanged) {
+      setDraftSelectedIds(
+        Array.from(
+          new Set(
+            (initialSelectedArtists || []).filter((id) => scopedIdSet.has(id))
+          )
         )
       );
-    });
-  }, [scopedIdSet, initialSelectedArtists]);
+      return;
+    }
+    setDraftSelectedIds((prev) => prev.filter((id) => scopedIdSet.has(id)));
+  }, [scopedIdSet, initialKey, initialSelectedArtists]);
+
+  // Guarantee unique non-duplicated cover/videoId per artist tile (never recycle the same thumbnail across artists)
+  const uniqueAvatarByArtistId = useMemo(() => {
+    const usedVideoIds = new Set<string>();
+    const usedCoverUrls = new Set<string>();
+    const map = new Map<
+      string,
+      { photoVideoId?: string; coverImageUrl?: string; blockCollision: boolean }
+    >();
+
+    for (const artist of scopedArtists) {
+      const ext =
+        ARTIST_EXTENDED_META[artist.id] || MULTI_LANGUAGE_ARTIST_META[artist.id];
+      const rawCover = (ext?.coverImageUrl || '').trim();
+      const rawVid =
+        extractCleanYouTubeId(artist.photoVideoId) ||
+        extractCleanYouTubeId(rawCover) ||
+        '';
+
+      const vidCollision = rawVid ? usedVideoIds.has(rawVid) : false;
+      const coverCollision = rawCover ? usedCoverUrls.has(rawCover) : false;
+
+      if (vidCollision || coverCollision) {
+        map.set(artist.id, {
+          photoVideoId: '',
+          coverImageUrl: '',
+          blockCollision: true,
+        });
+      } else {
+        if (rawVid) usedVideoIds.add(rawVid);
+        if (rawCover) usedCoverUrls.add(rawCover);
+        map.set(artist.id, {
+          photoVideoId: rawVid || undefined,
+          coverImageUrl: rawCover || undefined,
+          blockCollision: false,
+        });
+      }
+    }
+    return map;
+  }, [scopedArtists]);
 
   useEffect(() => {
     if (
@@ -156,13 +207,15 @@ export const ArtistSelectionScreen: React.FC<ArtistSelectionScreenProps> = ({
   );
 
   const handleToggleArtist = (artistId: string) => {
-    setDraftSelectedIds((prev) => {
-      if (prev.includes(artistId)) {
-        return prev.filter((id) => id !== artistId);
-      }
+    const alreadySelected = draftSelectedIds.includes(artistId);
+    if (!alreadySelected) {
       setLastTappedArtistId(artistId);
-      return [...prev, artistId];
-    });
+    }
+    setDraftSelectedIds((prev) =>
+      prev.includes(artistId)
+        ? prev.filter((id) => id !== artistId)
+        : [...prev, artistId]
+    );
   };
 
   // Dynamic same-language similarity bubbling + language filter + search filter
@@ -319,7 +372,7 @@ export const ArtistSelectionScreen: React.FC<ArtistSelectionScreenProps> = ({
                 <span>Languages</span>
               </button>
             ) : (
-              <span className="text-[11px] font-bold uppercase tracking-wider text-[#0F766E] dark:text-[#2DD4BF]">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-[#E11D48] dark:text-[#FF3B5C]">
                 Preferred Artists
               </span>
             )}
@@ -363,7 +416,7 @@ export const ArtistSelectionScreen: React.FC<ArtistSelectionScreenProps> = ({
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search artists..."
               aria-label="Search artists"
-              className="w-full min-h-[44px] pl-10 pr-10 py-2 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-hairline)] text-sm kafal-text-primary placeholder:text-[var(--text-muted)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0F766E] dark:focus-visible:ring-[#2DD4BF]"
+              className="w-full min-h-[44px] pl-10 pr-10 py-2 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-hairline)] text-sm kafal-text-primary placeholder:text-[var(--text-muted)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#FF3B5C]"
             />
             {searchQuery && (
               <button
@@ -391,7 +444,7 @@ export const ArtistSelectionScreen: React.FC<ArtistSelectionScreenProps> = ({
                 onClick={() => setActiveLangFilter('all')}
                 className={`min-h-[36px] px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors kafal-press ${
                   activeLangFilter === 'all'
-                    ? 'bg-[#0F766E] text-white dark:bg-[#2DD4BF] dark:text-[#0C161D] shadow-xs'
+                    ? 'bg-[#FF3B5C] text-white shadow-xs'
                     : 'bg-[var(--bg-elevated)] kafal-text-secondary hover:kafal-text-primary border border-[var(--border-hairline)]'
                 }`}
               >
@@ -412,7 +465,7 @@ export const ArtistSelectionScreen: React.FC<ArtistSelectionScreenProps> = ({
                     }
                     className={`min-h-[36px] px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors kafal-press ${
                       isActive
-                        ? 'bg-[#0F766E] text-white dark:bg-[#2DD4BF] dark:text-[#0C161D] shadow-xs'
+                        ? 'bg-[#FF3B5C] text-white shadow-xs'
                         : 'bg-[var(--bg-elevated)] kafal-text-secondary hover:kafal-text-primary border border-[var(--border-hairline)]'
                     }`}
                   >
@@ -429,7 +482,7 @@ export const ArtistSelectionScreen: React.FC<ArtistSelectionScreenProps> = ({
       <main className="flex-1 w-full max-w-3xl mx-auto px-4 sm:px-6 pt-5 pb-36">
         {displayedArtists.length === 0 ? (
           <div className="kafal-card rounded-3xl p-8 text-center space-y-2.5">
-            <div className="w-12 h-12 rounded-2xl kafal-elevated flex items-center justify-center mx-auto text-[#0F766E] dark:text-[#2DD4BF]">
+            <div className="w-12 h-12 rounded-2xl kafal-elevated flex items-center justify-center mx-auto text-[#E11D48] dark:text-[#FF3B5C]">
               <Music2 className="w-6 h-6" />
             </div>
             <p className="font-display font-bold text-base kafal-text-primary">
@@ -452,28 +505,39 @@ export const ArtistSelectionScreen: React.FC<ArtistSelectionScreenProps> = ({
                   type="button"
                   aria-pressed={isSelected}
                   onClick={() => handleToggleArtist(artist.id)}
-                  className="group flex flex-col items-center text-center gap-2 py-1 px-1 rounded-2xl cursor-pointer kafal-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F766E] dark:focus-visible:ring-[#2DD4BF]"
+                  className="group flex flex-col items-center text-center gap-2 py-1 px-1 rounded-2xl cursor-pointer kafal-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF3B5C]"
                 >
                   <div className="relative">
                     <div
                       className={`rounded-full p-[3px] transition-all duration-200 ${
                         isSelected
-                          ? 'ring-[3px] ring-[#0F766E] dark:ring-[#2DD4BF] bg-[#0F766E]/12 dark:bg-[#2DD4BF]/15 shadow-md'
-                          : 'ring-1 ring-[var(--border-hairline)] group-hover:ring-[#0F766E]/55 dark:group-hover:ring-[#2DD4BF]/55'
+                          ? 'ring-[3px] ring-[#FF3B5C] bg-[#FF3B5C]/12 shadow-md'
+                          : 'ring-1 ring-[var(--border-hairline)] group-hover:ring-[#FF3B5C]/60'
                       }`}
                     >
                       <ArtistPortraitAvatar
-                        artist={artist}
+                        artist={
+                          uniqueAvatarByArtistId.get(artist.id)?.blockCollision
+                            ? { ...artist, photoVideoId: '' }
+                            : artist
+                        }
                         name={artist.name}
+                        photoVideoId={
+                          uniqueAvatarByArtistId.get(artist.id)?.photoVideoId
+                        }
+                        coverImageUrl={
+                          uniqueAvatarByArtistId.get(artist.id)?.coverImageUrl
+                        }
                         sizeClass="w-20 h-20 sm:w-24 sm:h-24"
                         ringClass="ring-0"
+                        loading="lazy"
                       />
                     </div>
 
                     {isSelected && (
                       <span
                         aria-hidden="true"
-                        className="absolute bottom-0.5 right-0.5 w-6 h-6 rounded-full bg-[#0F766E] dark:bg-[#2DD4BF] text-white dark:text-[#0C161D] border-2 border-[var(--bg-canvas)] flex items-center justify-center shadow-sm"
+                        className="absolute bottom-0.5 right-0.5 w-6 h-6 rounded-full bg-[#FF3B5C] text-white border-2 border-[var(--bg-canvas)] flex items-center justify-center shadow-sm"
                       >
                         <Check className="w-3.5 h-3.5 stroke-[3]" />
                       </span>
@@ -484,7 +548,7 @@ export const ArtistSelectionScreen: React.FC<ArtistSelectionScreenProps> = ({
                     <p
                       className={`text-xs sm:text-[13px] font-bold leading-snug line-clamp-2 ${
                         isSelected
-                          ? 'text-[#0F766E] dark:text-[#2DD4BF]'
+                          ? 'text-[#E11D48] dark:text-[#FF3B5C]'
                           : 'kafal-text-primary'
                       }`}
                     >
@@ -522,7 +586,7 @@ export const ArtistSelectionScreen: React.FC<ArtistSelectionScreenProps> = ({
             type="button"
             disabled={!canConfirm}
             onClick={() => onConfirm(draftSelectedIds)}
-            className="w-full sm:w-auto sm:min-w-[230px] min-h-[48px] px-6 py-3 rounded-2xl bg-[#0F766E] hover:bg-[#0d655e] dark:bg-[#2DD4BF] dark:hover:bg-[#22b8a5] text-white dark:text-[#0C161D] text-sm font-bold flex items-center justify-center gap-2 shadow-md transition-all cursor-pointer kafal-press disabled:opacity-45 disabled:cursor-not-allowed disabled:shadow-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F766E] dark:focus-visible:ring-[#2DD4BF] focus-visible:ring-offset-2"
+            className="w-full sm:w-auto sm:min-w-[230px] min-h-[48px] px-6 py-3 rounded-2xl bg-[#FF3B5C] hover:bg-[#e11d48] text-white text-sm font-bold flex items-center justify-center gap-2 shadow-md transition-all cursor-pointer kafal-press disabled:opacity-45 disabled:cursor-not-allowed disabled:shadow-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF3B5C] focus-visible:ring-offset-2"
           >
             <span className="kafal-tabular">
               {variant === 'modal'

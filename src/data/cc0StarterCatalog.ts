@@ -1,6 +1,7 @@
 import { Track } from './tracks';
+import rawStarterCatalog from './cc0StarterCatalog.json';
 
-function makeStarterTrack(params: {
+interface RawStarterEntry {
   id: string;
   title: string;
   artist: string;
@@ -18,7 +19,9 @@ function makeStarterTrack(params: {
   bpm: number;
   culturalNote: string;
   instruments: string[];
-}): Track {
+}
+
+function makeStarterTrack(params: RawStarterEntry): Track {
   return {
     id: params.id,
     title: params.title,
@@ -82,155 +85,9 @@ function makeStarterTrack(params: {
 
 /**
  * Built-in Instant CC0 / Royalty-Free Starter Catalog:
- * Ships locally inside the bundle so copyright-free direct MP3 playback starts
- * instantaneously on cold launch before Audius or Internet Archive fetches return.
+ * Loaded directly from the bundled cc0StarterCatalog.json so copyright-free direct MP3
+ * playback starts instantaneously on cold launch before Audius or Internet Archive fetches return.
  */
-export const CC0_STARTER_TRACKS: Track[] = [
-  makeStarterTrack({
-    id: 'cc0-alpine-morning-acoustic',
-    title: 'Alpine Morning Breeze',
-    artist: 'SoundHelix Collective',
-    albumTitle: 'Glacier Acoustic Sessions',
-    folkForm: 'Acoustic Chill',
-    moods: ['roadtrip'],
-    durationSeconds: 372,
-    audioUrl: 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3',
-    sourceName: 'CC0 Starter Library',
-    sourceUrl: 'https://www.soundhelix.com/',
-    license: 'CC0',
-    licenseUrl: 'https://creativecommons.org/publicdomain/zero/1.0/',
-    releaseYear: '2026',
-    bpm: 98,
-    culturalNote: 'Warm melodic acoustic-electronic progression ideal for morning focus and mountain drives.',
-    instruments: ['Acoustic Guitar', 'Warm Synth', 'Light Percussion'],
-  }),
-  makeStarterTrack({
-    id: 'cc0-cedar-lofi-drift',
-    title: 'Cedar Valley Lo-Fi',
-    artist: 'Kevin MacLeod',
-    albumTitle: 'Creative Commons Chill',
-    folkForm: 'Lo-Fi Study',
-    moods: ['khuded'],
-    durationSeconds: 215,
-    audioUrl: 'https://archive.org/download/Kevin_MacLeod_-_Incompetech_Music_Collection/Vibing%20Over%20Venus.mp3',
-    thumbnailUrl: 'https://archive.org/services/img/Kevin_MacLeod_-_Incompetech_Music_Collection',
-    sourceName: 'Internet Archive CC',
-    sourceUrl: 'https://archive.org/details/Kevin_MacLeod_-_Incompetech_Music_Collection',
-    license: 'CC-BY',
-    licenseUrl: 'https://creativecommons.org/licenses/by/4.0/',
-    releaseYear: '2025',
-    bpm: 84,
-    culturalNote: 'Laid-back Rhodes chords and subtle lo-fi groove built for calm evening listening.',
-    instruments: ['Electric Piano', 'Soft Drums', 'Warm Bass'],
-  }),
-  makeStarterTrack({
-    id: 'cc0-pine-ridge-ambient',
-    title: 'Pine Ridge Drift',
-    artist: 'SoundHelix Collective',
-    albumTitle: 'Glacier Acoustic Sessions',
-    folkForm: 'Ambient Instrumental',
-    moods: ['jagar'],
-    durationSeconds: 425,
-    audioUrl: 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-2.mp3',
-    sourceName: 'CC0 Starter Library',
-    sourceUrl: 'https://www.soundhelix.com/',
-    license: 'CC0',
-    licenseUrl: 'https://creativecommons.org/publicdomain/zero/1.0/',
-    releaseYear: '2026',
-    bpm: 92,
-    culturalNote: 'Spacious melodic layers that pair naturally with quiet study and late-night reading.',
-    instruments: ['Pad Synth', 'Plucked Strings', 'Ambient Pulse'],
-  }),
-  makeStarterTrack({
-    id: 'cc0-himalayan-mist-piano',
-    title: 'Mist Over Deodar',
-    artist: 'Kevin MacLeod',
-    albumTitle: 'Creative Commons Chill',
-    folkForm: 'Acoustic Piano',
-    moods: ['khuded'],
-    durationSeconds: 198,
-    audioUrl: 'https://archive.org/download/Kevin_MacLeod_-_Incompetech_Music_Collection/Gymnopedie%20No%201.mp3',
-    thumbnailUrl: 'https://archive.org/services/img/Kevin_MacLeod_-_Incompetech_Music_Collection',
-    sourceName: 'Internet Archive CC',
-    sourceUrl: 'https://archive.org/details/Kevin_MacLeod_-_Incompetech_Music_Collection',
-    license: 'CC0',
-    licenseUrl: 'https://creativecommons.org/publicdomain/zero/1.0/',
-    releaseYear: '2025',
-    bpm: 74,
-    culturalNote: 'Timeless solo piano meditation in public domain for slow mornings and focus.',
-    instruments: ['Grand Piano'],
-  }),
-  makeStarterTrack({
-    id: 'cc0-copper-sunset-groove',
-    title: 'Copper Sunset Groove',
-    artist: 'SoundHelix Collective',
-    albumTitle: 'Midnight Ridge Instrumental',
-    folkForm: 'Chill Instrumental',
-    moods: ['roadtrip'],
-    durationSeconds: 344,
-    audioUrl: 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-3.mp3',
-    sourceName: 'CC0 Starter Library',
-    sourceUrl: 'https://www.soundhelix.com/',
-    license: 'CC0',
-    licenseUrl: 'https://creativecommons.org/publicdomain/zero/1.0/',
-    releaseYear: '2026',
-    bpm: 108,
-    culturalNote: 'Upbeat instrumental pulse with clean stereo separation and instant direct MP3 streaming.',
-    instruments: ['Keys', 'Bassline', 'Percussion'],
-  }),
-  makeStarterTrack({
-    id: 'cc0-starlight-acoustic-folk',
-    title: 'Starlight Trail Acoustic',
-    artist: 'Kevin MacLeod',
-    albumTitle: 'Open Commons Acoustic',
-    folkForm: 'Acoustic Folk',
-    moods: ['roadtrip'],
-    durationSeconds: 186,
-    audioUrl: 'https://archive.org/download/Kevin_MacLeod_-_Incompetech_Music_Collection/Porch%20Swing%20Days%20-%20slower.mp3',
-    thumbnailUrl: 'https://archive.org/services/img/Kevin_MacLeod_-_Incompetech_Music_Collection',
-    sourceName: 'Internet Archive CC',
-    sourceUrl: 'https://archive.org/details/Kevin_MacLeod_-_Incompetech_Music_Collection',
-    license: 'CC-BY',
-    licenseUrl: 'https://creativecommons.org/licenses/by/4.0/',
-    releaseYear: '2025',
-    bpm: 96,
-    culturalNote: 'Bright fingerpicked acoustic guitar and gentle rhythm tailored for scenic travel.',
-    instruments: ['Acoustic Guitar', 'Shaker', 'Upright Bass'],
-  }),
-  makeStarterTrack({
-    id: 'cc0-glacier-echo-lofi',
-    title: 'Glacier Echo Beats',
-    artist: 'SoundHelix Collective',
-    albumTitle: 'Midnight Ridge Instrumental',
-    folkForm: 'Lo-Fi Beats',
-    moods: ['cassette-90s'],
-    durationSeconds: 302,
-    audioUrl: 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-4.mp3',
-    sourceName: 'CC0 Starter Library',
-    sourceUrl: 'https://www.soundhelix.com/',
-    license: 'CC0',
-    licenseUrl: 'https://creativecommons.org/publicdomain/zero/1.0/',
-    releaseYear: '2026',
-    bpm: 88,
-    culturalNote: 'Crisp direct-MP3 chill beat crafted for distraction-free coding and work.',
-    instruments: ['Warm Synth', 'Chill Drums', 'Sub Bass'],
-  }),
-  makeStarterTrack({
-    id: 'cc0-riverstone-chill',
-    title: 'Riverstone Horizon',
-    artist: 'SoundHelix Collective',
-    albumTitle: 'Open Commons Chill',
-    folkForm: 'Ambient Chill',
-    moods: ['jagar'],
-    durationSeconds: 353,
-    audioUrl: 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-8.mp3',
-    sourceName: 'CC0 Starter Library',
-    sourceUrl: 'https://www.soundhelix.com/',
-    license: 'CC0',
-    licenseUrl: 'https://creativecommons.org/publicdomain/zero/1.0/',
-    releaseYear: '2026',
-    bpm: 90,
-    culturalNote: 'Flowing ambient textures and melodic arpeggios streamed natively over HTML5 audio.',
-    instruments: ['Ambient Keys', 'Soft Arpeggio', 'Light Percussion'],
-  }),
-];
+export const CC0_STARTER_TRACKS: Track[] = (
+  rawStarterCatalog as RawStarterEntry[]
+).map(makeStarterTrack);

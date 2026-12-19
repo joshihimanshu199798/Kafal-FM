@@ -3,6 +3,7 @@ import { Disc3, Pause, Play, RefreshCw } from 'lucide-react';
 import { Track } from '../data/tracks';
 import { SafeCoverImage } from './SafeCoverImage';
 import { SourceBadge } from './SourceBadge';
+import { TrackCardQuickMenu } from './TrackCardQuickMenu';
 import { getTrackAudioSourceKind } from '../services/audioSourceEngine';
 
 interface CopyrightFreeShelfProps {
@@ -13,6 +14,9 @@ interface CopyrightFreeShelfProps {
   onSelectTrack: (track: Track, queue: Track[]) => void;
   onRefresh: () => void;
   standaloneMode?: boolean;
+  onPlayNext?: (track: Track, e?: React.MouseEvent) => void;
+  onAddToQueue?: (track: Track, e?: React.MouseEvent) => void;
+  onStartArtistRadio?: (track: Track, e?: React.MouseEvent) => void;
 }
 
 type SourceTab = 'all' | 'cc0-starter' | 'audius' | 'archive';
@@ -26,6 +30,9 @@ export const CopyrightFreeShelf: React.FC<CopyrightFreeShelfProps> = memo(
     onSelectTrack,
     onRefresh,
     standaloneMode = false,
+    onPlayNext,
+    onAddToQueue,
+    onStartArtistRadio,
   }) => {
     const [activeSourceTab, setActiveSourceTab] = useState<SourceTab>('all');
 
@@ -127,10 +134,17 @@ export const CopyrightFreeShelf: React.FC<CopyrightFreeShelfProps> = memo(
             const isCurrent = currentTrackId === track.id;
             const isActivePlaying = isCurrent && isPlaying;
             return (
-              <button
+              <div
                 key={track.id}
-                type="button"
+                role="button"
+                tabIndex={0}
                 onClick={() => onSelectTrack(track, visibleTracks)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onSelectTrack(track, visibleTracks);
+                  }
+                }}
                 className={`group text-left flex flex-col gap-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] rounded-xl ${
                   standaloneMode
                     ? 'w-full'
@@ -171,13 +185,29 @@ export const CopyrightFreeShelf: React.FC<CopyrightFreeShelfProps> = memo(
                 </div>
 
                 <div className="min-w-0 space-y-1">
-                  <p
-                    className={`font-display text-[12.5px] font-bold truncate leading-snug ${
-                      isCurrent ? 'kafal-accent-text' : 'kafal-text-primary'
-                    }`}
-                  >
-                    {track.title}
-                  </p>
+                  <div className="flex items-start justify-between gap-1">
+                    <p
+                      className={`font-display text-[12.5px] font-bold truncate leading-snug ${
+                        isCurrent ? 'kafal-accent-text' : 'kafal-text-primary'
+                      }`}
+                    >
+                      {track.title}
+                    </p>
+                    <TrackCardQuickMenu
+                      trackTitle={track.title}
+                      onPlayNext={
+                        onPlayNext ? (e) => onPlayNext(track, e) : undefined
+                      }
+                      onAddToQueue={
+                        onAddToQueue ? (e) => onAddToQueue(track, e) : undefined
+                      }
+                      onStartArtistRadio={
+                        onStartArtistRadio
+                          ? (e) => onStartArtistRadio(track, e)
+                          : undefined
+                      }
+                    />
+                  </div>
                   <p className="text-[11px] kafal-text-secondary truncate leading-tight">
                     {track.artist}
                   </p>
@@ -185,7 +215,7 @@ export const CopyrightFreeShelf: React.FC<CopyrightFreeShelfProps> = memo(
                     <SourceBadge track={track} compact />
                   </div>
                 </div>
-              </button>
+              </div>
             );
           })}
         </div>

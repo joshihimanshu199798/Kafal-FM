@@ -133,10 +133,56 @@ export function recordExploreSurfacedTracks(
   }
 }
 
+export const RECENT_PLAYED_IDS_KEY = 'recentPlayedIds';
+const MAX_RECENT_PLAYED_IDS = 40;
+
+export function readRecentPlayedIds(): string[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(RECENT_PLAYED_IDS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return Array.from(
+      new Set(
+        parsed
+          .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+          .map((id) => id.trim())
+      )
+    ).slice(0, MAX_RECENT_PLAYED_IDS);
+  } catch {
+    return [];
+  }
+}
+
+export function recordRecentPlayedId(trackId?: string | null): string[] {
+  if (!trackId || typeof window === 'undefined') return readRecentPlayedIds();
+  const cleanId = trackId.trim();
+  if (!cleanId) return readRecentPlayedIds();
+  const prev = readRecentPlayedIds().filter((id) => id !== cleanId);
+  const next = [cleanId, ...prev].slice(0, MAX_RECENT_PLAYED_IDS);
+  try {
+    localStorage.setItem(RECENT_PLAYED_IDS_KEY, JSON.stringify(next));
+  } catch {
+    // ignore storage quota errors
+  }
+  return next;
+}
+
+export function clearRecentPlayedIds(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.removeItem(RECENT_PLAYED_IDS_KEY);
+  } catch {
+    // ignore
+  }
+}
+
 export function recordExploreTrackPlayed(
   track: Pick<Track, 'id' | 'youtubeId'> | null | undefined
 ): void {
   if (!track || !track.id) return;
+  recordRecentPlayedId(track.id);
   const map = readRecentExploreImpressions();
   const now = Date.now();
   const key = getImpressionStorageKey(track);
@@ -298,4 +344,111 @@ export function rankTracksWithFreshRotation(
       return a.idx - b.idx;
     })
     .map((entry) => entry.track);
+}
+
+function getNormalizedPrimaryArtist(track: Track): string {
+  return (track.artist || track.artistId || '')
+    .split(/[,&]|(?:\s+(?:ft\.?|feat\.?|featuring|x|with)\s+)/i)[0]
+    .trim()
+    .toLowerCase();
+}
+
+/**
+ * Re-interleaves a track list so the exact same primary artist never appears
+ * back-to-back whenever an alternative artist exists in the remaining pool.
+ */
+export function spaceOutConsecutiveArtists(tracks: Track[]): Track[] {
+  if (tracks.length <= 2) return tracks;
+  const remaining = tracks.slice();
+  const ordered: Track[] = [];
+  let lastArtist = '';
+
+  while (remaining.length > 0) {
+    let pickIdx = remaining.findIndex((t) => {
+      const a = getNormalizedPrimaryArtist(t);
+      return !a || a !== lastArtist;
+    });
+    if (pickIdx === -1) pickIdx = 0;
+    const [picked] = remaining.splice(pickIdx, 1);
+    ordered.push(picked);
+    lastArtist = getNormalizedPrimaryArtist(picked);
+  }
+  return ordered;
+}
+
+export interface SessionRotationOptions {
+  recentPlayedIds: string[];
+  impressions: ImpressionMap;
+  selectedArtistIds: string[];
+  rotationSeed: number;
+}
+
+/**
+ * Applies session-level shuffle/rotation and anti-repeat scoring on top of
+ * language-scoped, relevance-ranked tracks:
+ * - Strongly prioritizes tracks NOT yet played in `recentPlayedIds`
+ * - Boosts user's `selectedArtistIds`
+ * - Rotates surfaced impressions across sessions & Refresh taps via `rotationSeed`
+ * - Guarantees zero back-to-back tracks by the exact same artist
+ */
+export function applySessionRotationAndAntiRepeat(
+  rankedTracks: Track[],
+  options: SessionRotationOptions
+): Track[] {
+  if (rankedTracks.length <= 1) return rankedTracks;
+
+  const now = Date.now();
+  const recentIndexMap = new Map<string, number>();
+  options.recentPlayedIds.forEach((id, idx) => {
+    if (!recentIndexMap.has(id)) recentIndexMap.set(id, idx);
+  });
+  const selectedArtistSet = new Set(
+    (options.selectedArtistIds || []).map((id) => id.trim().toLowerCase())
+  );
+
+  const rescored = rankedTracks
+    .map((track, idx) => {
+      // Base score preserves high-level relevance while leaving room for rotation
+      const baseRankScore = Math.max(0, 120 - idx * 1.4);
+
+      // Freshness boost for 2025-2026 curated/latest releases
+      const year = parseTrackReleaseYear(track.releaseYear) || 0;
+      const yearBonus = year >= 2026 ? 95 : year === 2025 ? 72 : 18;
+
+      // Priority boost for user's selectedArtists
+      const artistIdLower = (track.artistId || '').trim().toLowerCase();
+      const selectedArtistBonus =
+        artistIdLower && selectedArtistSet.has(artistIdLower) ? 115 : 0;
+
+      // Anti-repeat: tracks not in recentPlayedIds rise to the top;
+      // recently played tracks sink cleanly based on how recently they played
+      const recentIdx = recentIndexMap.get(track.id);
+      let recentPlayedAdjustment = 135; // Unplayed bonus
+      if (recentIdx !== undefined) {
+        recentPlayedAdjustment = -Math.max(45, 220 - recentIdx * 8);
+      }
+
+      // Impression decay so Refresh / new session rotates previously shown top cards
+      const impressionPenalty =
+        computeExploreImpressionPenalty(track, options.impressions, now) * 0.45;
+
+      // Deterministic per-session / per-refresh pseudo-random rotation
+      const sessionJitter =
+        (stableTrackHash(track.id, options.rotationSeed) / 1000) * 145;
+
+      return {
+        track,
+        score:
+          baseRankScore +
+          yearBonus +
+          selectedArtistBonus +
+          recentPlayedAdjustment +
+          sessionJitter -
+          impressionPenalty,
+      };
+    })
+    .sort((a, b) => b.score - a.score)
+    .map((item) => item.track);
+
+  return spaceOutConsecutiveArtists(rescored);
 }

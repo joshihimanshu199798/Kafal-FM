@@ -1,27 +1,21 @@
-import React, { useState, useRef } from 'react';
+import React, { useRef, useState } from 'react';
 import {
-  User,
-  ShieldCheck,
-  Music,
-  Plus,
   Check,
-  X,
+  ChevronRight,
+  Disc3,
   Download,
-  Upload,
-  Settings,
-  BarChart3,
-  Disc,
-  FolderPlus,
-  Sun,
-  Moon,
-  Lock,
-  Unlock,
-  Trash2,
   Edit3,
-  Heart,
+  Film,
   HardDrive,
+  Headphones,
+  Heart,
+  History,
   RefreshCw,
+  Settings,
   Sliders,
+  Trash2,
+  Users,
+  X,
 } from 'lucide-react';
 import {
   Album,
@@ -47,6 +41,11 @@ export interface CommunitySubmission {
 export type KafalTheme = 'nanda-devi-light' | 'nanda-devi-dark';
 
 interface AdminAndProfileTabProps {
+  /**
+   * Must ONLY be true when verified by a trusted server-side authorization
+   * mechanism. Frontend-only flags or localStorage switches never unlock CMS.
+   */
+  isAuthorizedAdmin?: boolean;
   theme: KafalTheme;
   activeThemeName?: string;
   onToggleTheme: () => void;
@@ -59,8 +58,6 @@ interface AdminAndProfileTabProps {
   offlineCachedCount: number;
   cachedEntriesList?: OfflineCachedTrackEntry[];
   totalThumbnailBlobBytes?: number;
-  audioQuality?: '96kbps' | '192kbps' | '320kbps';
-  onChangeAudioQuality?: (quality: '96kbps' | '192kbps' | '320kbps') => void;
   autoCacheEnabled: boolean;
   onToggleAutoCache: () => void;
   autoDownloadFavPlaylists?: boolean;
@@ -71,8 +68,12 @@ interface AdminAndProfileTabProps {
   onAddOrUpdateArtist: (artist: ArtistProfile) => void;
   onAddTrack: (track: Track) => void;
   onAddAlbum: (album: Album) => void;
-  onExportBackup: () => void;
-  onImportBackupJson: (jsonText: string) => boolean;
+  // Real Media Player & Settings navigation shortcuts
+  onOpenLocalMusic?: () => void;
+  onOpenLocalVideo?: () => void;
+  onOpenDownloads?: () => void;
+  onOpenSettings?: () => void;
+  onOpenEqualizer?: () => void;
 }
 
 const INITIAL_SUBMISSIONS: CommunitySubmission[] = [
@@ -83,36 +84,116 @@ const INITIAL_SUBMISSIONS: CommunitySubmission[] = [
     artist: 'Saurabh Maithani',
     region: 'Garhwali',
     youtubeId: 'A4tzOVhGGpc',
-    submittedBy: 'dehradun_folk_archivist',
+    submittedBy: 'community_contributor',
     status: 'pending',
   },
   {
     id: 'sub-2',
     title: 'Almora Bazar Ma',
     devanagariTitle: 'अल्मोड़ा बाज़ार मा',
-    artist: 'Kamla Devi & Ensemble',
+    artist: 'Kamla Devi',
     region: 'Kumaoni',
     youtubeId: 'A4tzOVhGGpc',
-    submittedBy: 'kumaon_heritage_society',
+    submittedBy: 'heritage_archive',
     status: 'pending',
   },
 ];
 
-export const AdminAndProfileTab: React.FC<AdminAndProfileTabProps> = ({
-  theme,
-  activeThemeName,
-  onToggleTheme,
-  allTracks,
-  allArtists,
-  allAlbums,
+export const ProfileHeaderCard: React.FC<{
+  favoritesCount: number;
+  followedArtistsCount: number;
+  recentlyPlayedCount: number;
+  offlineCachedCount: number;
+  onOpenSettings?: () => void;
+}> = ({
   favoritesCount,
   followedArtistsCount,
   recentlyPlayedCount,
   offlineCachedCount,
+  onOpenSettings,
+}) => (
+  <section
+    aria-label="Profile overview"
+    className="kafal-card rounded-3xl p-4 sm:p-5 space-y-4 overflow-hidden"
+  >
+    <div className="flex items-center justify-between gap-3">
+      <div className="flex items-center gap-3.5 min-w-0">
+        <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-gradient-to-br from-purple-600 via-fuchsia-500 to-pink-500 p-[2px] shadow-md shrink-0">
+          <div className="w-full h-full rounded-full bg-[var(--bg-card)] flex items-center justify-center">
+            <Headphones className="w-6 h-6 sm:w-7 sm:h-7 text-purple-400" />
+          </div>
+        </div>
+        <div className="min-w-0">
+          <h2 className="font-display font-extrabold text-lg sm:text-xl kafal-text-primary truncate leading-tight">
+            Music Listener
+          </h2>
+          <p className="text-xs sm:text-[13px] kafal-text-secondary truncate mt-0.5">
+            Welcome to Kafal FM
+          </p>
+        </div>
+      </div>
+
+      {onOpenSettings && (
+        <button
+          type="button"
+          onClick={onOpenSettings}
+          aria-label="Open preferences"
+          className="min-h-[38px] px-3 sm:px-3.5 py-2 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-hairline)] hover:border-purple-400/60 text-xs font-bold kafal-text-primary inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors"
+        >
+          <Settings className="w-3.5 h-3.5 text-purple-400" />
+          <span className="hidden xs:inline sm:inline">Preferences</span>
+        </button>
+      )}
+    </div>
+
+    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-3 border-t border-[var(--border-hairline)]">
+      <div className="p-3 rounded-2xl kafal-elevated min-w-0">
+        <div className="flex items-center gap-1.5 text-[11px] font-semibold kafal-text-muted">
+          <Heart className="w-3.5 h-3.5 text-pink-400 shrink-0" />
+          <span className="truncate">Liked Songs</span>
+        </div>
+        <p className="font-display font-extrabold text-lg sm:text-xl kafal-tabular kafal-text-primary mt-1">
+          {favoritesCount}
+        </p>
+      </div>
+      <div className="p-3 rounded-2xl kafal-elevated min-w-0">
+        <div className="flex items-center gap-1.5 text-[11px] font-semibold kafal-text-muted">
+          <Users className="w-3.5 h-3.5 text-purple-400 shrink-0" />
+          <span className="truncate">Followed Artists</span>
+        </div>
+        <p className="font-display font-extrabold text-lg sm:text-xl kafal-tabular kafal-text-primary mt-1">
+          {followedArtistsCount}
+        </p>
+      </div>
+      <div className="p-3 rounded-2xl kafal-elevated min-w-0">
+        <div className="flex items-center gap-1.5 text-[11px] font-semibold kafal-text-muted">
+          <History className="w-3.5 h-3.5 text-fuchsia-400 shrink-0" />
+          <span className="truncate">Listening History</span>
+        </div>
+        <p className="font-display font-extrabold text-lg sm:text-xl kafal-tabular kafal-text-primary mt-1">
+          {recentlyPlayedCount}
+        </p>
+      </div>
+      <div className="p-3 rounded-2xl kafal-elevated min-w-0">
+        <div className="flex items-center gap-1.5 text-[11px] font-semibold kafal-text-muted">
+          <Download className="w-3.5 h-3.5 text-pink-400 shrink-0" />
+          <span className="truncate">Downloads</span>
+        </div>
+        <p className="font-display font-extrabold text-lg sm:text-xl kafal-tabular text-purple-400 mt-1">
+          {offlineCachedCount}
+        </p>
+      </div>
+    </div>
+  </section>
+);
+
+export const AdminAndProfileTab: React.FC<AdminAndProfileTabProps> = ({
+  isAuthorizedAdmin = false,
+  allTracks,
+  allArtists,
+  allAlbums,
   cachedEntriesList = [],
   totalThumbnailBlobBytes = 0,
-  audioQuality = '192kbps',
-  onChangeAudioQuality,
   autoCacheEnabled,
   onToggleAutoCache,
   autoDownloadFavPlaylists = false,
@@ -123,35 +204,17 @@ export const AdminAndProfileTab: React.FC<AdminAndProfileTabProps> = ({
   onAddOrUpdateArtist,
   onAddTrack,
   onAddAlbum,
-  onExportBackup,
-  onImportBackupJson,
+  onOpenLocalMusic,
+  onOpenLocalVideo,
+  onOpenDownloads,
+  onOpenSettings,
+  onOpenEqualizer,
 }) => {
-  // User Auth & Role-Based Access Control (persisted in localStorage)
-  const [userProfile, setUserProfile] = useState<{
-    name: string;
-    email: string;
-    role: 'Listener' | 'Admin Archivist';
-    homeValley: string;
-  }>(() => {
-    try {
-      const saved = localStorage.getItem('kafal_fm_user_profile_v1');
-      if (saved) return JSON.parse(saved);
-    } catch {
-      // ignore
-    }
-    return {
-      name: 'Himanshu Joshi',
-      email: 'Joshihimanshu199798@gmail.com',
-      role: 'Admin Archivist',
-      homeValley: 'Almora & Dehradun, Uttarakhand',
-    };
-  });
-
   const [adminSubTab, setAdminSubTab] = useState<
     'overview' | 'artists' | 'upload' | 'albums' | 'moderation'
   >('overview');
 
-  // Artist Form State
+  // Artist Form State (only rendered for server-authorized administrators)
   const [editingArtistId, setEditingArtistId] = useState<string | null>(null);
   const [artistName, setArtistName] = useState('');
   const [artistDeva, setArtistDeva] = useState('');
@@ -160,6 +223,7 @@ export const AdminAndProfileTab: React.FC<AdminAndProfileTabProps> = ({
   const [artistBio, setArtistBio] = useState('');
   const [artistVideoId, setArtistVideoId] = useState('JnLqkI-88Qo');
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [confirmClearDownloads, setConfirmClearDownloads] = useState(false);
 
   // Track Upload State
   const [trackTitle, setTrackTitle] = useState('');
@@ -182,31 +246,19 @@ export const AdminAndProfileTab: React.FC<AdminAndProfileTabProps> = ({
   const [submissions, setSubmissions] =
     useState<CommunitySubmission[]>(INITIAL_SUBMISSIONS);
 
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
 
   const showToast = (msg: string) => {
     setStatusMessage(msg);
-    window.setTimeout(() => {
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => {
       setStatusMessage((prev) => (prev === msg ? null : prev));
     }, 3200);
   };
 
-  const toggleRole = () => {
-    const nextRole =
-      userProfile.role === 'Admin Archivist' ? 'Listener' : 'Admin Archivist';
-    const updated = { ...userProfile, role: nextRole as 'Listener' | 'Admin Archivist' };
-    setUserProfile(updated);
-    try {
-      localStorage.setItem('kafal_fm_user_profile_v1', JSON.stringify(updated));
-    } catch {
-      // ignore
-    }
-    showToast(`Switched role to ${nextRole}`);
-  };
-
   const handleSaveArtist = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!artistName.trim()) return;
+    if (!isAuthorizedAdmin || !artistName.trim()) return;
     const id =
       editingArtistId ||
       artistName
@@ -222,7 +274,7 @@ export const AdminAndProfileTab: React.FC<AdminAndProfileTabProps> = ({
       roleTitle: artistRoleTitle.trim() || `${artistRegion} Folk Vocalist`,
       bio:
         artistBio.trim() ||
-        `Celebrated ${artistRegion} vocalist preserving Uttarakhand folk melodies on Kafal FM.`,
+        `Celebrated ${artistRegion} vocalist preserving folk melodies on Kafal FM.`,
       photoVideoId: ytId,
       monogram: artistName
         .trim()
@@ -244,7 +296,7 @@ export const AdminAndProfileTab: React.FC<AdminAndProfileTabProps> = ({
 
   const handleUploadTrack = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!trackTitle.trim() || !trackArtist.trim()) return;
+    if (!isAuthorizedAdmin || !trackTitle.trim() || !trackArtist.trim()) return;
     const isDirectAudio =
       trackYoutubeOrUrl.startsWith('http') &&
       /\.(mp3|wav|ogg|m4a)(\?|$)/i.test(trackYoutubeOrUrl);
@@ -263,7 +315,7 @@ export const AdminAndProfileTab: React.FC<AdminAndProfileTabProps> = ({
       releaseYear: '2026',
       releaseDateTag: 'Licensed Upload',
       isLatestRelease: true,
-      valley: `${trackRegion} Valley, Uttarakhand`,
+      valley: `${trackRegion} Valley`,
       era: trackEra,
       region: trackRegion,
       folkForm: 'Lok Geet',
@@ -273,25 +325,25 @@ export const AdminAndProfileTab: React.FC<AdminAndProfileTabProps> = ({
       license: trackLicense,
       durationSeconds: 240,
       moods: ['roadtrip', 'wedding'],
-      culturalNote: `Uploaded via Kafal FM Admin CMS under ${trackLicense}.`,
+      culturalNote: `Published under ${trackLicense}.`,
       lyrics: {
-        devanagari: [trackDeva.trim() || trackTitle.trim(), 'देवभूमि उत्तराखंड लोक संगीत'],
-        romanized: [trackTitle.trim(), 'Devbhoomi Uttarakhand Lok Sangeet'],
-        meaning: [`${trackTitle.trim()} by ${trackArtist.trim()}`, 'Authentic Uttarakhand folk recording'],
+        devanagari: [trackDeva.trim() || trackTitle.trim()],
+        romanized: [trackTitle.trim()],
+        meaning: [`${trackTitle.trim()} by ${trackArtist.trim()}`],
       },
       credits: {
         leadSingers: trackArtist.trim(),
-        coSingers: 'Ensemble',
+        coSingers: '',
         lyricist: 'Traditional / Original',
         composer: trackArtist.trim(),
         arranger: 'Kafal FM Studio',
-        studio: 'Dehradun',
+        studio: 'Official Studio',
         label: trackLicense,
         director: 'Official',
         cast: trackArtist.trim(),
       },
       behindTheScenes: {
-        originAndInspiration: 'Curated and verified by Kafal FM Archival Board.',
+        originAndInspiration: 'Curated for the Kafal FM catalog.',
         makingAndAnecdotes: `Licensed under ${trackLicense}.`,
       },
       glossary: [],
@@ -316,7 +368,7 @@ export const AdminAndProfileTab: React.FC<AdminAndProfileTabProps> = ({
 
   const handleCreateAlbum = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!albumTitle.trim() || !albumArtist.trim()) return;
+    if (!isAuthorizedAdmin || !albumTitle.trim() || !albumArtist.trim()) return;
     const newAlbum: Album = {
       id: `album-${Date.now()}`,
       title: albumTitle.trim(),
@@ -325,12 +377,12 @@ export const AdminAndProfileTab: React.FC<AdminAndProfileTabProps> = ({
       releaseYear: albumYear.trim() || '2026',
       era: 'Modern Indie',
       region: albumRegion,
-      label: 'Kafal FM Archival Label',
+      label: 'Kafal FM Label',
       coverYoutubeId: 'A4tzOVhGGpc',
       linerNotes:
         albumNotes.trim() ||
-        `Curated ${albumRegion} album celebrating the heritage of Uttarakhand.`,
-      culturalLegacy: 'Preserved in the Kafal FM Uttarakhand Vault.',
+        `Curated ${albumRegion} album celebrating folk heritage.`,
+      culturalLegacy: 'Preserved in the Kafal FM catalog.',
     };
     onAddAlbum(newAlbum);
     setAlbumTitle('');
@@ -344,6 +396,7 @@ export const AdminAndProfileTab: React.FC<AdminAndProfileTabProps> = ({
     sub: CommunitySubmission,
     action: 'approved' | 'rejected'
   ) => {
+    if (!isAuthorizedAdmin) return;
     setSubmissions((prev) =>
       prev.map((item) =>
         item.id === sub.id ? { ...item, status: action } : item
@@ -357,10 +410,10 @@ export const AdminAndProfileTab: React.FC<AdminAndProfileTabProps> = ({
         artist: sub.artist,
         artistId: 'new-wave-2026',
         albumId: 'album-2026-drops',
-        albumTitle: 'Community Verified Archive',
+        albumTitle: 'Community Verified Collection',
         releaseYear: '2026',
         isLatestRelease: true,
-        valley: `${sub.region}, Uttarakhand`,
+        valley: sub.region,
         era: 'Modern Indie',
         region: sub.region,
         folkForm: 'Lok Geet',
@@ -368,7 +421,7 @@ export const AdminAndProfileTab: React.FC<AdminAndProfileTabProps> = ({
         youtubeId: sub.youtubeId,
         durationSeconds: 235,
         moods: ['roadtrip'],
-        culturalNote: `Submitted by @${sub.submittedBy} and approved by Admin Archivist.`,
+        culturalNote: 'Approved community submission.',
         lyrics: {
           devanagari: [sub.devanagariTitle],
           romanized: [sub.title],
@@ -379,14 +432,14 @@ export const AdminAndProfileTab: React.FC<AdminAndProfileTabProps> = ({
           coSingers: '',
           lyricist: 'Traditional',
           composer: sub.artist,
-          arranger: 'Uttarakhand Studio',
-          studio: 'Dehradun',
+          arranger: 'Studio',
+          studio: 'Official',
           label: 'Community Verified',
           director: 'Official',
           cast: sub.artist,
         },
         behindTheScenes: {
-          originAndInspiration: 'Approved via Kafal FM Artist Moderation.',
+          originAndInspiration: 'Approved via catalog moderation.',
           makingAndAnecdotes: 'Community contribution.',
         },
         glossary: [],
@@ -401,437 +454,298 @@ export const AdminAndProfileTab: React.FC<AdminAndProfileTabProps> = ({
         isCustom: true,
       };
       onAddTrack(approvedTrack);
-      showToast(`Approved & published "${sub.title}" to catalog!`);
+      showToast(`Approved & published "${sub.title}"`);
     } else {
       showToast(`Rejected submission "${sub.title}".`);
     }
   };
+
+  const totalAudioBytes = cachedEntriesList.reduce(
+    (acc, item) => acc + (item.sizeBytes || 0),
+    0
+  );
+  const totalAudioKb = Math.round(totalAudioBytes / 1024);
+  const totalArtKb = Math.round(totalThumbnailBlobBytes / 1024);
+
+  const mediaShortcuts = [
+    onOpenLocalMusic && {
+      id: 'local-music',
+      label: 'Local Music Library',
+      sub: 'On-device audio & playlists',
+      icon: Disc3,
+      tint: 'text-purple-400',
+      onClick: onOpenLocalMusic,
+    },
+    onOpenLocalVideo && {
+      id: 'local-video',
+      label: 'Local Video Library',
+      sub: 'Full-screen player & subtitles',
+      icon: Film,
+      tint: 'text-pink-400',
+      onClick: onOpenLocalVideo,
+    },
+    onOpenDownloads && {
+      id: 'downloads',
+      label: 'Downloaded Media',
+      sub: `${cachedEntriesList.length} cached tracks`,
+      icon: Download,
+      tint: 'text-fuchsia-400',
+      onClick: onOpenDownloads,
+    },
+    onOpenSettings && {
+      id: 'media-storage',
+      label: 'Media Storage',
+      sub: 'Cache, quality & privacy',
+      icon: HardDrive,
+      tint: 'text-purple-400',
+      onClick: onOpenSettings,
+    },
+    onOpenSettings && {
+      id: 'playback-settings',
+      label: 'Playback Settings',
+      sub: 'Crossfade, sleep timer & audio',
+      icon: Settings,
+      tint: 'text-pink-400',
+      onClick: onOpenSettings,
+    },
+    onOpenEqualizer && {
+      id: 'equalizer',
+      label: 'Equalizer',
+      sub: 'Tune bass, treble & presets',
+      icon: Sliders,
+      tint: 'text-fuchsia-400',
+      onClick: onOpenEqualizer,
+    },
+  ].filter(Boolean) as Array<{
+    id: string;
+    label: string;
+    sub: string;
+    icon: React.ComponentType<{ className?: string }>;
+    tint: string;
+    onClick: () => void;
+  }>;
 
   const garhwaliCount = allTracks.filter((t) => t.region === 'Garhwali').length;
   const kumaoniCount = allTracks.filter((t) => t.region === 'Kumaoni').length;
   const jaunsariCount = allTracks.filter((t) => t.region === 'Jaunsari').length;
 
   return (
-    <div className="space-y-6 animate-fade-in-up">
+    <div className="space-y-4 sm:space-y-5 overflow-x-hidden">
       {statusMessage && (
-        <div className="p-3.5 rounded-2xl kafal-sync-pill text-xs font-bold flex items-center justify-between">
-          <div className="flex items-center gap-2">
+        <div className="p-3 rounded-2xl kafal-sync-pill text-xs font-bold flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
             <Check className="w-4 h-4 shrink-0" />
-            <span>{statusMessage}</span>
+            <span className="truncate">{statusMessage}</span>
           </div>
           <button
             type="button"
             onClick={() => setStatusMessage(null)}
-            className="hover:opacity-75 cursor-pointer"
+            className="hover:opacity-75 cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
       )}
 
-      {/* 1. Authenticated Listener & Role Card */}
-      <div className="kafal-card rounded-3xl p-5 sm:p-6 space-y-5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-center gap-4">
-            <div className="w-16 h-16 rounded-2xl kafal-btn-primary kafal-ink-border kafal-shadow-pill flex items-center justify-center font-display font-black text-2xl">
-              {userProfile.name
-                .split(' ')
-                .map((n) => n[0])
-                .join('')}
+      {/* Media Player Quick Shortcuts */}
+      {mediaShortcuts.length > 0 && (
+        <section
+          aria-label="Media Player shortcuts"
+          className="kafal-card rounded-3xl p-4 sm:p-5 space-y-3.5"
+        >
+          <div>
+            <p className="text-[10.5px] font-bold uppercase tracking-wider text-purple-400">
+              Media Player
+            </p>
+            <h3 className="font-display font-extrabold text-base sm:text-lg kafal-text-primary">
+              Libraries &amp; Audio Tools
+            </h3>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            {mediaShortcuts.map((item) => {
+              const Icon = item.icon;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={item.onClick}
+                  className="p-3 rounded-2xl kafal-elevated border border-[var(--border-hairline)] hover:border-purple-400/50 flex items-center gap-3 text-left transition-colors cursor-pointer min-w-0"
+                >
+                  <div className="w-10 h-10 rounded-xl bg-[var(--bg-card)] border border-[var(--border-hairline)] flex items-center justify-center shrink-0">
+                    <Icon className={`w-4.5 h-4.5 ${item.tint}`} />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs sm:text-[13px] font-bold kafal-text-primary truncate">
+                      {item.label}
+                    </p>
+                    <p className="text-[11px] kafal-text-muted truncate">
+                      {item.sub}
+                    </p>
+                  </div>
+                  <ChevronRight className="w-4 h-4 kafal-text-muted shrink-0" />
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* Media Player Downloads & Media Storage Controls */}
+      <section
+        aria-label="Media Player Downloads and Storage"
+        className="kafal-card rounded-3xl p-4 sm:p-5 space-y-3.5"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-purple-600/20 to-pink-500/20 border border-purple-400/30 flex items-center justify-center shrink-0">
+              <HardDrive className="w-4 h-4 text-purple-400" />
             </div>
-            <div>
-              <div className="flex items-center gap-2 flex-wrap">
-                <h2 className="font-display font-extrabold text-lg sm:text-xl kafal-text-primary">
-                  {userProfile.name}
-                </h2>
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md kafal-sync-pill shadow-none text-[11px] font-bold">
-                  <ShieldCheck className="w-3.5 h-3.5" />
-                  <span>{userProfile.role}</span>
-                </span>
-              </div>
-              <p className="text-xs kafal-text-secondary mt-0.5">{userProfile.email}</p>
-              <p className="text-[11px] kafal-text-muted">
-                {userProfile.homeValley}
+            <div className="min-w-0">
+              <h3 className="font-display font-extrabold text-sm sm:text-base kafal-text-primary truncate">
+                Media Player Downloads
+              </h3>
+              <p className="text-[11px] kafal-text-muted font-mono tabular-nums truncate">
+                {cachedEntriesList.length} cached · {totalAudioKb} KB audio · {totalArtKb} KB artwork
               </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={toggleRole}
-              className="px-3.5 py-2 rounded-xl bg-[var(--bg-card)] text-xs font-bold kafal-text-primary kafal-tactile flex items-center gap-1.5 cursor-pointer"
-            >
-              {userProfile.role === 'Admin Archivist' ? (
-                <>
-                  <Unlock className="w-3.5 h-3.5 kafal-accent-text" />
-                  <span>Admin CMS: Unlocked</span>
-                </>
-              ) : (
-                <>
-                  <Lock className="w-3.5 h-3.5" />
-                  <span>Switch to Admin CMS</span>
-                </>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={onToggleTheme}
-              className="px-3.5 py-2 rounded-xl bg-[var(--bg-card)] text-xs font-bold kafal-text-primary kafal-tactile flex items-center gap-2 cursor-pointer"
-              title="Toggle between Light and Dark mode"
-            >
-              {theme === 'nanda-devi-light' ? (
-                <>
-                  <Sun className="w-3.5 h-3.5 kafal-accent-text" />
-                  <span
-                    className="w-2 h-2 rounded-full bg-[var(--accent-primary)] shrink-0"
-                    aria-hidden="true"
-                  />
-                  <span>Theme: {activeThemeName || 'Vesper Slate (Light)'}</span>
-                </>
-              ) : (
-                <>
-                  <Moon className="w-3.5 h-3.5 kafal-accent-text" />
-                  <span
-                    className="w-2 h-2 rounded-full bg-[var(--accent-primary)] shrink-0"
-                    aria-hidden="true"
-                  />
-                  <span>Theme: {activeThemeName ? `${activeThemeName} (Dark)` : 'Vesper Slate (Dark)'}</span>
-                </>
-              )}
-            </button>
-          </div>
-        </div>
-
-        {/* Listener Stats Grid */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 border-t-[1.5px] border-[var(--border-ink)]/15">
-          <div className="p-3 rounded-2xl kafal-elevated border-[1.5px] border-[var(--border-ink)]">
-            <span className="text-[11px] font-bold kafal-text-muted">Saved Favorites</span>
-            <p className="font-display font-extrabold text-xl font-mono tabular-nums kafal-text-primary mt-0.5">
-              {favoritesCount}
-            </p>
-          </div>
-          <div className="p-3 rounded-2xl kafal-elevated border-[1.5px] border-[var(--border-ink)]">
-            <span className="text-[11px] font-bold kafal-text-muted">Followed Artists</span>
-            <p className="font-display font-extrabold text-xl font-mono tabular-nums kafal-text-primary mt-0.5">
-              {followedArtistsCount}
-            </p>
-          </div>
-          <div className="p-3 rounded-2xl kafal-elevated border-[1.5px] border-[var(--border-ink)]">
-            <span className="text-[11px] font-bold kafal-text-muted">Listening History</span>
-            <p className="font-display font-extrabold text-xl font-mono tabular-nums kafal-text-primary mt-0.5">
-              {recentlyPlayedCount}
-            </p>
-          </div>
-          <div className="p-3 rounded-2xl kafal-elevated border-[1.5px] border-[var(--border-ink)]">
-            <span className="text-[11px] font-bold kafal-text-muted">Offline Downloads</span>
-            <p className="font-display font-extrabold text-xl font-mono tabular-nums kafal-accent-text mt-0.5">
-              {offlineCachedCount}
-            </p>
-          </div>
-        </div>
-
-        {/* Offline Vault & Smart Storage Management Widget */}
-        {(() => {
-          const gCount = cachedEntriesList.filter(
-            (e) => e.track.region === 'Garhwali'
-          ).length;
-          const kCount = cachedEntriesList.filter(
-            (e) => e.track.region === 'Kumaoni'
-          ).length;
-          const jCount = cachedEntriesList.filter(
-            (e) => e.track.region === 'Jaunsari'
-          ).length;
-          const totalCached = Math.max(1, cachedEntriesList.length);
-          const totalAudioBytes = cachedEntriesList.reduce(
-            (acc, item) => acc + (item.sizeBytes || 0),
-            0
-          );
-          const totalAudioKb = Math.round(totalAudioBytes / 1024);
-          const totalArtKb = Math.round(totalThumbnailBlobBytes / 1024);
-
-          return (
-            <div className="pt-3 border-t-[1.5px] border-[var(--border-ink)]/15 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <div className="w-8 h-8 rounded-xl kafal-feature-pill flex items-center justify-center shrink-0">
-                    <HardDrive className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <h4 className="font-display font-bold text-xs sm:text-sm kafal-text-primary">
-                      Offline Vault &amp; Smart Storage Manager
-                    </h4>
-                    <p className="text-[11px] kafal-text-muted font-mono tabular-nums">
-                      {cachedEntriesList.length} Cached · {totalAudioKb} KB Audio · {totalArtKb} KB Cover Blobs
-                    </p>
-                  </div>
-                </div>
-
+          <div className="flex items-center gap-2 flex-wrap">
+            {onSyncFavoritePlaylistsOffline && (
+              <button
+                type="button"
+                disabled={isSyncingOfflineBlobs}
+                onClick={() => {
+                  void onSyncFavoritePlaylistsOffline();
+                  showToast('Syncing eligible tracks to Media Player Downloads...');
+                }}
+                className="min-h-[36px] px-3 py-1.5 rounded-xl bg-gradient-to-r from-purple-600 to-pink-500 text-white text-[11px] font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+              >
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${isSyncingOfflineBlobs ? 'animate-spin' : ''}`}
+                />
+                <span>Sync Playlists</span>
+              </button>
+            )}
+            {onClearOfflineCache && cachedEntriesList.length > 0 && (
+              confirmClearDownloads ? (
                 <div className="flex items-center gap-1.5">
-                  {onSyncFavoritePlaylistsOffline && (
-                    <button
-                      type="button"
-                      disabled={isSyncingOfflineBlobs}
-                      onClick={() => {
-                        void onSyncFavoritePlaylistsOffline();
-                        showToast('Syncing favorite playlists & cover art to Offline Vault...');
-                      }}
-                      className="px-3 py-1.5 rounded-xl kafal-btn-primary text-[11px] font-bold flex items-center gap-1.5 kafal-tactile cursor-pointer disabled:opacity-60"
-                    >
-                      <RefreshCw
-                        className={`w-3 h-3 ${isSyncingOfflineBlobs ? 'animate-spin' : ''}`}
-                      />
-                      <span>Sync Fav Playlists</span>
-                    </button>
-                  )}
-                  {onClearOfflineCache && cachedEntriesList.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onClearOfflineCache();
-                        showToast('Cleared all offline cached audio & cover art.');
-                      }}
-                      className="px-2.5 py-1.5 rounded-xl kafal-highlight-bg text-[11px] font-bold flex items-center gap-1 kafal-tactile cursor-pointer"
-                    >
-                      <Trash2 className="w-3 h-3" />
-                      <span>Clear</span>
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClearOfflineCache();
+                      setConfirmClearDownloads(false);
+                      showToast('Cleared Media Player downloads.');
+                    }}
+                    className="min-h-[34px] px-3 rounded-xl bg-pink-600 text-white text-[11px] font-bold cursor-pointer"
+                  >
+                    Confirm
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClearDownloads(false)}
+                    className="min-h-[34px] px-2.5 rounded-xl bg-[var(--bg-elevated)] text-[11px] font-semibold kafal-text-secondary cursor-pointer"
+                  >
+                    Cancel
+                  </button>
                 </div>
-              </div>
-
-              {/* Cached Garhwali / Kumaoni / Jaunsari Breakdown & Segmented Bar */}
-              <div className="p-3 rounded-2xl kafal-elevated border-[1.5px] border-[var(--border-ink)] space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                  <span className="font-bold kafal-text-primary">
-                    Cached Dialect Breakdown
-                  </span>
-                  <div className="flex items-center gap-3 font-mono tabular-nums font-bold">
-                    <span className="flex items-center gap-1 kafal-text-primary">
-                      <span className="w-2.5 h-2.5 rounded-full bg-[var(--accent-highlight)] border border-[var(--border-ink)]" />
-                      Garhwali: {gCount}
-                    </span>
-                    <span className="flex items-center gap-1 kafal-text-primary">
-                      <span className="w-2.5 h-2.5 rounded-full bg-[var(--accent-primary)] border border-[var(--border-ink)]" />
-                      Kumaoni: {kCount}
-                    </span>
-                    <span className="flex items-center gap-1 kafal-text-primary">
-                      <span className="w-2.5 h-2.5 rounded-full bg-[var(--accent-sync-fg)] border border-[var(--border-ink)]" />
-                      Jaunsari: {jCount}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="w-full h-2.5 rounded-full bg-[var(--bg-card)] border border-[var(--border-ink)] overflow-hidden flex">
-                  {cachedEntriesList.length > 0 ? (
-                    <>
-                      <div
-                        className="h-full bg-[var(--accent-highlight)] transition-all duration-300"
-                        style={{ width: `${(gCount / totalCached) * 100}%` }}
-                      />
-                      <div
-                        className="h-full bg-[var(--accent-primary)] transition-all duration-300"
-                        style={{ width: `${(kCount / totalCached) * 100}%` }}
-                      />
-                      <div
-                        className="h-full bg-[var(--accent-sync-fg)] transition-all duration-300"
-                        style={{ width: `${(jCount / totalCached) * 100}%` }}
-                      />
-                    </>
-                  ) : (
-                    <div className="h-full w-full bg-transparent" />
-                  )}
-                </div>
-              </div>
-
-              {/* Audio Quality Selector + Auto-Download Controls */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                <div className="p-3 rounded-2xl kafal-elevated border-[1.5px] border-[var(--border-ink)] space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-bold kafal-text-primary flex items-center gap-1.5">
-                      <Sliders className="w-3.5 h-3.5 kafal-accent-text" />
-                      <span>Offline &amp; Stream Audio Quality</span>
-                    </span>
-                    <span className="text-[10px] font-mono font-bold kafal-accent-text">
-                      {audioQuality}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {(
-                      [
-                        { id: '96kbps', label: 'Data Saver', sub: '96 kbps' },
-                        { id: '192kbps', label: 'Balanced', sub: '192 kbps' },
-                        { id: '320kbps', label: 'Studio HD', sub: '320 kbps' },
-                      ] as const
-                    ).map((opt) => {
-                      const active = audioQuality === opt.id;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => {
-                            onChangeAudioQuality?.(opt.id);
-                            showToast(`Audio quality set to ${opt.label} (${opt.sub})`);
-                          }}
-                          className={`px-2 py-1.5 rounded-xl text-left kafal-tactile cursor-pointer ${
-                            active
-                              ? 'kafal-btn-primary'
-                              : 'bg-[var(--bg-card)] kafal-text-primary'
-                          }`}
-                        >
-                          <span className="block text-[11px] font-bold leading-tight">
-                            {opt.label}
-                          </span>
-                          <span
-                            className={`block text-[10px] font-mono tabular-nums ${
-                              active ? 'opacity-85' : 'kafal-text-muted'
-                            }`}
-                          >
-                            {opt.sub}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div className="p-3 rounded-2xl kafal-elevated border-[1.5px] border-[var(--border-ink)] space-y-2 flex flex-col justify-between">
-                  <span className="text-[11px] font-bold kafal-text-primary">
-                    Smart Auto-Download Rules
-                  </span>
-                  <div className="space-y-1.5">
-                    <button
-                      type="button"
-                      onClick={onToggleAutoCache}
-                      className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-[var(--bg-card)] border-[1.5px] border-[var(--border-ink)] text-left cursor-pointer"
-                    >
-                      <span className="text-[11px] font-semibold kafal-text-primary">
-                        Auto-Cache Played Songs
-                      </span>
-                      <span
-                        className={`px-2 py-0.5 rounded-md border border-[var(--border-ink)] text-[10px] font-extrabold ${
-                          autoCacheEnabled
-                            ? 'kafal-sync-pill shadow-none'
-                            : 'kafal-elevated kafal-text-muted'
-                        }`}
-                      >
-                        {autoCacheEnabled ? 'ON' : 'OFF'}
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onToggleAutoDownloadFavPlaylists?.();
-                        showToast(
-                          autoDownloadFavPlaylists
-                            ? 'Auto-download for favorite playlists turned OFF.'
-                            : 'Auto-download for favorite playlists enabled!'
-                        );
-                      }}
-                      className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-[var(--bg-card)] border-[1.5px] border-[var(--border-ink)] text-left cursor-pointer"
-                    >
-                      <span className="text-[11px] font-semibold kafal-text-primary">
-                        Auto-Download Favorite Playlists
-                      </span>
-                      <span
-                        className={`px-2 py-0.5 rounded-md border border-[var(--border-ink)] text-[10px] font-extrabold ${
-                          autoDownloadFavPlaylists
-                            ? 'kafal-feature-pill'
-                            : 'kafal-elevated kafal-text-muted'
-                        }`}
-                      >
-                        {autoDownloadFavPlaylists ? 'ON' : 'OFF'}
-                      </span>
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-          );
-        })()}
-
-        {/* Data Persistence & Backup/Restore */}
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t-[1.5px] border-[var(--border-ink)]/15">
-          <span className="text-[11px] kafal-text-muted">
-            Export or restore your local favorites, playlists &amp; catalog backup
-          </span>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={onExportBackup}
-              className="px-3.5 py-2 rounded-xl bg-[var(--bg-card)] text-xs font-bold kafal-text-primary kafal-tactile flex items-center gap-1.5 cursor-pointer"
-            >
-              <Download className="w-3.5 h-3.5 kafal-accent-text" />
-              <span>Export Vault Backup (JSON)</span>
-            </button>
-
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".json"
-              className="hidden"
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (!file) return;
-                const reader = new FileReader();
-                reader.onload = () => {
-                  const ok = onImportBackupJson(String(reader.result || ''));
-                  showToast(
-                    ok
-                      ? 'Vault & Library backup restored successfully!'
-                      : 'Invalid backup JSON file.'
-                  );
-                };
-                reader.readAsText(file);
-                e.target.value = '';
-              }}
-            />
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="px-3.5 py-2 rounded-xl bg-[var(--bg-card)] text-xs font-bold kafal-text-primary kafal-tactile flex items-center gap-1.5 cursor-pointer"
-            >
-              <Upload className="w-3.5 h-3.5 kafal-accent-text" />
-              <span>Restore Backup</span>
-            </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmClearDownloads(true)}
+                  className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-hairline)] text-[11px] font-bold kafal-text-primary flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5 text-pink-400" />
+                  <span>Clear</span>
+                </button>
+              )
+            )}
           </div>
         </div>
-      </div>
 
-      {/* 2. Admin & Artist Management CMS */}
-      {userProfile.role === 'Admin Archivist' && (
-        <div className="kafal-card rounded-3xl p-5 sm:p-6 space-y-5">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b-[1.5px] border-[var(--border-ink)]/15 pb-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <button
+            type="button"
+            onClick={onToggleAutoCache}
+            className="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl kafal-elevated border border-[var(--border-hairline)] text-left cursor-pointer"
+          >
+            <span className="text-xs font-semibold kafal-text-primary truncate">
+              Auto-Cache Played Songs
+            </span>
+            <span
+              className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold shrink-0 ${
+                autoCacheEnabled
+                  ? 'bg-gradient-to-r from-purple-600 to-pink-500 text-white'
+                  : 'bg-[var(--bg-card)] kafal-text-muted'
+              }`}
+            >
+              {autoCacheEnabled ? 'ON' : 'OFF'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              onToggleAutoDownloadFavPlaylists?.();
+              showToast(
+                autoDownloadFavPlaylists
+                  ? 'Auto-download for favorite playlists turned OFF.'
+                  : 'Auto-download for favorite playlists enabled.'
+              );
+            }}
+            className="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl kafal-elevated border border-[var(--border-hairline)] text-left cursor-pointer"
+          >
+            <span className="text-xs font-semibold kafal-text-primary truncate">
+              Auto-Download Liked Playlists
+            </span>
+            <span
+              className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold shrink-0 ${
+                autoDownloadFavPlaylists
+                  ? 'bg-gradient-to-r from-purple-600 to-pink-500 text-white'
+                  : 'bg-[var(--bg-card)] kafal-text-muted'
+              }`}
+            >
+              {autoDownloadFavPlaylists ? 'ON' : 'OFF'}
+            </span>
+          </button>
+        </div>
+      </section>
+
+      {/* Catalog Management Studio — ONLY visible to server-verified administrators */}
+      {isAuthorizedAdmin && (
+        <section className="kafal-card rounded-3xl p-4 sm:p-6 space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[var(--border-hairline)] pb-4">
             <div>
-              <span className="text-[11px] font-extrabold uppercase tracking-wider kafal-accent-text">
-                Authorized Content Management System
+              <span className="text-[11px] font-extrabold uppercase tracking-wider text-purple-400">
+                Authorized Content Management
               </span>
               <h3 className="font-display font-extrabold text-lg sm:text-xl kafal-text-primary">
-                Admin &amp; Artist Studio
+                Catalog Studio
               </h3>
             </div>
 
-            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+            <div className="-mx-4 px-4 sm:mx-0 sm:px-0 flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
               {(
                 [
                   { id: 'overview', label: 'Analytics' },
                   { id: 'artists', label: 'Artists' },
                   { id: 'upload', label: 'Upload Track' },
                   { id: 'albums', label: 'Albums' },
-                  { id: 'moderation', label: `Moderation (${submissions.filter((s) => s.status === 'pending').length})` },
+                  {
+                    id: 'moderation',
+                    label: `Moderation (${submissions.filter((s) => s.status === 'pending').length})`,
+                  },
                 ] as const
               ).map((t) => (
                 <button
                   key={t.id}
                   type="button"
                   onClick={() => setAdminSubTab(t.id)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap kafal-tactile cursor-pointer ${
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer ${
                     adminSubTab === t.id
                       ? 'kafal-btn-primary'
-                      : 'bg-[var(--bg-card)] kafal-text-primary'
+                      : 'bg-[var(--bg-elevated)] kafal-text-primary'
                   }`}
                 >
                   {t.label}
@@ -840,123 +754,115 @@ export const AdminAndProfileTab: React.FC<AdminAndProfileTabProps> = ({
             </div>
           </div>
 
-          {/* Sub-tab 1: Content Statistics & Overview */}
           {adminSubTab === 'overview' && (
             <div className="space-y-4">
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <div className="p-3.5 rounded-2xl kafal-elevated border-[1.5px] border-[var(--border-ink)]">
+                <div className="p-3.5 rounded-2xl kafal-elevated">
                   <span className="text-xs kafal-text-muted">Total Catalog Songs</span>
                   <p className="font-display font-extrabold text-2xl font-mono tabular-nums kafal-text-primary mt-1">
                     {allTracks.length}
                   </p>
                 </div>
-                <div className="p-3.5 rounded-2xl kafal-elevated border-[1.5px] border-[var(--border-ink)]">
+                <div className="p-3.5 rounded-2xl kafal-elevated">
                   <span className="text-xs kafal-text-muted">Verified Artists</span>
                   <p className="font-display font-extrabold text-2xl font-mono tabular-nums kafal-text-primary mt-1">
                     {allArtists.length}
                   </p>
                 </div>
-                <div className="p-3.5 rounded-2xl kafal-elevated border-[1.5px] border-[var(--border-ink)]">
-                  <span className="text-xs kafal-text-muted">Archival Albums</span>
+                <div className="p-3.5 rounded-2xl kafal-elevated">
+                  <span className="text-xs kafal-text-muted">Albums</span>
                   <p className="font-display font-extrabold text-2xl font-mono tabular-nums kafal-text-primary mt-1">
                     {allAlbums.length}
                   </p>
                 </div>
-                <div className="p-3.5 rounded-2xl kafal-elevated border-[1.5px] border-[var(--border-ink)]">
-                  <span className="text-xs kafal-text-muted">Pending Submissions</span>
-                  <p className="font-display font-extrabold text-2xl font-mono tabular-nums kafal-highlight-text mt-1">
+                <div className="p-3.5 rounded-2xl kafal-elevated">
+                  <span className="text-xs kafal-text-muted">Pending Review</span>
+                  <p className="font-display font-extrabold text-2xl font-mono tabular-nums text-pink-400 mt-1">
                     {submissions.filter((s) => s.status === 'pending').length}
                   </p>
                 </div>
               </div>
 
-              <div className="p-4 rounded-2xl kafal-elevated border-[1.5px] border-[var(--border-ink)] space-y-2.5">
+              <div className="p-4 rounded-2xl kafal-elevated space-y-2">
                 <h4 className="font-display font-bold text-xs uppercase tracking-wider kafal-text-muted">
-                  Regional Catalog Distribution
+                  Regional Distribution
                 </h4>
                 <div className="grid grid-cols-3 gap-3 text-xs font-mono tabular-nums">
                   <div>
                     <span className="kafal-text-secondary">Garhwali:</span>{' '}
-                    <strong className="kafal-text-primary">{garhwaliCount} tracks</strong>
+                    <strong className="kafal-text-primary">{garhwaliCount}</strong>
                   </div>
                   <div>
                     <span className="kafal-text-secondary">Kumaoni:</span>{' '}
-                    <strong className="kafal-text-primary">{kumaoniCount} tracks</strong>
+                    <strong className="kafal-text-primary">{kumaoniCount}</strong>
                   </div>
                   <div>
                     <span className="kafal-text-secondary">Jaunsari:</span>{' '}
-                    <strong className="kafal-text-primary">{jaunsariCount} tracks</strong>
+                    <strong className="kafal-text-primary">{jaunsariCount}</strong>
                   </div>
                 </div>
               </div>
             </div>
           )}
 
-          {/* Sub-tab 2: Add / Edit Artists */}
           {adminSubTab === 'artists' && (
-            <div className="space-y-5">
+            <div className="space-y-4">
               <form onSubmit={handleSaveArtist} className="space-y-3">
-                <h4 className="font-display font-bold text-sm kafal-text-primary">
-                  {editingArtistId ? 'Edit Artist Profile' : 'Add New Uttarakhand Artist'}
-                </h4>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <input
                     type="text"
                     required
                     value={artistName}
                     onChange={(e) => setArtistName(e.target.value)}
-                    placeholder="Artist Name (e.g. Heera Singh Rana)"
-                    className="px-3.5 py-2.5 rounded-xl kafal-elevated border-[1.5px] border-[var(--border-ink)] text-xs kafal-text-primary focus:outline-none"
+                    placeholder="Artist Name"
+                    className="px-3.5 py-2.5 rounded-xl kafal-elevated border border-[var(--border-hairline)] text-xs kafal-text-primary focus:outline-none"
                   />
                   <input
                     type="text"
                     value={artistDeva}
                     onChange={(e) => setArtistDeva(e.target.value)}
-                    placeholder="देवनागरी नाम (e.g. हीरा सिंह राणा)"
-                    className="px-3.5 py-2.5 rounded-xl kafal-elevated border-[1.5px] border-[var(--border-ink)] text-xs font-devanagari kafal-text-primary focus:outline-none"
+                    placeholder="देवनागरी नाम"
+                    className="px-3.5 py-2.5 rounded-xl kafal-elevated border border-[var(--border-hairline)] text-xs font-devanagari kafal-text-primary focus:outline-none"
                   />
                   <select
                     value={artistRegion}
                     onChange={(e) => setArtistRegion(e.target.value as RegionType)}
-                    className="px-3.5 py-2.5 rounded-xl kafal-elevated border-[1.5px] border-[var(--border-ink)] text-xs kafal-text-primary"
+                    className="px-3.5 py-2.5 rounded-xl kafal-elevated border border-[var(--border-hairline)] text-xs kafal-text-primary"
                   >
                     <option value="Garhwali">Garhwali</option>
                     <option value="Kumaoni">Kumaoni</option>
                     <option value="Jaunsari">Jaunsari</option>
                   </select>
                 </div>
-
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <input
                     type="text"
                     value={artistRoleTitle}
                     onChange={(e) => setArtistRoleTitle(e.target.value)}
-                    placeholder="Role / Title (e.g. Padma Shri • Folk Poet)"
-                    className="px-3.5 py-2.5 rounded-xl kafal-elevated border-[1.5px] border-[var(--border-ink)] text-xs kafal-text-primary focus:outline-none"
+                    placeholder="Role / Title"
+                    className="px-3.5 py-2.5 rounded-xl kafal-elevated border border-[var(--border-hairline)] text-xs kafal-text-primary focus:outline-none"
                   />
                   <input
                     type="text"
                     value={artistVideoId}
                     onChange={(e) => setArtistVideoId(e.target.value)}
-                    placeholder="YouTube Video ID for Portrait (e.g. JnLqkI-88Qo)"
-                    className="px-3.5 py-2.5 rounded-xl kafal-elevated border-[1.5px] border-[var(--border-ink)] text-xs kafal-text-primary focus:outline-none"
+                    placeholder="Portrait YouTube ID"
+                    className="px-3.5 py-2.5 rounded-xl kafal-elevated border border-[var(--border-hairline)] text-xs kafal-text-primary focus:outline-none"
                   />
                 </div>
-
                 <textarea
                   rows={2}
                   value={artistBio}
                   onChange={(e) => setArtistBio(e.target.value)}
-                  placeholder="Artist biography, musical lineage, and regional awards..."
-                  className="w-full px-3.5 py-2.5 rounded-xl kafal-elevated border-[1.5px] border-[var(--border-ink)] text-xs kafal-text-primary focus:outline-none"
+                  placeholder="Artist biography..."
+                  className="w-full px-3.5 py-2.5 rounded-xl kafal-elevated border border-[var(--border-hairline)] text-xs kafal-text-primary focus:outline-none"
                 />
-
                 <div className="flex items-center gap-2">
                   <button
                     type="submit"
-                    className="px-5 py-2.5 rounded-xl kafal-btn-primary kafal-tactile text-xs font-bold cursor-pointer"
+                    className="px-5 py-2.5 rounded-xl kafal-btn-primary text-xs font-bold cursor-pointer"
                   >
-                    {editingArtistId ? 'Update Artist' : 'Save Verified Artist'}
+                    {editingArtistId ? 'Update Artist' : 'Save Artist'}
                   </button>
                   {editingArtistId && (
                     <button
@@ -968,7 +874,7 @@ export const AdminAndProfileTab: React.FC<AdminAndProfileTabProps> = ({
                         setArtistRoleTitle('');
                         setArtistBio('');
                       }}
-                      className="px-4 py-2.5 rounded-xl kafal-elevated kafal-tactile text-xs font-bold kafal-text-secondary cursor-pointer"
+                      className="px-4 py-2.5 rounded-xl kafal-elevated text-xs font-bold kafal-text-secondary cursor-pointer"
                     >
                       Cancel
                     </button>
@@ -976,17 +882,14 @@ export const AdminAndProfileTab: React.FC<AdminAndProfileTabProps> = ({
                 </div>
               </form>
 
-              <div className="space-y-2 pt-3 border-t-[1.5px] border-[var(--border-ink)]/15 max-h-60 overflow-y-auto">
+              <div className="space-y-2 pt-3 border-t border-[var(--border-hairline)] max-h-60 overflow-y-auto">
                 {allArtists.map((a) => (
                   <div
                     key={a.id}
-                    className="flex items-center justify-between p-2.5 rounded-xl kafal-elevated border border-[var(--border-ink)] text-xs"
+                    className="flex items-center justify-between p-2.5 rounded-xl kafal-elevated text-xs gap-2"
                   >
-                    <div>
+                    <div className="min-w-0 truncate">
                       <span className="font-bold kafal-text-primary">{a.name}</span>{' '}
-                      <span className="font-devanagari kafal-accent-text">
-                        ({a.devanagariName})
-                      </span>{' '}
                       <span className="kafal-text-muted">· {a.region}</span>
                     </div>
                     <button
@@ -1006,7 +909,7 @@ export const AdminAndProfileTab: React.FC<AdminAndProfileTabProps> = ({
                         setArtistBio(a.bio);
                         setArtistVideoId(a.photoVideoId);
                       }}
-                      className="px-2.5 py-1 rounded-lg bg-[var(--bg-card)] kafal-tactile text-[11px] font-bold kafal-text-primary flex items-center gap-1 cursor-pointer"
+                      className="px-2.5 py-1 rounded-lg bg-[var(--bg-card)] text-[11px] font-bold kafal-text-primary flex items-center gap-1 cursor-pointer shrink-0"
                     >
                       <Edit3 className="w-3 h-3" />
                       <span>Edit</span>
@@ -1017,43 +920,38 @@ export const AdminAndProfileTab: React.FC<AdminAndProfileTabProps> = ({
             </div>
           )}
 
-          {/* Sub-tab 3: Upload Licensed Music */}
           {adminSubTab === 'upload' && (
             <form onSubmit={handleUploadTrack} className="space-y-3">
-              <h4 className="font-display font-bold text-sm kafal-text-primary">
-                Upload Licensed Song (YouTube ID or Direct Audio URL)
-              </h4>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <input
                   type="text"
                   required
                   value={trackTitle}
                   onChange={(e) => setTrackTitle(e.target.value)}
-                  placeholder="Song Title (English) *"
-                  className="px-3.5 py-2.5 rounded-xl kafal-elevated border-[1.5px] border-[var(--border-ink)] text-xs kafal-text-primary focus:outline-none"
+                  placeholder="Song Title *"
+                  className="px-3.5 py-2.5 rounded-xl kafal-elevated border border-[var(--border-hairline)] text-xs kafal-text-primary focus:outline-none"
                 />
                 <input
                   type="text"
                   value={trackDeva}
                   onChange={(e) => setTrackDeva(e.target.value)}
                   placeholder="देवनागरी शीर्षक"
-                  className="px-3.5 py-2.5 rounded-xl kafal-elevated border-[1.5px] border-[var(--border-ink)] text-xs font-devanagari kafal-text-primary focus:outline-none"
+                  className="px-3.5 py-2.5 rounded-xl kafal-elevated border border-[var(--border-hairline)] text-xs font-devanagari kafal-text-primary focus:outline-none"
                 />
               </div>
-
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <input
                   type="text"
                   required
                   value={trackArtist}
                   onChange={(e) => setTrackArtist(e.target.value)}
-                  placeholder="Lead Singer / Artist *"
-                  className="px-3.5 py-2.5 rounded-xl kafal-elevated border-[1.5px] border-[var(--border-ink)] text-xs kafal-text-primary focus:outline-none"
+                  placeholder="Lead Artist *"
+                  className="px-3.5 py-2.5 rounded-xl kafal-elevated border border-[var(--border-hairline)] text-xs kafal-text-primary focus:outline-none"
                 />
                 <select
                   value={trackRegion}
                   onChange={(e) => setTrackRegion(e.target.value as RegionType)}
-                  className="px-3.5 py-2.5 rounded-xl kafal-elevated border-[1.5px] border-[var(--border-ink)] text-xs kafal-text-primary"
+                  className="px-3.5 py-2.5 rounded-xl kafal-elevated border border-[var(--border-hairline)] text-xs kafal-text-primary"
                 >
                   <option value="Garhwali">Garhwali</option>
                   <option value="Kumaoni">Kumaoni</option>
@@ -1062,47 +960,41 @@ export const AdminAndProfileTab: React.FC<AdminAndProfileTabProps> = ({
                 <select
                   value={trackEra}
                   onChange={(e) => setTrackEra(e.target.value as EraType)}
-                  className="px-3.5 py-2.5 rounded-xl kafal-elevated border-[1.5px] border-[var(--border-ink)] text-xs kafal-text-primary"
+                  className="px-3.5 py-2.5 rounded-xl kafal-elevated border border-[var(--border-hairline)] text-xs kafal-text-primary"
                 >
                   <option value="Modern Indie">Modern Indie</option>
                   <option value="Golden Classics">Golden Classics</option>
                   <option value="2000s Revival">2000s Revival</option>
                 </select>
               </div>
-
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <input
                   type="text"
                   required
                   value={trackYoutubeOrUrl}
                   onChange={(e) => setTrackYoutubeOrUrl(e.target.value)}
-                  placeholder="YouTube URL / 11-char ID or Direct .mp3/.wav URL *"
-                  className="px-3.5 py-2.5 rounded-xl kafal-elevated border-[1.5px] border-[var(--border-ink)] text-xs kafal-text-primary focus:outline-none"
+                  placeholder="YouTube URL / ID or Direct Audio URL *"
+                  className="px-3.5 py-2.5 rounded-xl kafal-elevated border border-[var(--border-hairline)] text-xs kafal-text-primary focus:outline-none"
                 />
                 <input
                   type="text"
                   value={trackLicense}
                   onChange={(e) => setTrackLicense(e.target.value)}
-                  placeholder="License (e.g. CC-BY-4.0 / Archival License)"
-                  className="px-3.5 py-2.5 rounded-xl kafal-elevated border-[1.5px] border-[var(--border-ink)] text-xs kafal-text-primary focus:outline-none"
+                  placeholder="License"
+                  className="px-3.5 py-2.5 rounded-xl kafal-elevated border border-[var(--border-hairline)] text-xs kafal-text-primary focus:outline-none"
                 />
               </div>
-
               <button
                 type="submit"
-                className="px-5 py-2.5 rounded-xl kafal-btn-primary kafal-tactile text-xs font-bold cursor-pointer"
+                className="px-5 py-2.5 rounded-xl kafal-btn-primary text-xs font-bold cursor-pointer"
               >
-                Publish Track to Catalog
+                Publish Track
               </button>
             </form>
           )}
 
-          {/* Sub-tab 4: Manage Albums */}
           {adminSubTab === 'albums' && (
             <form onSubmit={handleCreateAlbum} className="space-y-3">
-              <h4 className="font-display font-bold text-sm kafal-text-primary">
-                Create New Archival Album or Cassette Collection
-              </h4>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <input
                   type="text"
@@ -1110,14 +1002,14 @@ export const AdminAndProfileTab: React.FC<AdminAndProfileTabProps> = ({
                   value={albumTitle}
                   onChange={(e) => setAlbumTitle(e.target.value)}
                   placeholder="Album Title *"
-                  className="px-3.5 py-2.5 rounded-xl kafal-elevated border-[1.5px] border-[var(--border-ink)] text-xs kafal-text-primary focus:outline-none"
+                  className="px-3.5 py-2.5 rounded-xl kafal-elevated border border-[var(--border-hairline)] text-xs kafal-text-primary focus:outline-none"
                 />
                 <input
                   type="text"
                   value={albumDeva}
                   onChange={(e) => setAlbumDeva(e.target.value)}
                   placeholder="देवनागरी एल्बम नाम"
-                  className="px-3.5 py-2.5 rounded-xl kafal-elevated border-[1.5px] border-[var(--border-ink)] text-xs font-devanagari kafal-text-primary focus:outline-none"
+                  className="px-3.5 py-2.5 rounded-xl kafal-elevated border border-[var(--border-hairline)] text-xs font-devanagari kafal-text-primary focus:outline-none"
                 />
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -1127,12 +1019,12 @@ export const AdminAndProfileTab: React.FC<AdminAndProfileTabProps> = ({
                   value={albumArtist}
                   onChange={(e) => setAlbumArtist(e.target.value)}
                   placeholder="Primary Artist *"
-                  className="px-3.5 py-2.5 rounded-xl kafal-elevated border-[1.5px] border-[var(--border-ink)] text-xs kafal-text-primary focus:outline-none"
+                  className="px-3.5 py-2.5 rounded-xl kafal-elevated border border-[var(--border-hairline)] text-xs kafal-text-primary focus:outline-none"
                 />
                 <select
                   value={albumRegion}
                   onChange={(e) => setAlbumRegion(e.target.value as RegionType)}
-                  className="px-3.5 py-2.5 rounded-xl kafal-elevated border-[1.5px] border-[var(--border-ink)] text-xs kafal-text-primary"
+                  className="px-3.5 py-2.5 rounded-xl kafal-elevated border border-[var(--border-hairline)] text-xs kafal-text-primary"
                 >
                   <option value="Garhwali">Garhwali</option>
                   <option value="Kumaoni">Kumaoni</option>
@@ -1142,72 +1034,62 @@ export const AdminAndProfileTab: React.FC<AdminAndProfileTabProps> = ({
                   type="text"
                   value={albumYear}
                   onChange={(e) => setAlbumYear(e.target.value)}
-                  placeholder="Release Year (e.g. 1995 or 2026)"
-                  className="px-3.5 py-2.5 rounded-xl kafal-elevated border-[1.5px] border-[var(--border-ink)] text-xs kafal-text-primary focus:outline-none"
+                  placeholder="Release Year"
+                  className="px-3.5 py-2.5 rounded-xl kafal-elevated border border-[var(--border-hairline)] text-xs kafal-text-primary focus:outline-none"
                 />
               </div>
               <textarea
                 rows={2}
                 value={albumNotes}
                 onChange={(e) => setAlbumNotes(e.target.value)}
-                placeholder="Liner notes & cultural significance..."
-                className="w-full px-3.5 py-2.5 rounded-xl kafal-elevated border-[1.5px] border-[var(--border-ink)] text-xs kafal-text-primary focus:outline-none"
+                placeholder="Liner notes..."
+                className="w-full px-3.5 py-2.5 rounded-xl kafal-elevated border border-[var(--border-hairline)] text-xs kafal-text-primary focus:outline-none"
               />
               <button
                 type="submit"
-                className="px-5 py-2.5 rounded-xl kafal-btn-primary kafal-tactile text-xs font-bold cursor-pointer"
+                className="px-5 py-2.5 rounded-xl kafal-btn-primary text-xs font-bold cursor-pointer"
               >
-                Save Album Collection
+                Save Album
               </button>
             </form>
           )}
 
-          {/* Sub-tab 5: Moderate Artist Submissions */}
           {adminSubTab === 'moderation' && (
             <div className="space-y-3">
-              <h4 className="font-display font-bold text-sm kafal-text-primary">
-                Community &amp; Artist Song Submissions Queue
-              </h4>
               {submissions.map((sub) => (
                 <div
                   key={sub.id}
-                  className="p-3.5 rounded-2xl kafal-elevated border-[1.5px] border-[var(--border-ink)] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  className="p-3.5 rounded-2xl kafal-elevated flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                 >
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-display font-bold text-sm kafal-text-primary">
-                        {sub.title}
-                      </span>
-                      <span className="font-devanagari text-xs font-bold kafal-accent-text">
-                        ({sub.devanagariTitle})
-                      </span>
-                    </div>
-                    <p className="text-xs kafal-text-secondary">
-                      Artist: {sub.artist} · Region: {sub.region} · Submitted by @{sub.submittedBy}
+                  <div className="min-w-0">
+                    <span className="font-display font-bold text-sm kafal-text-primary">
+                      {sub.title}
+                    </span>
+                    <p className="text-xs kafal-text-secondary truncate">
+                      {sub.artist} · {sub.region}
                     </p>
                   </div>
-
                   <div className="flex items-center gap-2 shrink-0">
                     {sub.status === 'pending' ? (
                       <>
                         <button
                           type="button"
                           onClick={() => handleModerateSubmission(sub, 'approved')}
-                          className="px-3.5 py-1.5 rounded-xl kafal-sync-pill kafal-tactile text-xs font-bold cursor-pointer"
+                          className="px-3.5 py-1.5 rounded-xl kafal-sync-pill text-xs font-bold cursor-pointer"
                         >
-                          Approve &amp; Publish
+                          Approve
                         </button>
                         <button
                           type="button"
                           onClick={() => handleModerateSubmission(sub, 'rejected')}
-                          className="px-3.5 py-1.5 rounded-xl kafal-highlight-bg kafal-tactile text-xs font-bold cursor-pointer"
+                          className="px-3.5 py-1.5 rounded-xl bg-pink-500/15 text-pink-400 text-xs font-bold cursor-pointer"
                         >
                           Reject
                         </button>
                       </>
                     ) : (
                       <span className="text-xs font-bold uppercase kafal-text-muted">
-                        Status: {sub.status}
+                        {sub.status}
                       </span>
                     )}
                   </div>
@@ -1215,7 +1097,7 @@ export const AdminAndProfileTab: React.FC<AdminAndProfileTabProps> = ({
               ))}
             </div>
           )}
-        </div>
+        </section>
       )}
     </div>
   );

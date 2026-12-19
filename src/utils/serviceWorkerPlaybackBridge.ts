@@ -62,10 +62,18 @@ let registrationPromise: Promise<ServiceWorkerRegistration | null> | null = null
  * Capacitor Android/iOS WebViews where static assets are already bundled locally.
  */
 export function registerPlaybackServiceWorker(): Promise<ServiceWorkerRegistration | null> {
+  const isPreviewHost =
+    typeof window !== 'undefined' &&
+    (window.location.hostname === 'localhost' ||
+      window.location.hostname === '127.0.0.1' ||
+      window.location.hostname.endsWith('.run.app') ||
+      window.location.hostname.includes('aistudio'));
+
   if (
     typeof window === 'undefined' ||
     !('serviceWorker' in navigator) ||
     isCapacitorNative() ||
+    isPreviewHost ||
     window.location.protocol === 'file:'
   ) {
     return Promise.resolve(null);
@@ -78,7 +86,7 @@ export function registerPlaybackServiceWorker(): Promise<ServiceWorkerRegistrati
       'controllerchange',
       () => {
         try {
-          const reloadKey = 'kafal_sw_reloaded_v24';
+          const reloadKey = 'kafal_sw_reloaded_v27';
           if (window.sessionStorage.getItem(reloadKey)) return;
           window.sessionStorage.setItem(reloadKey, '1');
         } catch {

@@ -19,7 +19,7 @@ export interface AmbientPalette {
 export interface DynamicTrackTheme {
   /** High-contrast solid fill for Play/Pause, progress bar fill, and primary buttons */
   accentSolid: string;
-  /** WCAG AA+ foreground icon/text color on top of accentSolid (#FFFFFF or #0B1218) */
+  /** WCAG AA+ foreground icon/text color on top of accentSolid (#FFFFFF or #09090B) */
   accentOnSolid: string;
   /** WCAG AA+ text/icon accent color readable on cards & canvas in the active mode */
   accentText: string;
@@ -31,7 +31,7 @@ export interface DynamicTrackTheme {
   accentShadow: string;
   /** Soft radial glow color behind square artwork */
   artworkGlow: string;
-  /** Subtle ambient wash layered on top of the Alpine Snow / Midnight Ridge canvas */
+  /** Subtle ambient wash layered on top of the Obsidian Pulse canvas */
   ambientWash: string;
   /** Top atmospheric radial halo color */
   ambientHalo: string;
@@ -49,6 +49,18 @@ export interface DynamicTrackTheme {
   primaryText: string;
   /** Guaranteed high-contrast secondary text color */
   secondaryText: string;
+  /** Ambient primary orb RGB triplet ("r, g, b") calibrated for full-screen glow */
+  glowPrimaryRgb: string;
+  /** Ambient secondary orb RGB triplet ("r, g, b") calibrated for full-screen glow */
+  glowSecondaryRgb: string;
+  /** Ambient tertiary harmonic orb RGB triplet ("r, g, b") calibrated for depth */
+  glowTertiaryRgb: string;
+  /** Multi-stop radial halo behind the vinyl disc / cover artwork */
+  haloGradient: string;
+  /** Luminous disc / artwork border rim gradient derived from track palette */
+  glowRimGradient: string;
+  /** Whether Dynamic Cover Accent is currently active in user settings */
+  dynamicAccentEnabled: boolean;
   /** Whether the base hue came from live pixel sampling or deterministic fallback */
   source: 'extracted' | 'fallback';
 }
@@ -58,44 +70,42 @@ type RgbTuple = [number, number, number];
 interface ExtractedSwatch {
   dominant: RgbTuple;
   secondary: RgbTuple;
+  tertiary: RgbTuple;
   source: 'extracted' | 'fallback';
 }
 
-// Curated Nanda Devi Glacier & Copper + Himalayan Alpine deterministic fallbacks
-const DETERMINISTIC_PALETTES: Array<{ dominant: RgbTuple; secondary: RgbTuple }> = [
-  // Nanda Devi Glacier Blue & Copper
-  { dominant: [2, 132, 199], secondary: [194, 89, 43] },
-  // Copper Clay & Glacial Slate
-  { dominant: [200, 109, 59], secondary: [15, 76, 92] },
-  // Himalayan Pine Teal & Warm Ochre
-  { dominant: [15, 118, 110], secondary: [180, 83, 9] },
-  // Alpine Forest & Terracotta
-  { dominant: [45, 106, 79], secondary: [194, 89, 43] },
-  // Dusk Ridge Indigo & Glacier Sky
-  { dominant: [79, 70, 229], secondary: [2, 132, 199] },
-  // Rhododendron Berry & Warm Amber
-  { dominant: [190, 18, 60], secondary: [217, 119, 6] },
-  // High Altitude Cobalt & Teal
-  { dominant: [37, 99, 235], secondary: [13, 148, 136] },
-  // Saffron Ridge & Deep Slate
-  { dominant: [180, 83, 9], secondary: [14, 116, 144] },
+// Curated Obsidian Pulse (Coral-Crimson, Ember & Deep Slate) deterministic fallbacks
+const DETERMINISTIC_PALETTES: Array<{
+  dominant: RgbTuple;
+  secondary: RgbTuple;
+  tertiary: RgbTuple;
+}> = [
+  // Obsidian Pulse Coral-Crimson, Warm Rose & Deep Charcoal
+  { dominant: [255, 59, 92], secondary: [225, 29, 72], tertiary: [255, 107, 129] },
+  // Crimson Ember, Coral Sunset & Velvet Wine
+  { dominant: [239, 68, 68], secondary: [255, 59, 92], tertiary: [190, 24, 93] },
+  // Ruby Pulse, Burnt Amber & Obsidian Rose
+  { dominant: [225, 29, 72], secondary: [249, 115, 22], tertiary: [255, 92, 117] },
+  // Signal Rose, Deep Garnet & Soft Peach
+  { dominant: [244, 63, 94], secondary: [159, 18, 57], tertiary: [251, 113, 133] },
+  // Scarlet Flare, Copper Dusk & Crimson
+  { dominant: [255, 77, 94], secondary: [234, 88, 12], tertiary: [225, 29, 72] },
+  // Velvet Berry, Coral Glow & Wine
+  { dominant: [190, 24, 93], secondary: [255, 59, 92], tertiary: [244, 63, 94] },
 ];
 
 const REGION_PALETTES: Record<string, AmbientPalette[]> = {
   Garhwali: [
-    { primary: '200, 109, 59', secondary: '2, 132, 199', accent: '180, 83, 9' },
-    { primary: '190, 18, 60', secondary: '200, 109, 59', accent: '15, 118, 110' },
-    { primary: '2, 132, 199', secondary: '194, 89, 43', accent: '79, 70, 229' },
+    { primary: '255, 59, 92', secondary: '225, 29, 72', accent: '255, 107, 129' },
+    { primary: '244, 63, 94', secondary: '249, 115, 22', accent: '190, 24, 93' },
   ],
   Kumaoni: [
-    { primary: '15, 118, 110', secondary: '200, 109, 59', accent: '2, 132, 199' },
-    { primary: '45, 106, 79', secondary: '180, 83, 9', accent: '2, 132, 199' },
-    { primary: '2, 132, 199', secondary: '15, 118, 110', accent: '194, 89, 43' },
+    { primary: '225, 29, 72', secondary: '255, 59, 92', accent: '251, 113, 133' },
+    { primary: '239, 68, 68', secondary: '190, 24, 93', accent: '255, 107, 129' },
   ],
   Jaunsari: [
-    { primary: '79, 70, 229', secondary: '2, 132, 199', accent: '200, 109, 59' },
-    { primary: '37, 99, 235', secondary: '15, 118, 110', accent: '180, 83, 9' },
-    { primary: '194, 89, 43', secondary: '45, 106, 79', accent: '2, 132, 199' },
+    { primary: '255, 77, 94', secondary: '225, 29, 72', accent: '249, 115, 22' },
+    { primary: '190, 24, 93', secondary: '255, 59, 92', accent: '251, 113, 133' },
   ],
 };
 
@@ -203,11 +213,9 @@ function getContrastRatio(a: RgbTuple, b: RgbTuple): number {
 }
 
 const WHITE_RGB: RgbTuple = [255, 255, 255];
-const DARK_INK_RGB: RgbTuple = [13, 19, 24]; // #0D1318
-const LIGHT_CARD_RGB: RgbTuple = [255, 255, 255];
-const LIGHT_SURFACE_RGB: RgbTuple = [231, 240, 245]; // #E7F0F5
-const DARK_CARD_RGB: RgbTuple = [21, 30, 38]; // #151E26
-const DARK_CANVAS_RGB: RgbTuple = [13, 19, 24]; // #0D1318
+const DARK_INK_RGB: RgbTuple = [9, 9, 11]; // #09090B (Obsidian Pulse)
+const DARK_CARD_RGB: RgbTuple = [20, 20, 23]; // #141417 (Obsidian Pulse surface)
+const DARK_CANVAS_RGB: RgbTuple = [9, 9, 11]; // #09090B (Obsidian Pulse canvas)
 
 /**
  * Adjusts lightness for a given hue/saturation until the target WCAG contrast
@@ -245,6 +253,7 @@ export function getDeterministicTrackSwatch(track: Track): ExtractedSwatch {
   return {
     dominant: pick.dominant,
     secondary: pick.secondary,
+    tertiary: pick.tertiary,
     source: 'fallback',
   };
 }
@@ -262,139 +271,133 @@ export function getSeededFallbackPalette(track: Track): AmbientPalette {
  */
 export function buildDynamicTrackTheme(
   swatch: ExtractedSwatch,
-  isDark: boolean
+  isDark: boolean,
+  dynamicAccentEnabled = true
 ): DynamicTrackTheme {
   const [rawHue, rawSat] = rgbToHsl(swatch.dominant);
-  const [secHue] = rgbToHsl(swatch.secondary);
+  const [secHue, secSat] = rgbToHsl(swatch.secondary);
+  const [terHue, terSat] = rgbToHsl(swatch.tertiary || swatch.secondary);
 
-  // If the sampled image is near-greyscale (very low saturation), softly steer
-  // toward Nanda Devi Glacier Blue (200°) so accents still feel intentional.
-  const effectiveHue = rawSat < 10 ? 200 : rawHue;
-  const effectiveSecondaryHue = rawSat < 10 ? 22 : secHue;
+  // If the sampled image is near-greyscale, softly steer toward Coral-Crimson (350°), Ruby (344°), and Deep Rose (338°)
+  const effectiveHue = rawSat < 10 ? 350 : rawHue;
+  const effectiveSecondaryHue =
+    rawSat < 10
+      ? 344
+      : secSat < 10
+        ? (effectiveHue + 28) % 360
+        : secHue;
+  const effectiveTertiaryHue =
+    rawSat < 10
+      ? 338
+      : terSat < 10
+        ? (effectiveHue + 332) % 360
+        : terHue;
 
   if (!isDark) {
-    // ALPINE SNOW LIGHT MODE: rich readable accent + whisper-soft atmospheric tint
-    const solidSat = clamp(rawSat < 10 ? 58 : rawSat * 0.92, 42, 72);
-    const solidRgb = ensureContrastAgainst(
-      effectiveHue,
-      solidSat,
-      38,
-      'darken',
-      [WHITE_RGB],
-      4.8
-    );
+    const solidSat = clamp(rawSat < 10 ? 84 : rawSat * 0.90, 48, 86);
+    const solidRgb: RgbTuple =
+      dynamicAccentEnabled && swatch.source === 'extracted'
+        ? ensureContrastAgainst(effectiveHue, solidSat, 44, 'darken', [WHITE_RGB], 4.6)
+        : [255, 59, 92]; // #FF3B5C
 
-    const textSat = clamp(solidSat, 44, 74);
-    const textRgb = ensureContrastAgainst(
-      effectiveHue,
-      textSat,
-      34,
-      'darken',
-      [LIGHT_CARD_RGB, LIGHT_SURFACE_RGB],
-      4.8
-    );
+    const textRgb: RgbTuple =
+      dynamicAccentEnabled && swatch.source === 'extracted'
+        ? ensureContrastAgainst(effectiveHue, clamp(solidSat, 50, 82), 38, 'darken', [WHITE_RGB, [247, 247, 248]], 4.9)
+        : [225, 29, 72]; // #E11D48 AA+ on white
 
-    const tintRgb = hslToRgb(effectiveHue, clamp(solidSat, 36, 62), 54);
-    const secondaryTintRgb = hslToRgb(
-      effectiveSecondaryHue,
-      clamp(solidSat * 0.85, 32, 58),
-      56
-    );
+    const tintRgb = hslToRgb(effectiveHue, clamp(solidSat, 46, 76), 56);
+    const secondaryTintRgb = hslToRgb(effectiveSecondaryHue, clamp(solidSat * 0.85, 40, 68), 58);
+    const tertiaryTintRgb = hslToRgb(effectiveTertiaryHue, clamp(solidSat * 0.78, 36, 62), 60);
     const [tr, tg, tb] = tintRgb;
     const [sr, sg, sb] = secondaryTintRgb;
+    const [hr, hg, hb] = tertiaryTintRgb;
     const [ar, ag, ab] = solidRgb;
 
     return {
       accentSolid: rgbToHex(solidRgb),
       accentOnSolid: '#FFFFFF',
       accentText: rgbToHex(textRgb),
-      accentSoftBg: `rgba(${ar}, ${ag}, ${ab}, 0.11)`,
-      accentSoftBorder: `rgba(${ar}, ${ag}, ${ab}, 0.34)`,
-      accentShadow: `0 12px 28px -8px rgba(${ar}, ${ag}, ${ab}, 0.48)`,
-      artworkGlow: `rgba(${tr}, ${tg}, ${tb}, 0.30)`,
-      ambientWash: `radial-gradient(110% 62% at 50% 0%, rgba(${tr}, ${tg}, ${tb}, 0.17) 0%, rgba(${sr}, ${sg}, ${sb}, 0.08) 44%, rgba(244, 247, 250, 0) 82%)`,
-      ambientHalo: `rgba(${tr}, ${tg}, ${tb}, 0.22)`,
-      tabTrackBg: `rgba(${tr}, ${tg}, ${tb}, 0.10)`,
-      tabTrackBorder: `rgba(${ar}, ${ag}, ${ab}, 0.18)`,
+      accentSoftBg: `rgba(${ar}, ${ag}, ${ab}, 0.10)`,
+      accentSoftBorder: `rgba(${ar}, ${ag}, ${ab}, 0.28)`,
+      accentShadow: `0 10px 24px -8px rgba(${ar}, ${ag}, ${ab}, 0.36)`,
+      artworkGlow: `rgba(${tr}, ${tg}, ${tb}, 0.24)`,
+      ambientWash: `radial-gradient(115% 65% at 50% 0%, rgba(${tr}, ${tg}, ${tb}, 0.15) 0%, rgba(${sr}, ${sg}, ${sb}, 0.08) 45%, rgba(255, 255, 255, 0) 82%)`,
+      ambientHalo: `rgba(${tr}, ${tg}, ${tb}, 0.20)`,
+      tabTrackBg: 'rgba(247, 247, 248, 0.92)',
+      tabTrackBorder: 'rgba(9, 9, 11, 0.08)',
       tabActiveBg: '#FFFFFF',
       tabActiveBorder: `rgba(${ar}, ${ag}, ${ab}, 0.26)`,
-      progressTrackBg: 'rgba(12, 22, 29, 0.15)',
-      primaryText: '#0C161D',
-      secondaryText: '#3E5260',
+      progressTrackBg: 'rgba(9, 9, 11, 0.12)',
+      primaryText: '#09090B',
+      secondaryText: '#52525B',
+      glowPrimaryRgb: `${tr}, ${tg}, ${tb}`,
+      glowSecondaryRgb: `${sr}, ${sg}, ${sb}`,
+      glowTertiaryRgb: `${hr}, ${hg}, ${hb}`,
+      haloGradient: `radial-gradient(circle at 38% 36%, rgba(${tr}, ${tg}, ${tb}, 0.26) 0%, rgba(${sr}, ${sg}, ${sb}, 0.16) 52%, rgba(255, 255, 255, 0) 78%)`,
+      glowRimGradient: `linear-gradient(135deg, rgba(${tr}, ${tg}, ${tb}, 0.44) 0%, rgba(${sr}, ${sg}, ${sb}, 0.36) 55%, rgba(${hr}, ${hg}, ${hb}, 0.30) 100%)`,
+      dynamicAccentEnabled,
       source: swatch.source,
     };
   }
 
-  // MIDNIGHT RIDGE DARK MODE: luminous contrast-checked accent + restrained moody wash
-  const solidSat = clamp(rawSat < 10 ? 64 : rawSat * 0.95, 48, 78);
-  const candidateBright = hslToRgb(effectiveHue, solidSat, 62);
+  // OBSIDIAN PULSE DARK MODE: artwork-derived ambient glow with crisp #FFFFFF/#A1A1AA text
+  const solidSat = clamp(rawSat < 10 ? 85 : rawSat * 0.94, 52, 92);
+  const candidateBright = hslToRgb(effectiveHue, solidSat, 60);
   const contrastWithDarkInk = getContrastRatio(candidateBright, DARK_INK_RGB);
   const contrastWithWhite = getContrastRatio(candidateBright, WHITE_RGB);
 
   let solidRgb: RgbTuple;
   let accentOnSolid: string;
 
-  if (contrastWithDarkInk >= contrastWithWhite) {
-    // Luminous accent with crisp dark ink icon (guaranteed >= 5.2:1 contrast)
-    solidRgb = ensureContrastAgainst(
-      effectiveHue,
-      solidSat,
-      62,
-      'lighten',
-      [DARK_INK_RGB, DARK_CANVAS_RGB],
-      5.2
-    );
-    accentOnSolid = '#0C161D';
+  if (dynamicAccentEnabled && swatch.source === 'extracted') {
+    if (contrastWithWhite >= 4.2 || contrastWithWhite >= contrastWithDarkInk) {
+      solidRgb = ensureContrastAgainst(effectiveHue, solidSat, 48, 'darken', [WHITE_RGB], 4.5);
+      accentOnSolid = '#FFFFFF';
+    } else {
+      solidRgb = ensureContrastAgainst(effectiveHue, solidSat, 62, 'lighten', [DARK_INK_RGB], 5.0);
+      accentOnSolid = '#09090B';
+    }
   } else {
-    // Rich deep-vibrant accent with pure white icon (guaranteed >= 5.0:1 contrast)
-    solidRgb = ensureContrastAgainst(
-      effectiveHue,
-      solidSat,
-      46,
-      'darken',
-      [WHITE_RGB],
-      5.0
-    );
+    solidRgb = [255, 59, 92]; // #FF3B5C Obsidian Pulse signature accent
     accentOnSolid = '#FFFFFF';
   }
 
-  // Readable accent text on dark Midnight Ridge cards (#13222C) & canvas (#0B1218)
-  const textRgb = ensureContrastAgainst(
-    effectiveHue,
-    clamp(solidSat, 50, 82),
-    68,
-    'lighten',
-    [DARK_CARD_RGB, DARK_CANVAS_RGB],
-    5.4
-  );
+  const textRgb =
+    dynamicAccentEnabled && swatch.source === 'extracted'
+      ? ensureContrastAgainst(effectiveHue, clamp(solidSat, 54, 88), 68, 'lighten', [DARK_CARD_RGB, DARK_CANVAS_RGB], 5.2)
+      : [255, 59, 92] as RgbTuple;
 
-  const tintRgb = hslToRgb(effectiveHue, clamp(solidSat, 44, 72), 48);
-  const secondaryTintRgb = hslToRgb(
-    effectiveSecondaryHue,
-    clamp(solidSat * 0.85, 38, 66),
-    44
-  );
+  const tintRgb = hslToRgb(effectiveHue, clamp(solidSat, 52, 82), 52);
+  const secondaryTintRgb = hslToRgb(effectiveSecondaryHue, clamp(solidSat * 0.9, 44, 72), 48);
+  const tertiaryTintRgb = hslToRgb(effectiveTertiaryHue, clamp(solidSat * 0.8, 40, 64), 46);
   const [tr, tg, tb] = tintRgb;
   const [sr, sg, sb] = secondaryTintRgb;
+  const [hr, hg, hb] = tertiaryTintRgb;
   const [ar, ag, ab] = textRgb;
 
   return {
     accentSolid: rgbToHex(solidRgb),
     accentOnSolid,
     accentText: rgbToHex(textRgb),
-    accentSoftBg: `rgba(${ar}, ${ag}, ${ab}, 0.16)`,
-    accentSoftBorder: `rgba(${ar}, ${ag}, ${ab}, 0.40)`,
-    accentShadow: `0 12px 30px -8px rgba(${tr}, ${tg}, ${tb}, 0.52)`,
-    artworkGlow: `rgba(${tr}, ${tg}, ${tb}, 0.36)`,
-    ambientWash: `radial-gradient(115% 65% at 50% 0%, rgba(${tr}, ${tg}, ${tb}, 0.28) 0%, rgba(${sr}, ${sg}, ${sb}, 0.12) 46%, rgba(13, 19, 24, 0) 84%)`,
+    accentSoftBg: `rgba(${ar}, ${ag}, ${ab}, 0.14)`,
+    accentSoftBorder: `rgba(${ar}, ${ag}, ${ab}, 0.30)`,
+    accentShadow: `0 10px 26px -8px rgba(${tr}, ${tg}, ${tb}, 0.44)`,
+    artworkGlow: `rgba(${tr}, ${tg}, ${tb}, 0.34)`,
+    ambientWash: `radial-gradient(115% 65% at 50% 0%, rgba(${tr}, ${tg}, ${tb}, 0.24) 0%, rgba(${sr}, ${sg}, ${sb}, 0.12) 45%, rgba(9, 9, 11, 0) 82%)`,
     ambientHalo: `rgba(${tr}, ${tg}, ${tb}, 0.28)`,
-    tabTrackBg: 'rgba(21, 30, 38, 0.90)',
-    tabTrackBorder: `rgba(${ar}, ${ag}, ${ab}, 0.22)`,
-    tabActiveBg: '#1D2833',
-    tabActiveBorder: `rgba(${ar}, ${ag}, ${ab}, 0.38)`,
-    progressTrackBg: 'rgba(242, 247, 250, 0.18)',
-    primaryText: '#F2F7FA',
-    secondaryText: '#A6BCCB',
+    tabTrackBg: 'rgba(20, 20, 23, 0.88)',
+    tabTrackBorder: 'rgba(255, 255, 255, 0.08)',
+    tabActiveBg: '#1C1C21',
+    tabActiveBorder: `rgba(${ar}, ${ag}, ${ab}, 0.34)`,
+    progressTrackBg: 'rgba(255, 255, 255, 0.14)',
+    primaryText: '#FFFFFF',
+    secondaryText: '#A1A1AA',
+    glowPrimaryRgb: `${tr}, ${tg}, ${tb}`,
+    glowSecondaryRgb: `${sr}, ${sg}, ${sb}`,
+    glowTertiaryRgb: `${hr}, ${hg}, ${hb}`,
+    haloGradient: `radial-gradient(circle at 38% 36%, rgba(${tr}, ${tg}, ${tb}, 0.38) 0%, rgba(${sr}, ${sg}, ${sb}, 0.24) 52%, rgba(9, 9, 11, 0) 78%)`,
+    glowRimGradient: `linear-gradient(135deg, rgba(${tr}, ${tg}, ${tb}, 0.56) 0%, rgba(${sr}, ${sg}, ${sb}, 0.48) 55%, rgba(${hr}, ${hg}, ${hb}, 0.40) 100%)`,
+    dynamicAccentEnabled,
     source: swatch.source,
   };
 }
@@ -509,6 +512,7 @@ async function sampleImageSwatch(src: string): Promise<ExtractedSwatch | null> {
 
         let dominant: RgbTuple;
         let secondary: RgbTuple;
+        let tertiary: RgbTuple;
 
         if (ranked.length > 0) {
           const top = ranked[0];
@@ -523,17 +527,34 @@ async function sampleImageSwatch(src: string): Promise<ExtractedSwatch | null> {
             clampByte(second.g / second.weight),
             clampByte(second.b / second.weight),
           ];
+          if (ranked.length >= 3) {
+            const third = ranked[2];
+            tertiary = [
+              clampByte(third.r / third.weight),
+              clampByte(third.g / third.weight),
+              clampByte(third.b / third.weight),
+            ];
+          } else {
+            const [dh, ds, dl] = rgbToHsl(dominant);
+            tertiary = hslToRgb(
+              (dh + 38) % 360,
+              clamp(ds, 38, 72),
+              clamp(dl, 38, 60)
+            );
+          }
         } else {
-          // Neutral / monochrome artwork: fall back to average tone
+          // Neutral / monochrome artwork: fall back to average tone + gentle harmonic shift
           dominant = [
             clampByte(sumR / validCount),
             clampByte(sumG / validCount),
             clampByte(sumB / validCount),
           ];
           secondary = dominant;
+          const [dh, ds, dl] = rgbToHsl(dominant);
+          tertiary = hslToRgb((dh + 35) % 360, clamp(ds + 18, 28, 60), clamp(dl, 40, 58));
         }
 
-        finish({ dominant, secondary, source: 'extracted' });
+        finish({ dominant, secondary, tertiary, source: 'extracted' });
       } catch {
         // Canvas tainted by CORS or image decode unavailable — silently fall back
         finish(null);
@@ -604,13 +625,26 @@ export function readDynamicThumbnailAccent(): boolean {
   }
 }
 
+let accentNotifyScheduled = false;
+
 export function saveDynamicThumbnailAccent(enabled: boolean): void {
   try {
     localStorage.setItem(DYNAMIC_THUMBNAIL_ACCENT_KEY, String(enabled));
   } catch {
     // ignore storage errors
   }
-  dynamicAccentListeners.forEach((fn) => fn());
+  if (accentNotifyScheduled) return;
+  accentNotifyScheduled = true;
+  queueMicrotask(() => {
+    accentNotifyScheduled = false;
+    dynamicAccentListeners.forEach((fn) => {
+      try {
+        fn();
+      } catch {
+        // ignore subscriber errors
+      }
+    });
+  });
 }
 
 export function subscribeDynamicThumbnailAccent(
@@ -625,13 +659,14 @@ export function subscribeDynamicThumbnailAccent(
 const DEFAULT_FALLBACK_SWATCH: ExtractedSwatch = {
   dominant: DETERMINISTIC_PALETTES[0].dominant,
   secondary: DETERMINISTIC_PALETTES[0].secondary,
+  tertiary: DETERMINISTIC_PALETTES[0].tertiary,
   source: 'fallback',
 };
 
 /**
  * React hook that derives a CORS-safe, WCAG contrast-verified Now Playing theme
  * dynamically from the active track's cover thumbnail, falling back cleanly and
- * deterministically to Kafal FM's Nanda Devi Glacier & Copper / Alpine Snow palette.
+ * deterministically to Kafal FM's Obsidian Pulse coral-crimson/rose palette.
  */
 export function useDynamicTrackTheme(
   track: Track | null,
@@ -699,8 +734,8 @@ export function useDynamicTrackTheme(
 
   const effectiveSwatch = dynamicAccentEnabled ? swatch : DEFAULT_FALLBACK_SWATCH;
   return useMemo(
-    () => buildDynamicTrackTheme(effectiveSwatch, isDark),
-    [effectiveSwatch, isDark]
+    () => buildDynamicTrackTheme(effectiveSwatch, isDark, dynamicAccentEnabled),
+    [effectiveSwatch, isDark, dynamicAccentEnabled]
   );
 }
 

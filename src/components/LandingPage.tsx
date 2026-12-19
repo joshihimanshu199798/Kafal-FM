@@ -42,7 +42,7 @@ interface LandingPageProps {
   onSelectArtist: (artist: ArtistProfile) => void;
   onToggleFavorite: (trackId: string, e?: React.MouseEvent) => void;
   onToggleCacheTrack?: (track: Track, e?: React.MouseEvent) => void;
-  onNavigateTab: (tab: 'explore' | 'artists' | 'vault' | 'profile') => void;
+  onNavigateTab: (tab: 'explore' | 'artists' | 'media-player' | 'profile') => void;
 }
 
 const formatDuration = (secs: number): string => {
@@ -168,7 +168,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <span aria-hidden="true">·</span>
               <span>Browse 1952–2026 by Year</span>
               <span aria-hidden="true">·</span>
-              <span>Background Play &amp; Offline Vault</span>
+              <span>Background Play &amp; Downloads</span>
             </div>
           </div>
         </div>
@@ -178,6 +178,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           <img
             src={heroMountainImg}
             alt="Uttarakhand mountain dawn ridges with traditional bamboo Bansuri flute and Damau drum"
+            decoding="async"
             referrerPolicy="no-referrer"
             className="absolute inset-0 w-full h-full object-cover"
           />
@@ -233,7 +234,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           <p className="text-[11px] kafal-text-muted">7 decades of Pahadi folk</p>
         </div>
         <div className="p-3.5 rounded-2xl kafal-card">
-          <p className="text-[11px] font-bold kafal-text-muted">Offline Vault</p>
+          <p className="text-[11px] font-bold kafal-text-muted">Media Player</p>
           <p className="font-display font-black text-xl sm:text-2xl kafal-highlight-text font-mono tabular-nums mt-0.5">
             {offlineCount} Cached
           </p>
@@ -265,6 +266,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <img
               src={cassette90sImg}
               alt="1990s regional Uttarakhand cassette tapes and analog tape deck"
+              loading="lazy"
+              decoding="async"
               referrerPolicy="no-referrer"
               className="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
             />
@@ -424,7 +427,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       }`}
                       title={
                         cachedTrackIds?.has(track.id)
-                          ? 'Saved offline in Vault'
+                          ? 'Saved in Media Player Downloads'
                           : 'Save song for offline playback'
                       }
                     >
@@ -506,7 +509,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           <div className="space-y-1.5">
             <div className="flex items-center gap-1.5 text-xs font-extrabold kafal-accent-text">
               <Sparkles className="w-3.5 h-3.5" />
-              <span>AI Mood Vault &amp; Background Play</span>
+              <span>Media Player &amp; Background Play</span>
             </div>
             <h3 className="font-display font-bold text-base kafal-text-primary">
               Build mood playlists &amp; save songs offline
@@ -518,11 +521,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           <div className="flex items-center gap-2 flex-wrap">
             <button
               type="button"
-              onClick={() => onNavigateTab('vault')}
+              onClick={() => onNavigateTab('media-player')}
               className="px-3.5 py-2 rounded-xl kafal-btn-primary text-xs font-bold flex items-center gap-1.5 kafal-tactile whitespace-nowrap cursor-pointer"
             >
               <Disc className="w-3.5 h-3.5" />
-              <span>Open Vault</span>
+              <span>Open Media Player</span>
             </button>
           </div>
         </div>
@@ -559,10 +562,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => onNavigateTab('vault')}
+            onClick={() => onNavigateTab('media-player')}
             className="hover:kafal-accent-text cursor-pointer"
           >
-            Vault
+            Media Player
           </button>
         </div>
       </footer>

@@ -11,7 +11,7 @@ export interface ResolvedAudioSourceInfo {
   kind: TrackAudioSourceKind;
   engine: 'html5-audio' | 'youtube';
   streamUrl: string | null;
-  badgeLabel: 'CC / Royalty-Free' | 'Audius' | 'Archive' | 'Stream';
+  badgeLabel: 'CC0 / Free' | 'Audius' | 'Archive' | 'Stream';
   isCopyrightFree: boolean;
   needsLazyArchiveResolve: boolean;
   archiveIdentifier?: string;
@@ -20,8 +20,8 @@ export interface ResolvedAudioSourceInfo {
 const AUDIUS_API_BASE = 'https://api.audius.co/v1';
 const AUDIUS_APP_NAME = 'KafalFM';
 const ARCHIVE_API_SEARCH = 'https://archive.org/advancedsearch.php';
-const CC_CACHE_KEY = 'kafal_cc_audio_catalog_v1';
-const ARCHIVE_MP3_MAP_KEY = 'kafal_archive_mp3_map_v1';
+const CC_CACHE_KEY = 'kafal_cc_audio_catalog_v2';
+const ARCHIVE_MP3_MAP_KEY = 'kafal_archive_mp3_map_v2';
 const CC_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 
 interface CachedCopyrightFreePayload {
@@ -77,7 +77,7 @@ export function getSourceBadgeLabel(
   const kind = getTrackAudioSourceKind(track);
   if (kind === 'audius') return 'Audius';
   if (kind === 'archive') return 'Archive';
-  if (kind === 'cc0-starter') return 'CC / Royalty-Free';
+  if (kind === 'cc0-starter') return 'CC0 / Free';
   return 'Stream';
 }
 

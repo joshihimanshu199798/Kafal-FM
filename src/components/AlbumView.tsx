@@ -66,16 +66,23 @@ export const AlbumView: React.FC<AlbumViewProps> = ({
               onClick={() => onSelectAlbum(isSelected ? null : album.id)}
               style={{ animationDelay: `${idx * 40}ms` }}
               className={`snap-start w-52 sm:w-56 shrink-0 rounded-2xl p-2.5 kafal-card cursor-pointer flex flex-col justify-between transition-transform duration-150 active:scale-95 animate-fade-in-up ${
-                isSelected ? 'ring-2 ring-[#F43F5E]' : 'hover:-translate-y-0.5'
+                isSelected ? 'ring-2 ring-[#FF3B5C]' : 'hover:-translate-y-0.5'
               }`}
             >
               <div>
                 <div className="relative w-full aspect-square rounded-xl overflow-hidden mb-2.5">
                   <TrackArtwork
+                    trackId={album.id}
+                    uniqueOwnerId={`iconic-album:${album.id}`}
                     videoId={album.coverYoutubeId}
                     region={album.region}
                     alt={album.title}
                     artist={album.artist}
+                    fallbackCandidates={allTracks
+                      .filter((t) => t.albumId === album.id)
+                      .slice(0, 6)
+                      .map((t) => ({ title: t.title, artist: t.artist }))}
+                    artworkKind="album"
                     className="w-full h-full"
                   />
                   <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-black/70 backdrop-blur-md text-[10px] font-bold text-white">

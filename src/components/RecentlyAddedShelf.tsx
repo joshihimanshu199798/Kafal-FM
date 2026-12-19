@@ -150,13 +150,14 @@ export const RecentlyAddedShelf: React.FC<RecentlyAddedShelfProps> = ({
                 >
                   <TrackArtwork
                     trackId={track.id}
+                    uniqueOwnerId={`recent:${track.id}`}
                     videoId={track.youtubeId}
                     thumbnailUrl={track.thumbnailUrl}
                     region={track.region}
                     alt={parsed.cleanTitle}
                     artist={parsed.primaryArtist}
                     className="w-full h-full rounded-xl"
-                    imgClassName="w-full h-full object-cover object-center scale-105 group-hover:scale-110 transition-transform duration-300"
+                    imgClassName="w-full h-full object-cover object-center group-hover:scale-[1.04] transition-transform duration-300"
                     isActive={isCurrent}
                     isPlaying={isCurrent && isPlaying}
                     showEqualizer={true}

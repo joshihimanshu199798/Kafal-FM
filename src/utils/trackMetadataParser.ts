@@ -16,19 +16,19 @@ export interface StructuredCreditRow {
 }
 
 const KNOWN_LABELS_AND_CHANNELS_RE =
-  /\b(collab creations|t-series|t series|t-series apna punjab|speed records|white hill music|white hill|geet mp3|sony music|zee music|tips official|tips music|tips|yrf|yash raj|saregama|saregama music|rehaan records|humble music|saga music|sagahits|desi melodies|desi music factory|dmf|panj-aab records|panj-aab|jass records|brown town music|coke studio|vevo|vyrl originals|vyrl|jjust music|indie music label|drj records|single track studios|crown records|warner music|universal music|rama cassettes|neelam cassettes|records|creations|productions|entertainment|studios|films|pictures|music india|official channel|audio archive|media|tv|network|topic|records official|worldwide records|lokdhun|times music|shemaroo|venus|tseries|kafal fm|\d*\s*music\s+company|music\s+(?:world|house|label|hub|network|official|studio|studios|records|zone|channel|club|box|point|station|adda|junction|media|entertainment|tv|beats|factory|wala)|official\s+music|\d+\s*music)\b/i;
+  /\b(collab creations|t-series|t series|t-series apna punjab|speed records|white hill music|white hill|geet mp3|sony music|zee music|tips official|tips music|tips|yrf|yash raj|saregama|saregama music|rehaan records|humble music|saga music|sagahits|desi melodies|desi music factory|dmf|panj-aab records|panj-aab|jass records|brown town music|coke studio|vevo|vyrl originals|vyrl|jjust music|indie music label|drj records|single track studios|crown records|warner music|universal music|rama cassettes|neelam cassettes|records|creations|productions|entertainment|studios|films|pictures|music india|official channel|audio archive|media|tv|network|topic|records official|worldwide records|lokdhun|times music|shemaroo|venus|tseries|kafal fm|\d*\s*music\s+company|(?:haryanvi|punjabi|hindi|pahadi|garhwali|kumaoni|jaunsari|english|tamil|telugu|bhojpuri|marathi|gujarati|rajasthani|bengali|desi|bollywood)\s+(?:hits|club|junction|adda|zone|beats|vibes)|music\s+(?:world|house|label|hub|network|official|studio|studios|records|zone|channel|club|box|point|station|adda|junction|media|entertainment|tv|beats|factory|wala)|official\s+music|\d+\s*music)\b/i;
 
 const KNOWN_PRODUCERS_RE =
   /\b(manni sandhu|intense|desi crew|bygd|byg byrd|snappy|kidd|the kidd|mxrci|mrxci|prodkidd|wazir patar|pritam|a\.?\s*r\.?\s*rahman|amit trivedi|vishal[\s-]*shekhar|sachin[\s-]*jigar|tanishk bagchi|ikky|avvy sra|proof|gminxr|dr zeus|sukshinder shinda|tru skool|jaani|b praak|mixsingh|deep jandu|western penduz|laddi gill|pendu boyz|kahlon|yeah proof|starboy x|jayb singh)\b/i;
 
 const KNOWN_ARTISTS_RE =
-  /\b(sukha|tanu grewal|karan aujla|diljit dosanjh|sidhu moose\s*wala|ap dhillon|gurinder gill|shubh|arjan dhillon|navaan sandhu|talwiinder|cheema y|channi nattan|inderpal moga|prem dhillon|preet dhillon|tyson sidhu|nirvair pannu|khan bhaini|jordan sandhu|mankirt aulakh|sunanda sharma|harnoor|prophec|sultaan|gurdas maan|ammy virk|harrdy sandhu|guru randhawa|gippy grewal|parmish verma|satinder sartaaj|babbu maan|nimrat khaira|jass manak|garry sandhu|jassi gill|kulwinder billa|tarsem jassar|ranjit bawa|ninja|sharry mann|narendra singh negi|pritam bhartwan|pappu karki|priyanka meher|inder arya|pandavaas|meena rana|amit saagar|mohan upreti|chander singh rahi|basanti bisht|hira singh rana|nandlal bharti|bk samant|gajendra rana|manglesh dangwal|arijit singh|shreya ghoshal|sonu nigam|atif aslam|jubin nautiyal|darshan raval|anuv jain|prateek kuhad|badshah|yo yo honey singh|honey singh|divine|raftaar|seedhe maut|vishal mishra|armaan malik|neha kakkar|tony kakkar|bpraak|b praak|sachet tandon|parampara tandon|steven ben|stebin ben|shilpa rao|sunidhi chauhan|kk|mohit chauhan|rahat fateh ali khan|nusrat fateh ali khan|the weeknd|taylor swift|ed sheeran|billie eilish|coldplay|dua lipa|drake|sza|kendrick lamar|bruno mars)\b/i;
+  /\b(sukha|tanu grewal|karan aujla|diljit dosanjh|sidhu moose\s*wala|ap dhillon|gurinder gill|shubh|arjan dhillon|navaan sandhu|talwiinder|cheema y|channi nattan|inderpal moga|prem dhillon|preet dhillon|tyson sidhu|nirvair pannu|khan bhaini|jordan sandhu|mankirt aulakh|sunanda sharma|harnoor|prophec|sultaan|gurdas maan|ammy virk|harrdy sandhu|guru randhawa|gippy grewal|parmish verma|satinder sartaaj|babbu maan|nimrat khaira|jass manak|garry sandhu|jassi gill|kulwinder billa|tarsem jassar|ranjit bawa|ninja|sharry mann|dhanda nyoliwala|masoom sharma|ajay hooda|gulzaar chhaniwala|vikram sarkar|renuka panwar|pranjal dahiya|kd desirock|bintu pabra|mitta ror|sapna choudhary|sumit goswami|khasaa aala chahar|raju punjabi|narendra singh negi|pritam bhartwan|pappu karki|priyanka meher|inder arya|pandavaas|meena rana|amit saagar|mohan upreti|chander singh rahi|basanti bisht|hira singh rana|nandlal bharti|bk samant|gajendra rana|manglesh dangwal|arijit singh|shreya ghoshal|sonu nigam|atif aslam|jubin nautiyal|darshan raval|anuv jain|prateek kuhad|badshah|yo yo honey singh|honey singh|divine|raftaar|seedhe maut|vishal mishra|armaan malik|neha kakkar|tony kakkar|bpraak|b praak|sachet tandon|parampara tandon|steven ben|stebin ben|shilpa rao|sunidhi chauhan|kk|mohit chauhan|rahat fateh ali khan|nusrat fateh ali khan|the weeknd|taylor swift|ed sheeran|billie eilish|coldplay|dua lipa|drake|sza|kendrick lamar|bruno mars)\b/i;
 
 const NOISE_BRACKET_RE =
-  /\s*[\(\[\{]\s*(?:official(?:\s*(?:music\s*)?(?:video|audio|lyric(?:al)?(?:\s*video)?|teaser|song|track|release|mv|hd|4k|8k))?|full\s*(?:hd\s*)?(?:song|video|audio|music\s*video)|lyric(?:s|al)?(?:\s*video)?|8k(?:\s*(?:video|uhd|hdr))?|4k(?:\s*(?:video|uhd|hdr))?|2k(?:\s*video)?|full\s*hd|hd(?:\s*video)?|uhd|1080p|60fps|hdr|(?:brand\s*)?(?:new|latest|trending|viral|hit|superhit|top|best)\s*(?:punjabi|hindi|pahadi|garhwali|kumaoni|jaunsari|haryanvi|bollywood|indian|desi|romantic|sad|party)?\s*(?:songs?|video|music|track|hits?)?(?:\s*20\d{2})?|audio\s*only|video\s*song|music\s*video|out\s*now|teaser|trailer|promo|jukebox)\s*[\)\]\}]\s*/gi;
+  /\s*[\(\[\{]\s*(?:official(?:\s*(?:music\s*)?(?:video|audio|lyric(?:al)?(?:\s*video)?|teaser|song|track|release|mv|hd|4k|8k))?|full\s*(?:hd\s*)?(?:song|video|audio|music\s*video)|lyric(?:s|al)?(?:\s*video)?|8k(?:\s*(?:uhd|hdr|60\s*fps|30\s*fps|video))?|4k(?:\s*(?:uhd|hdr|60\s*fps|30\s*fps|video))?|2k(?:\s*(?:60\s*fps|video))?|full\s*hd|hd(?:\s*video)?|uhd|1080p|60\s*fps|30\s*fps|hdr|(?:brand\s*)?(?:new|latest|trending|viral|hit|superhit|top|best)\s*(?:punjabi|hindi|pahadi|garhwali|kumaoni|jaunsari|haryanvi|bollywood|indian|desi|romantic|sad|party)?\s*(?:songs?|video|music|track|hits?)?(?:\s*20\d{2})?|audio\s*only|video\s*song|music\s*video|out\s*now|teaser|trailer|promo|jukebox)\s*[\)\]\}]\s*/gi;
 
 const INLINE_NOISE_PHRASE_RE =
-  /\b(?:official\s*(?:music\s*)?(?:video|audio|song|track|release|mv|teaser|lyric(?:al)?\s*video)|full\s*(?:hd\s*)?(?:music\s*)?(?:video|song|audio)|lyric(?:s|al)\s*video|8k\s*(?:uhd\s*)?(?:video\s*song|video|hdr|song)?|4k\s*(?:uhd\s*)?(?:video\s*song|video|hdr|song)?|video\s*song|music\s*video|full\s*hd\s*(?:video\s*song|video)?|hd\s*(?:video\s*song|video)|uhd\s*video|1080p|60fps|out\s*now)\b/gi;
+  /\b(?:official\s*(?:music\s*)?(?:video|audio|song|track|release|mv|teaser|lyric(?:al)?\s*video)|full\s*(?:hd\s*)?(?:music\s*)?(?:video|song|audio)|lyric(?:s|al)\s*video|8k(?:\s*(?:uhd|hdr|60\s*fps|30\s*fps))?(?:\s*(?:video\s*song|video|song))?|4k(?:\s*(?:uhd|hdr|60\s*fps|30\s*fps))?(?:\s*(?:video\s*song|video|song))?|video\s*song|music\s*video|full\s*hd\s*(?:video\s*song|video)?|hd\s*(?:video\s*song|video)|uhd\s*video|1080p|60\s*fps|30\s*fps|out\s*now)\b/gi;
 
 const REMIX_OR_MOVIE_BRACKET_RE =
   /\s*[\(\[\{]\s*(from\s+["'“][^"'”]+["'”]|from\s+[^\)\]\},]+|(?:original\s+)?motion\s+picture\s+soundtrack|ost|film\s+version|title\s+track|[^)\]}]*\b(?:remix|lo[\s-]?fi|slowed\s*(?:\+|&|and)\s*reverb|reverb|dj\s*mix|club\s*mix|unplugged|acoustic(?:\s+version)?|reprise|mashup|8d\s*audio|sped\s*up|instrumental|karaoke|live\s+version)\b[^)\]}]*)\s*[\)\]\}]\s*/gi;
@@ -41,7 +41,7 @@ const REMIX_OR_MOVIE_TOKEN_RE =
  * YouTube filler phrases that must NEVER appear as song titles or artist names.
  */
 const PROMO_OR_JUNK_SEGMENT_RE =
-  /^(?:official\s*(?:music\s*)?(?:video|audio|song|mv|teaser|trailer|lyric(?:al)?\s*video)|full\s*(?:hd\s*)?(?:music\s*)?(?:song|video|audio)|lyric(?:s|al)?(?:\s*video)?|video\s*song|music\s*video|audio\s*(?:only|song)|(?:(?:brand\s*)?(?:new|latest|trending|viral|superhit|hit|top|best|all\s*time|evergreen|nonstop|non-stop|back\s*to\s*back)\s+)*(?:(?:punjabi|hindi|pahadi|garhwali|kumaoni|jaunsari|haryanvi|bollywood|english|tamil|telugu|marathi|bengali|gujarati|rajasthani|bhojpuri|urdu|indian|desi)\s+)*(?:(?:romantic|sad|love|party|wedding|dj|devotional|bhakti|sufi|folk|pop|rap|hip[\s-]?hop)\s+)*(?:songs?|music|video|hits?|tracks?|mashup|jukebox|playlist|album|status|reels?)(?:\s*(?:20\d{2}|20\d{2}\s*[-–]\s*20\d{2}))?|8k(?:\s*(?:uhd|hdr|ultra\s*hd))?(?:\s*(?:video\s*song|video))?|4k(?:\s*(?:uhd|hdr|ultra\s*hd))?(?:\s*(?:video\s*song|video))?|2k(?:\s*video)?|full\s*hd(?:\s*video)?|hd(?:\s*video)?|uhd|1080p|60fps|hdr|audio|video|teaser|trailer|promo|out\s*now|(?:video|audio)\s+jukebox|jukebox|let['’]?s\s*go|lets\s*go|subscribe|new\s*release(?:\s*20\d{2})?|latest\s*release(?:\s*20\d{2})?|20\d{2}\s*(?:new\s*)?(?:punjabi|hindi|pahadi|garhwali|kumaoni)?\s*(?:songs?|hits?)|20\d{2})$/i;
+  /^(?:official\s*(?:music\s*)?(?:video|audio|song|mv|teaser|trailer|lyric(?:al)?\s*video)|full\s*(?:hd\s*)?(?:music\s*)?(?:song|video|audio)|lyric(?:s|al)?(?:\s*video)?|video\s*song|music\s*video|audio\s*(?:only|song)|(?:(?:brand\s*)?(?:new|latest|trending|viral|superhit|hit|top|best|all\s*time|evergreen|nonstop|non-stop|back\s*to\s*back)\s+)*(?:(?:punjabi|hindi|pahadi|garhwali|kumaoni|jaunsari|haryanvi|bollywood|english|tamil|telugu|marathi|bengali|gujarati|rajasthani|bhojpuri|urdu|indian|desi)\s+)*(?:(?:romantic|sad|love|party|wedding|dj|devotional|bhakti|sufi|folk|pop|rap|hip[\s-]?hop)\s+)*(?:songs?|music|video|hits?|tracks?|mashup|jukebox|playlist|album|status|reels?)(?:\s*(?:20\d{2}|20\d{2}\s*[-–]\s*20\d{2}))?|8k(?:\s*(?:uhd|hdr|60\s*fps|30\s*fps|ultra\s*hd))?(?:\s*(?:video\s*song|video))?|4k(?:\s*(?:uhd|hdr|60\s*fps|30\s*fps|ultra\s*hd))?(?:\s*(?:video\s*song|video))?|2k(?:\s*(?:60\s*fps|video))?|full\s*hd(?:\s*video)?|hd(?:\s*video)?|uhd|1080p|60\s*fps|30\s*fps|hdr|audio|video|teaser|trailer|promo|out\s*now|(?:video|audio)\s+jukebox|jukebox|let['’]?s\s*go|lets\s*go|subscribe|new\s*release(?:\s*20\d{2})?|latest\s*release(?:\s*20\d{2})?|20\d{2}\s*(?:new\s*)?(?:punjabi|hindi|pahadi|garhwali|kumaoni)?\s*(?:songs?|hits?)|20\d{2})$/i;
 
 /**
  * Matches truncated promo/compilation strings persisted previously (e.g., "New Punjabi Songs 20...",
@@ -63,7 +63,11 @@ const BOILERPLATE_PATTERNS: RegExp[] = [
   /^youtube$/i,
   /^live youtube session$/i,
   /^featured artist$/i,
-  /^featured ensemble$/i,
+  /^recording artist$/i,
+  /^(?:featured\s+|traditional\s+|regional\s+|folk\s+)?ensemble$/i,
+  /^(?:[a-z-]+\s+){1,3}ensemble$/i,
+  /^(?:[a-z-]+\s+){1,2}(?:folk\s+)?(?:artist|vocalist|singer)$/i,
+  /^(?:traditional\s+chorus|featured\s+[a-z-]+\s+artists?)$/i,
   /^unknown$/i,
   /^unknown artist$/i,
   /^n\/a$/i,
@@ -497,6 +501,13 @@ export function parseTrackEntities(track: Track): ParsedTrackMetadata {
     }
   }
 
+  const explicitProducerSet = new Set(
+    producers.map((p) => p.trim().toLowerCase())
+  );
+  const explicitVocalLowerSet = new Set(
+    vocalCandidates.map((v) => v.trim().toLowerCase())
+  );
+
   const composerCredit = cleanGenuineText(track.credits?.composer);
   if (composerCredit) {
     for (const token of splitArtistList(composerCredit)) {
@@ -504,7 +515,14 @@ export function parseTrackEntities(track: Track): ParsedTrackMetadata {
       if (isLikelyLabelOrChannel(token)) {
         labels.push(formatEntityCasing(token, false));
       } else {
-        producers.push(formatEntityCasing(token, false));
+        const formattedComposer = formatEntityCasing(token, true);
+        producers.push(formattedComposer);
+        if (
+          isLikelyProducer(token) &&
+          !explicitVocalLowerSet.has(token.trim().toLowerCase())
+        ) {
+          explicitProducerSet.add(formattedComposer.toLowerCase());
+        }
       }
     }
   }
@@ -527,13 +545,12 @@ export function parseTrackEntities(track: Track): ParsedTrackMetadata {
   const uniqueProducers = dedupeNames(producers).filter(
     (p) => !labelSet.has(p.toLowerCase())
   );
-  const producerSet = new Set(uniqueProducers.map((p) => p.toLowerCase()));
 
   const cleanVocals = dedupeNames(vocalCandidates)
     .filter(
       (v) =>
         (!labelSet.has(v.toLowerCase()) || !isLikelyLabelOrChannel(v)) &&
-        !producerSet.has(v.toLowerCase()) &&
+        !explicitProducerSet.has(v.toLowerCase()) &&
         !isInvalidArtistToken(v)
     )
     .map((v) => formatEntityCasing(v, true));
@@ -542,7 +559,7 @@ export function parseTrackEntities(track: Track): ParsedTrackMetadata {
     .filter(
       (f) =>
         !labelSet.has(f.toLowerCase()) &&
-        !producerSet.has(f.toLowerCase()) &&
+        !explicitProducerSet.has(f.toLowerCase()) &&
         !isInvalidArtistToken(f)
     )
     .map((f) => formatEntityCasing(f, true));
@@ -556,7 +573,7 @@ export function parseTrackEntities(track: Track): ParsedTrackMetadata {
     (f) =>
       f.toLowerCase() !== primaryArtist.toLowerCase() &&
       !labelSet.has(f.toLowerCase()) &&
-      !producerSet.has(f.toLowerCase())
+      !explicitProducerSet.has(f.toLowerCase())
   );
 
   // 6A. Auto-heal previously persisted promo-title swaps!
@@ -682,7 +699,7 @@ export function parseTrackEntities(track: Track): ParsedTrackMetadata {
       f.toLowerCase() !== primaryLower &&
       f.toLowerCase() !== titleLower &&
       !labelSet.has(f.toLowerCase()) &&
-      !producerSet.has(f.toLowerCase())
+      !explicitProducerSet.has(f.toLowerCase())
   );
 
   // Filter producers so label isn't duplicated
@@ -696,13 +713,33 @@ export function parseTrackEntities(track: Track): ParsedTrackMetadata {
     uniqueLabels[0] ||
     '';
 
+  // 6D. Canonical artist-credit guard for widely misattributed tracks (e.g. Ranjha, Raanjhan)
+  const normTitleForCredit = resolvedTitle.trim().toLowerCase();
+  if (
+    /^ranjha(?:\s*\(from\s+["']?shershaah["']?\))?$/i.test(normTitleForCredit) &&
+    !/b\s*praak|jasleen\s*royal/i.test(
+      `${primaryArtist} ${combinedFeatured.join(' ')}`
+    )
+  ) {
+    primaryArtist = 'B Praak';
+    combinedFeatured = ['Jasleen Royal'];
+  } else if (
+    /^raanjhan(?:\s*\(from\s+["']?do\s+patti["']?\))?$/i.test(normTitleForCredit) &&
+    !/sachet|parampara/i.test(`${primaryArtist} ${combinedFeatured.join(' ')}`)
+  ) {
+    primaryArtist = 'Sachet-Parampara';
+    combinedFeatured = ['Parampara Tandon'];
+  }
+
   const displayArtistLine =
     combinedFeatured.length > 0
       ? `${primaryArtist} feat. ${combinedFeatured.join(', ')}`
       : primaryArtist;
 
+  const formattedTitle = formatCleanTrackTitle(resolvedTitle);
+
   return {
-    cleanTitle: resolvedTitle,
+    cleanTitle: formattedTitle,
     primaryArtist,
     featuredArtists: combinedFeatured,
     producersOrComposers: filteredProducers,
@@ -710,6 +747,103 @@ export function parseTrackEntities(track: Track): ParsedTrackMetadata {
     displayArtistLine,
     versionOrMovieTag: versionOrMovieTags[0] || undefined,
   };
+}
+
+const PRESERVED_TITLE_ACRONYMS = new Set<string>([
+  'G.O.A.T.',
+  'G.O.A.T',
+  'DJ',
+  'MC',
+  'UK',
+  'USA',
+  'II',
+  'III',
+  'IV',
+  'EP',
+  'FM',
+  'OST',
+  'VIP',
+  'NYC',
+  'LA',
+  'XO',
+  'R&B',
+  'GNX',
+]);
+
+const MINOR_TITLE_WORDS = new Set<string>([
+  'a',
+  'an',
+  'the',
+  'and',
+  'or',
+  'of',
+  'to',
+  'in',
+  'on',
+  'for',
+  'with',
+  'by',
+  'at',
+  'from',
+  'de',
+  'ki',
+  'ka',
+  'ke',
+  'se',
+  're',
+]);
+
+/**
+ * Converts noisy ALL-CAPS track titles (e.g. "GULABI SHARARA", "WAVY", "RUSSIAN BANDANA")
+ * into crisp Title Case while preserving intentional acronyms ("G.O.A.T.", "DJ", "UK")
+ * and already mixed-case titles.
+ */
+export function formatCleanTrackTitle(raw: string): string {
+  const cleaned = (raw || '')
+    .replace(NOISE_BRACKET_RE, ' ')
+    .replace(INLINE_NOISE_PHRASE_RE, ' ')
+    .replace(/\b(?:60\s*fps|30\s*fps|4k|8k|uhd|1080p)\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/^[\s\-–—:|•]+|[\s\-–—:|•]+$/g, '')
+    .trim();
+
+  if (!cleaned) return '';
+
+  const lettersOnly = cleaned.replace(/[^A-Za-z]/g, '');
+  if (!lettersOnly) return cleaned;
+
+  const isAllUpper =
+    lettersOnly.length >= 2 && lettersOnly === lettersOnly.toUpperCase();
+  const isAllLower =
+    lettersOnly.length >= 3 && lettersOnly === lettersOnly.toLowerCase();
+
+  if (!isAllUpper && !isAllLower) {
+    return cleaned;
+  }
+
+  // Keep short dotted acronyms like "G.O.A.T." intact
+  if (PRESERVED_TITLE_ACRONYMS.has(cleaned.toUpperCase())) {
+    return cleaned.toUpperCase();
+  }
+
+  const words = cleaned.split(' ');
+  return words
+    .map((word, idx) => {
+      const upper = word.toUpperCase();
+      if (PRESERVED_TITLE_ACRONYMS.has(upper)) return upper;
+      if (/^[0-9]+$/.test(word)) return word;
+      // Preserve punctuation wrapper (e.g. "(Pull" or "This)")
+      return word.replace(/[A-Za-z]+(?:'[A-Za-z]+)?/g, (token) => {
+        const tokenUpper = token.toUpperCase();
+        if (PRESERVED_TITLE_ACRONYMS.has(tokenUpper)) return tokenUpper;
+        const tokenLower = token.toLowerCase();
+        if (idx > 0 && idx < words.length - 1 && MINOR_TITLE_WORDS.has(tokenLower)) {
+          return tokenLower;
+        }
+        return tokenLower.charAt(0).toUpperCase() + tokenLower.slice(1);
+      });
+    })
+    .join(' ');
 }
 
 /**
@@ -722,14 +856,42 @@ export function sanitizeTrackMetadata(track: Track): Track {
   const rawArtist = (track.artist || '').trim();
   const rawDev = (track.devanagariTitle || '').trim();
 
+  const rawArtistHasNoise =
+    !rawArtist ||
+    /[|｜┃]/.test(rawArtist) ||
+    INLINE_NOISE_PHRASE_RE.test(rawArtist) ||
+    isPromotionalOrJunkTag(rawArtist) ||
+    isInvalidArtistToken(rawArtist) ||
+    isLikelyLabelOrChannel(rawArtist);
+  INLINE_NOISE_PHRASE_RE.lastIndex = 0;
+
+  // Preserve clean multi-artist duet credits (e.g. "Priyanka Meher ft. Rongpaz", "Pritam & Arijit Singh")
+  // when rawArtist is clean and already led by parsed.primaryArtist.
+  const rawArtistPreservesCleanDuet =
+    !rawArtistHasNoise &&
+    Boolean(parsed.primaryArtist) &&
+    rawArtist.toLowerCase() !== parsed.cleanTitle.toLowerCase() &&
+    rawArtist.toLowerCase().includes(parsed.primaryArtist.toLowerCase()) &&
+    /(?:\s+(?:&|ft\.?|feat\.?|featuring|x)\s+|,\s*)/i.test(rawArtist);
+
+  const resolvedArtist = rawArtistPreservesCleanDuet
+    ? rawArtist
+    : parsed.primaryArtist &&
+        parsed.primaryArtist !== 'Unknown Artist' &&
+        !isLikelyLabelOrChannel(parsed.primaryArtist)
+      ? parsed.primaryArtist
+      : rawArtistHasNoise
+        ? 'Featured Artist'
+        : rawArtist;
+
   const needsTitleUpdate =
     Boolean(parsed.cleanTitle) && parsed.cleanTitle !== rawTitle;
   const needsArtistUpdate =
-    Boolean(parsed.primaryArtist) &&
-    parsed.primaryArtist !== 'Featured Artist' &&
-    parsed.primaryArtist !== rawArtist;
+    Boolean(resolvedArtist) &&
+    resolvedArtist !== 'Featured Artist' &&
+    resolvedArtist !== rawArtist;
   const rawArtistIsJunk =
-    isInvalidArtistToken(rawArtist) ||
+    rawArtistHasNoise ||
     rawArtist.toLowerCase() === parsed.cleanTitle.toLowerCase();
   const devIsDirtyCopy =
     !rawDev ||
@@ -749,14 +911,7 @@ export function sanitizeTrackMetadata(track: Track): Track {
     devanagariTitle: devIsDirtyCopy
       ? parsed.cleanTitle || track.title
       : track.devanagariTitle,
-    artist:
-      parsed.primaryArtist &&
-      parsed.primaryArtist !== 'Unknown Artist' &&
-      !isLikelyLabelOrChannel(parsed.primaryArtist)
-        ? parsed.primaryArtist
-        : rawArtistIsJunk || isLikelyLabelOrChannel(rawArtist)
-          ? 'Featured Artist'
-          : track.artist,
+    artist: resolvedArtist,
   };
 }
 

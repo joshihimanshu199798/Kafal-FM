@@ -23,6 +23,8 @@ import {
 } from './PlayerOptionsSheet';
 import { parseTrackEntities } from '../utils/trackMetadataParser';
 import { usePlaybackProgress } from '../utils/playbackProgressStore';
+import { useDynamicTrackTheme } from '../utils/artworkAmbientGlow';
+import { AmbientBackdropGlow, ArtworkReactiveHalo } from './AmbientCoverGlow';
 
 export interface PlayerSourceContext {
   caption: string; // e.g. 'From playlist' | 'From album' | 'From collection'
@@ -133,6 +135,7 @@ export const FullScreenCoverPlayer: React.FC<FullScreenCoverPlayerProps> = ({
   const [isOptionsOpen, setIsOptionsOpen] = useState(false);
   const touchStartYRef = useRef<number | null>(null);
   const prefersReducedMotion = useReducedMotion();
+  const dynamicTheme = useDynamicTrackTheme(track, isDark);
   const parsedTrack = parseTrackEntities(track);
   const displayTitle = parsedTrack.cleanTitle || track.title;
   const displayArtist = parsedTrack.primaryArtist || track.artist;
@@ -160,8 +163,14 @@ export const FullScreenCoverPlayer: React.FC<FullScreenCoverPlayerProps> = ({
   const duration =
     typeof propDuration === 'number' ? propDuration : progress.duration;
 
+  const fullTrackDuration =
+    typeof track.durationSeconds === 'number' && track.durationSeconds >= 45
+      ? track.durationSeconds
+      : 0;
   const effectiveDuration = Math.max(
-    duration > 0 ? duration : track.durationSeconds || 240,
+    duration > 0 && !(duration <= 35 && fullTrackDuration >= 45)
+      ? duration
+      : fullTrackDuration || 240,
     1
   );
   const shownTime = Math.min(
@@ -193,69 +202,69 @@ export const FullScreenCoverPlayer: React.FC<FullScreenCoverPlayerProps> = ({
     }
   };
 
-  // Dual-Theme Tokens: Alpine Snow (Light) vs Midnight Ridge (Dark)
-  const accentHex = isDark ? '#D97B48' : '#C86D3B';
+  // White (Light) & Obsidian Pulse (Dark) Tokens
+  const accentHex = isDark ? '#FF3B5C' : '#E11D48';
 
   const topPillStyle: React.CSSProperties = isDark
     ? {
-        backgroundColor: 'rgba(27, 35, 44, 0.72)',
-        borderColor: 'rgba(255, 255, 255, 0.12)',
-        color: '#F2F4F7',
+        backgroundColor: 'rgba(20, 20, 23, 0.72)',
+        borderColor: 'rgba(255, 255, 255, 0.08)',
+        color: '#FFFFFF',
       }
     : {
         backgroundColor: 'rgba(255, 255, 255, 0.85)',
-        borderColor: '#E6E2DC',
-        color: '#1E242B',
+        borderColor: 'rgba(9, 9, 11, 0.08)',
+        color: '#09090B',
       };
 
   const adaptiveScrimStyle: React.CSSProperties = isDark
     ? {
         background:
-          'linear-gradient(180deg, rgba(15, 20, 25, 0.55) 0%, rgba(15, 20, 25, 0.28) 38%, rgba(15, 20, 25, 0.78) 68%, #0F1419 88%, #161D24 100%)',
+          'linear-gradient(180deg, rgba(9, 9, 11, 0.45) 0%, rgba(9, 9, 11, 0.25) 38%, rgba(9, 9, 11, 0.80) 68%, #09090B 90%, #09090B 100%)',
       }
     : {
         background:
-          'linear-gradient(180deg, rgba(250, 250, 250, 0.52) 0%, rgba(250, 250, 250, 0.24) 38%, rgba(250, 250, 250, 0.82) 68%, #FAFAFA 88%, #F3F1EE 100%)',
+          'linear-gradient(180deg, rgba(255, 255, 255, 0.55) 0%, rgba(255, 255, 255, 0.30) 38%, rgba(255, 255, 255, 0.86) 68%, #FFFFFF 90%, #FFFFFF 100%)',
       };
 
   const mainCardStyle: React.CSSProperties = isDark
     ? {
-        backgroundColor: '#1B232C',
-        borderColor: 'rgba(255, 255, 255, 0.08)',
-        boxShadow: '0 16px 44px rgba(0, 0, 0, 0.55)',
+        backgroundColor: 'rgba(20, 20, 23, 0.78)',
+        borderColor: 'rgba(255, 255, 255, 0.06)',
+        boxShadow: '0 20px 48px rgba(0, 0, 0, 0.6)',
       }
     : {
-        backgroundColor: '#FFFFFF',
-        borderColor: '#E6E2DC',
-        boxShadow: '0 12px 36px rgba(15, 23, 42, 0.09)',
+        backgroundColor: 'rgba(255, 255, 255, 0.88)',
+        borderColor: 'rgba(9, 9, 11, 0.08)',
+        boxShadow: '0 16px 40px rgba(9, 9, 11, 0.10)',
       };
 
   const secondaryCardStyle: React.CSSProperties = isDark
     ? {
-        backgroundColor: '#1B232C',
-        borderColor: 'rgba(255, 255, 255, 0.08)',
+        backgroundColor: '#141417',
+        borderColor: 'rgba(255, 255, 255, 0.06)',
         boxShadow: '0 10px 28px rgba(0, 0, 0, 0.45)',
       }
     : {
-        backgroundColor: '#FFFFFF',
-        borderColor: '#E6E2DC',
-        boxShadow: '0 8px 24px rgba(15, 23, 42, 0.06)',
+        backgroundColor: '#F7F7F8',
+        borderColor: 'rgba(9, 9, 11, 0.08)',
+        boxShadow: '0 8px 22px rgba(9, 9, 11, 0.06)',
       };
 
   const heroArtFrameStyle: React.CSSProperties = isDark
     ? {
-        backgroundColor: '#1B232C',
-        borderColor: 'rgba(255, 255, 255, 0.12)',
-        boxShadow: '0 22px 54px rgba(0, 0, 0, 0.62)',
+        backgroundColor: '#141417',
+        borderColor: 'rgba(255, 255, 255, 0.08)',
+        boxShadow: '0 24px 60px rgba(0, 0, 0, 0.7)',
       }
     : {
         backgroundColor: '#FFFFFF',
-        borderColor: '#E6E2DC',
-        boxShadow: '0 20px 48px rgba(15, 23, 42, 0.16)',
+        borderColor: 'rgba(9, 9, 11, 0.08)',
+        boxShadow: '0 24px 54px rgba(9, 9, 11, 0.18)',
       };
 
-  const primaryTextColor = isDark ? '#F2F4F7' : '#1A1D21';
-  const secondaryTextColor = isDark ? '#9BA4B0' : '#646B73';
+  const primaryTextColor = isDark ? '#FFFFFF' : '#09090B';
+  const secondaryTextColor = isDark ? '#A1A1AA' : '#52525B';
 
   return (
     <div
@@ -265,11 +274,11 @@ export const FullScreenCoverPlayer: React.FC<FullScreenCoverPlayerProps> = ({
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}
       style={{
-        backgroundColor: isDark ? '#0F1419' : '#FAFAFA',
+        backgroundColor: isDark ? '#09090B' : '#FFFFFF',
       }}
       className="fixed inset-0 z-50 flex flex-col justify-between overflow-hidden animate-fade-in-up"
     >
-      {/* Full-Bleed Diffused Atmospheric Backdrop via SafeCoverImage */}
+      {/* Full-Bleed Diffused Atmospheric Backdrop + Primary-Palette Ambient Glow */}
       <div className="absolute inset-0 pointer-events-none select-none overflow-hidden">
         <SafeCoverImage
           trackId={track.id}
@@ -282,9 +291,18 @@ export const FullScreenCoverPlayer: React.FC<FullScreenCoverPlayerProps> = ({
           loading="eager"
           enableRecovery={false}
           className={`w-full h-full blur-3xl scale-125 ${
-            isDark ? 'opacity-45' : 'opacity-50'
+            isDark ? 'opacity-35' : 'opacity-38'
           }`}
           imgClassName="w-full h-full object-cover object-center"
+        />
+
+        {/* Animated Track-Palette Ambient Glow Orbs */}
+        <AmbientBackdropGlow
+          dynamicTheme={dynamicTheme}
+          isDark={isDark}
+          isPlaying={isPlaying}
+          isVisible={true}
+          bpm={track.musicology?.bpm}
         />
 
         {/* Adaptive Vertical Gradient Scrim */}
@@ -322,15 +340,31 @@ export const FullScreenCoverPlayer: React.FC<FullScreenCoverPlayerProps> = ({
       {/* Prominent Centered Hero Album Art Stage */}
       <div className="relative z-10 flex-1 min-h-0 w-full max-w-md mx-auto px-5 py-4 flex items-center justify-center">
         <div
-          style={heroArtFrameStyle}
-          className={`relative overflow-hidden rounded-3xl border transition-transform duration-300 ease-out ${
-            isPlaying ? 'scale-100' : 'scale-[0.97]'
-          } ${
+          className={`relative flex items-center justify-center ${
             coverIsWidescreen
               ? 'w-full aspect-video max-h-full'
               : 'aspect-square w-full max-w-[min(82vw,320px)] max-h-full'
           }`}
         >
+          <ArtworkReactiveHalo
+            dynamicTheme={dynamicTheme}
+            isDark={isDark}
+            isPlaying={isPlaying}
+            isVisible={true}
+            shape="rounded"
+            bpm={track.musicology?.bpm}
+          />
+          <div
+            style={{
+              ...heroArtFrameStyle,
+              boxShadow: isDark
+                ? `0 22px 54px rgba(0, 0, 0, 0.62), 0 0 40px -6px ${dynamicTheme.artworkGlow}`
+                : `0 20px 48px rgba(15, 23, 42, 0.16), 0 0 34px -6px ${dynamicTheme.artworkGlow}`,
+            }}
+            className={`relative w-full h-full overflow-hidden rounded-3xl border transition-transform duration-300 ease-out ${
+              isPlaying ? 'scale-100' : 'scale-[0.97]'
+            }`}
+          >
           <motion.div
             key={track.id}
             initial={{ scale: 1, x: '0%', y: '0%' }}
@@ -379,6 +413,7 @@ export const FullScreenCoverPlayer: React.FC<FullScreenCoverPlayerProps> = ({
               imgClassName="w-full h-full object-cover object-center"
             />
           </motion.div>
+          </div>
         </div>
       </div>
 
@@ -524,9 +559,7 @@ export const FullScreenCoverPlayer: React.FC<FullScreenCoverPlayerProps> = ({
               aria-label={isPlaying ? 'Pause' : 'Play'}
               style={{
                 backgroundColor: accentHex,
-                boxShadow: isDark
-                  ? '0 8px 26px rgba(217, 123, 72, 0.45)'
-                  : '0 8px 22px rgba(200, 109, 59, 0.34)',
+                boxShadow: '0 10px 28px rgba(255, 59, 92, 0.48)',
               }}
               className="w-14 h-14 rounded-full text-white flex items-center justify-center active:scale-95 transition-all cursor-pointer"
             >

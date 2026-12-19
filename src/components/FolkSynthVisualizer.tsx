@@ -40,7 +40,7 @@ export const FolkSynthVisualizer: React.FC<FolkSynthVisualizerProps> = ({
         stop0: '#0B0D12',
         stop1: '#260D1A',
         barBottom: '#F97316',
-        barMid: '#F43F5E',
+        barMid: '#FF3B5C',
         barTop: '#EC4899',
         ribbon: 'rgba(249, 115, 22, 0.82)',
         accentText: 'text-amber-400',
@@ -65,9 +65,9 @@ export const FolkSynthVisualizer: React.FC<FolkSynthVisualizerProps> = ({
             stop1: '#1F0B14',
             barBottom: '#10B981',
             barMid: '#F59E0B',
-            barTop: '#F43F5E',
+            barTop: '#FF3B5C',
             ribbon: 'rgba(244, 63, 94, 0.78)',
-            accentText: 'text-[#F43F5E]',
+            accentText: 'text-[#FF3B5C]',
           };
         case 'Kumaoni':
           return {
@@ -95,9 +95,9 @@ export const FolkSynthVisualizer: React.FC<FolkSynthVisualizerProps> = ({
             stop1: '#111622',
             barBottom: '#10B981',
             barMid: '#F59E0B',
-            barTop: '#F43F5E',
+            barTop: '#FF3B5C',
             ribbon: 'rgba(56, 189, 248, 0.72)',
-            accentText: 'text-[#F43F5E]',
+            accentText: 'text-[#FF3B5C]',
           };
       }
     }
@@ -241,7 +241,7 @@ export const FolkSynthVisualizer: React.FC<FolkSynthVisualizerProps> = ({
       {!compact && (
         <div className="flex items-center justify-between text-xs font-semibold z-10">
           <div className="flex items-center gap-2">
-            <span className="w-2 h-2 rounded-full bg-[#F43F5E] animate-ping" />
+            <span className="w-2 h-2 rounded-full bg-[#FF3B5C] animate-ping" />
             <span className="font-display tracking-wider kafal-text-primary">
               Live Folk Synth & Analyser
             </span>
@@ -251,7 +251,7 @@ export const FolkSynthVisualizer: React.FC<FolkSynthVisualizerProps> = ({
           </div>
 
           <div className="flex items-center gap-2 text-[11px] font-mono kafal-text-secondary">
-            <Activity className="w-3.5 h-3.5 text-[#F43F5E]" />
+            <Activity className="w-3.5 h-3.5 text-[#FF3B5C]" />
             <span>Dominant: {dominantHz} Hz</span>
           </div>
         </div>
@@ -273,7 +273,7 @@ export const FolkSynthVisualizer: React.FC<FolkSynthVisualizerProps> = ({
             Frequency Spectrum & Waveform Ribbon ({track.musicology?.raagInfluence || 'Raag Pahadi'})
           </span>
           <span className="flex items-center gap-1 shrink-0">
-            <Music2 className="w-3 h-3 text-[#F43F5E]" />
+            <Music2 className="w-3 h-3 text-[#FF3B5C]" />
             Web Audio API Real-Time Active
           </span>
         </div>

@@ -1,0 +1,688 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  X,
+  Play,
+  Pause,
+  Shuffle,
+  Heart,
+  Disc3,
+  Clock,
+  ListPlus,
+  Trash2,
+  User,
+  Sparkles,
+  Loader2,
+  ChevronRight,
+} from 'lucide-react';
+import { LanguageId, Track } from '../data/tracks';
+import {
+  CatalogAlbum,
+  ItunesAlbumLookupResult,
+  fetchItunesAlbumMetadata,
+  formatAlbumDuration,
+  formatTrackClock,
+  getRelatedAlbumsForModal,
+  hydrateAlbumFromItunes,
+} from '../utils/albumGroupingEngine';
+import { TasteDnaProfile } from '../utils/playlistTasteAnalyzer';
+import { SafeCoverImage } from './SafeCoverImage';
+import { AnimatedEqualizerIcon } from './AnimatedEqualizerIcon';
+import { SmartRecommendationsPanel } from './SmartRecommendationsPanel';
+
+interface AlbumDetailModalProps {
+  album: CatalogAlbum | null;
+  allScopedAlbums?: CatalogAlbum[];
+  allCatalogTracks?: Track[];
+  currentTrack: Track | null;
+  isPlaying: boolean;
+  isSaved: boolean;
+  favorites: string[];
+  onClose: () => void;
+  onSelectAlbum?: (album: CatalogAlbum) => void;
+  onPlayAlbum: (album: CatalogAlbum, startIndex?: number) => void;
+  onShuffleAlbum: (album: CatalogAlbum) => void;
+  onTogglePlayPause: () => void;
+  onToggleSaveAlbum: (album: CatalogAlbum) => void;
+  onDeleteCustomAlbum?: (albumId: string) => void;
+  onSelectArtistByName: (artistName: string, artistId?: string) => void;
+  onToggleFavorite: (trackId: string, e: React.MouseEvent) => void;
+  onPlayNext?: (track: Track) => void;
+  selectedLanguages?: LanguageId[];
+  tasteDna?: TasteDnaProfile;
+  onAddTrackToCustomAlbum?: (albumId: string, track: Track) => void;
+  onPlaySingleTrack?: (track: Track, queue?: Track[]) => void;
+}
+
+export const AlbumDetailModal: React.FC<AlbumDetailModalProps> = ({
+  album,
+  allScopedAlbums = [],
+  allCatalogTracks = [],
+  currentTrack,
+  isPlaying,
+  isSaved,
+  favorites,
+  onClose,
+  onSelectAlbum,
+  onPlayAlbum,
+  onShuffleAlbum,
+  onTogglePlayPause,
+  onToggleSaveAlbum,
+  onDeleteCustomAlbum,
+  onSelectArtistByName,
+  onToggleFavorite,
+  onPlayNext,
+  selectedLanguages = [],
+  tasteDna,
+  onAddTrackToCustomAlbum,
+  onPlaySingleTrack,
+}) => {
+  const [hydratedAlbum, setHydratedAlbum] = useState<CatalogAlbum | null>(null);
+  const [itunesMeta, setItunesMeta] = useState<ItunesAlbumLookupResult | null>(null);
+  const [isHydratingLive, setIsHydratingLive] = useState(false);
+  const [liveGenre, setLiveGenre] = useState<string | undefined>(undefined);
+  const scrollBodyRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!album) {
+      setHydratedAlbum(null);
+      setItunesMeta(null);
+      setIsHydratingLive(false);
+      setLiveGenre(undefined);
+      return;
+    }
+
+    let cancelled = false;
+    setHydratedAlbum(album);
+    setItunesMeta(null);
+    setLiveGenre(undefined);
+
+    // Smoothly reset scroll to top when switching albums from bottom shelves
+    if (scrollBodyRef.current) {
+      scrollBodyRef.current.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    if (!album.isCustomAlbum && !album.isConceptAlbum) {
+      setIsHydratingLive(true);
+
+      Promise.all([
+        hydrateAlbumFromItunes(album, allCatalogTracks).catch(() => null),
+        fetchItunesAlbumMetadata(album.title, album.artist).catch(() => null),
+      ]).then(([hydrationRes, metaRes]) => {
+        if (cancelled) return;
+        setIsHydratingLive(false);
+
+        if (metaRes) {
+          setItunesMeta(metaRes);
+        }
+
+        if (hydrationRes?.album) {
+          const mergedCover =
+            hydrationRes.album.coverUrl || metaRes?.artworkUrl600 || album.coverUrl;
+          setHydratedAlbum({
+            ...hydrationRes.album,
+            coverUrl: mergedCover,
+            releaseYear:
+              hydrationRes.album.releaseYear || metaRes?.releaseYear || album.releaseYear,
+          });
+          if (hydrationRes.primaryGenreName) {
+            setLiveGenre(hydrationRes.primaryGenreName);
+          }
+        } else if (metaRes?.artworkUrl600) {
+          setHydratedAlbum({
+            ...album,
+            coverUrl: metaRes.artworkUrl600,
+            releaseYear: metaRes.releaseYear || album.releaseYear,
+          });
+        }
+      });
+    } else {
+      setIsHydratingLive(false);
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [album?.id, album?.title, album?.artist, album?.isCustomAlbum, album?.isConceptAlbum]);
+
+  useEffect(() => {
+    if (!album) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [album, onClose]);
+
+  const displayAlbum = album?.isCustomAlbum ? album : hydratedAlbum || album;
+
+  const { moreByArtist, similarAlbums } = useMemo(() => {
+    if (!displayAlbum) return { moreByArtist: [], similarAlbums: [] };
+    return getRelatedAlbumsForModal(displayAlbum, allScopedAlbums);
+  }, [displayAlbum, allScopedAlbums]);
+
+  const computedTotalDurationSeconds = useMemo(() => {
+    const sumFromTracks = displayAlbum
+      ? displayAlbum.tracks.reduce(
+          (sum, t) => sum + (Number.isFinite(t.durationSeconds) && t.durationSeconds > 0 ? t.durationSeconds : 210),
+          0
+        )
+      : 0;
+    return sumFromTracks > 0 ? sumFromTracks : displayAlbum?.totalDurationSeconds || 0;
+  }, [displayAlbum]);
+
+  if (!album || !displayAlbum) return null;
+
+  const isThisAlbumActive = Boolean(
+    currentTrack && displayAlbum.tracks.some((t) => t.id === currentTrack.id)
+  );
+  const displayCover =
+    displayAlbum.coverUrl || itunesMeta?.artworkUrl600 || album.coverUrl;
+  const displayYear =
+    displayAlbum.releaseYear || itunesMeta?.releaseYear || album.releaseYear;
+  const trackCountLabel = `${displayAlbum.tracks.length} ${
+    displayAlbum.tracks.length === 1 ? 'track' : 'tracks'
+  }`;
+  const durationLabel = formatAlbumDuration(computedTotalDurationSeconds);
+  const genreLabel = liveGenre || itunesMeta?.primaryGenreName;
+
+  const badgeLabel = displayAlbum.isCustomAlbum
+    ? 'Custom Album'
+    : displayAlbum.isConceptAlbum
+      ? 'Curated Album'
+      : displayAlbum.albumType;
+
+  return (
+    <div
+      className="fixed inset-0 z-[75] flex items-end sm:items-center justify-center bg-slate-950/65 backdrop-blur-md p-0 sm:p-4 animate-in fade-in duration-150"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`${displayAlbum.title} album details`}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="w-full max-w-2xl max-h-[92vh] sm:max-h-[88vh] rounded-t-3xl sm:rounded-3xl kafal-surface border border-[var(--border-ink)] shadow-2xl flex flex-col overflow-hidden">
+        {/* Top Bar */}
+        <div className="flex items-center justify-between gap-3 px-4 sm:px-5 py-3.5 border-b border-[var(--border-ink)]/70 shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <Disc3 className="w-4 h-4 kafal-accent-text shrink-0" />
+            <span className="text-xs font-extrabold uppercase tracking-[0.14em] kafal-text-secondary truncate">
+              {badgeLabel} · {displayAlbum.language}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {displayAlbum.isCustomAlbum && onDeleteCustomAlbum && (
+              <button
+                type="button"
+                onClick={() => onDeleteCustomAlbum(displayAlbum.id)}
+                aria-label="Delete custom album"
+                title="Delete custom album"
+                className="w-10 h-10 rounded-full kafal-elevated flex items-center justify-center text-red-500 hover:bg-red-500/10 transition-colors cursor-pointer"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close album view"
+              className="w-10 h-10 rounded-full kafal-elevated flex items-center justify-center kafal-text-primary hover:opacity-80 transition-opacity cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Scrollable Body */}
+        <div
+          ref={scrollBodyRef}
+          className="flex-1 overflow-y-auto px-4 sm:px-6 py-5 space-y-6"
+        >
+          {/* Album Hero */}
+          <div className="flex flex-col sm:flex-row items-center sm:items-end gap-5">
+            {/* Crisp Square Artwork */}
+            <div className="relative w-44 h-44 sm:w-48 sm:h-48 rounded-2xl overflow-hidden shrink-0 border border-[var(--border-ink)] shadow-xl bg-[var(--bg-elevated)]">
+              <SafeCoverImage
+                src={displayCover}
+                videoId={displayAlbum.coverYoutubeId}
+                alt={displayAlbum.title}
+                title={displayAlbum.title}
+                artist={displayAlbum.artist}
+                className="w-full h-full"
+                imgClassName="w-full h-full object-cover"
+              />
+              {displayAlbum.isCustomAlbum && (
+                <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-md bg-slate-950/75 text-white text-[10px] font-bold tracking-wide inline-flex items-center gap-1 backdrop-blur-sm">
+                  <Sparkles className="w-2.5 h-2.5 text-[#FF6B81]" />
+                  <span>My Album</span>
+                </span>
+              )}
+            </div>
+
+            {/* Album Identity & Metadata */}
+            <div className="flex-1 min-w-0 text-center sm:text-left space-y-2">
+              <div className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-[0.14em] kafal-accent-text">
+                <span>{displayAlbum.albumType}</span>
+                <span aria-hidden="true">·</span>
+                <span>{displayYear}</span>
+                {isHydratingLive && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="inline-flex items-center gap-1 text-[#FF3B5C] normal-case tracking-normal font-semibold">
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                      <span>Syncing</span>
+                    </span>
+                  </>
+                )}
+              </div>
+
+              <h2 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight kafal-text-primary leading-tight break-words">
+                {displayAlbum.title}
+              </h2>
+
+              <div className="flex items-center justify-center sm:justify-start gap-2 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSelectArtistByName(displayAlbum.artist, displayAlbum.artistId);
+                    onClose();
+                  }}
+                  className="inline-flex items-center gap-1.5 text-sm font-bold kafal-accent-text hover:underline cursor-pointer"
+                >
+                  <User className="w-3.5 h-3.5 shrink-0" />
+                  <span>{displayAlbum.artist}</span>
+                </button>
+              </div>
+
+              {displayAlbum.description && (
+                <p className="text-xs kafal-text-secondary leading-relaxed line-clamp-2 max-w-md mx-auto sm:mx-0">
+                  {displayAlbum.description}
+                </p>
+              )}
+
+              <div className="flex items-center justify-center sm:justify-start gap-2 text-xs font-semibold kafal-text-muted pt-0.5 flex-wrap">
+                <span>{trackCountLabel}</span>
+                <span aria-hidden="true">·</span>
+                <span className="inline-flex items-center gap-1">
+                  <Clock className="w-3.5 h-3.5" />
+                  {durationLabel}
+                </span>
+                {genreLabel && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span>{genreLabel}</span>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Primary Action Row: Electric Violet Play Album, Shuffle, Rose Coral Save Heart */}
+          <div className="flex items-center justify-center sm:justify-start gap-2.5 flex-wrap">
+            <button
+              type="button"
+              onClick={() => {
+                if (isThisAlbumActive && isPlaying) {
+                  onTogglePlayPause();
+                } else {
+                  onPlayAlbum(displayAlbum, 0);
+                }
+              }}
+              className="min-h-[44px] px-5 py-2.5 rounded-full bg-[#FF3B5C] hover:brightness-110 text-white  text-sm font-extrabold inline-flex items-center gap-2 shadow-md transition-all cursor-pointer kafal-press"
+            >
+              {isThisAlbumActive && isPlaying ? (
+                <>
+                  <Pause className="w-4 h-4 fill-current" />
+                  <span>Pause</span>
+                </>
+              ) : (
+                <>
+                  <Play className="w-4 h-4 fill-current" />
+                  <span>Play Album</span>
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onShuffleAlbum(displayAlbum)}
+              className="min-h-[44px] px-4 py-2.5 rounded-full kafal-elevated border border-[var(--border-hairline)] kafal-text-primary text-sm font-bold inline-flex items-center gap-2 hover:border-[var(--accent-primary)] transition-colors cursor-pointer kafal-press"
+            >
+              <Shuffle className="w-4 h-4 kafal-accent-text" />
+              <span>Shuffle</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onToggleSaveAlbum(displayAlbum)}
+              aria-pressed={isSaved}
+              className={`min-h-[44px] px-4 py-2.5 rounded-full border text-sm font-bold inline-flex items-center gap-2 transition-colors cursor-pointer kafal-press ${
+                isSaved
+                  ? 'border-[#FF3B5C]/50 bg-[#FF3B5C]/15 text-[#FF3B5C]'
+                  : 'kafal-elevated border-[var(--border-hairline)] kafal-text-primary hover:border-[#FF3B5C]/40'
+              }`}
+            >
+              <Heart className={`w-4 h-4 ${isSaved ? 'fill-current' : ''}`} />
+              <span>{isSaved ? 'Saved' : 'Save Album'}</span>
+            </button>
+          </div>
+
+          {/* Numbered Tracklist (01, 02, 03 ... 15) */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between px-2 pb-1 text-[11px] font-extrabold uppercase tracking-[0.14em] kafal-text-muted border-b border-[var(--border-ink)]/50">
+              <span># · Full Tracklist ({displayAlbum.tracks.length})</span>
+              <span>Duration</span>
+            </div>
+
+            <div className="divide-y divide-[var(--border-ink)]/35">
+              {displayAlbum.tracks.map((track, index) => {
+                const isCurrent = currentTrack?.id === track.id;
+                const isTrackLiked = favorites.includes(track.id);
+                const displayNumber = String(track.trackNumber ?? index + 1).padStart(
+                  2,
+                  '0'
+                );
+
+                return (
+                  <div
+                    key={`${displayAlbum.id}_${track.id}_${index}`}
+                    className={`group flex items-center gap-3 px-2.5 py-2.5 rounded-xl transition-colors ${
+                      isCurrent
+                        ? 'bg-[#FF3B5C]/14'
+                        : 'hover:bg-[var(--bg-elevated)]/70'
+                    }`}
+                  >
+                    {/* Track Number or Active Equalizer */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (isCurrent) {
+                          onTogglePlayPause();
+                        } else {
+                          onPlayAlbum(displayAlbum, index);
+                        }
+                      }}
+                      className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 cursor-pointer"
+                      aria-label={`Play track ${displayNumber}: ${track.title}`}
+                    >
+                      {isCurrent ? (
+                        <AnimatedEqualizerIcon
+                          isPlaying={isPlaying}
+                          size="sm"
+                          barClassName="bg-[#FF3B5C]"
+                        />
+                      ) : (
+                        <span className="font-mono text-xs font-bold tabular-nums kafal-text-muted group-hover:kafal-accent-text">
+                          {displayNumber}
+                        </span>
+                      )}
+                    </button>
+
+                    {/* Track Title & Artist */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (isCurrent) {
+                          onTogglePlayPause();
+                        } else {
+                          onPlayAlbum(displayAlbum, index);
+                        }
+                      }}
+                      className="flex-1 min-w-0 text-left cursor-pointer"
+                    >
+                      <p
+                        className={`font-display text-sm font-bold truncate ${
+                          isCurrent
+                            ? 'text-[#FF3B5C]'
+                            : 'kafal-text-primary'
+                        }`}
+                      >
+                        {track.title}
+                      </p>
+                      <p className="text-xs kafal-text-secondary truncate">
+                        {track.artist}
+                        {track.subgenre ? ` · ${track.subgenre}` : ''}
+                      </p>
+                    </button>
+
+                    {/* Actions + Duration */}
+                    <div className="flex items-center gap-1 shrink-0">
+                      {onPlayNext && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onPlayNext(track);
+                          }}
+                          title="Play Next"
+                          aria-label={`Play ${track.title} next`}
+                          className="w-9 h-9 rounded-full flex items-center justify-center kafal-text-muted hover:kafal-accent-text hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer"
+                        >
+                          <ListPlus className="w-4 h-4" />
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={(e) => onToggleFavorite(track.id, e)}
+                        title={isTrackLiked ? 'Remove from Liked' : 'Like song'}
+                        aria-label={
+                          isTrackLiked
+                            ? `Unlike ${track.title}`
+                            : `Like ${track.title}`
+                        }
+                        className={`w-9 h-9 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
+                          isTrackLiked
+                            ? 'text-[#FF3B5C]'
+                            : 'kafal-text-muted hover:text-[#FF3B5C]'
+                        }`}
+                      >
+                        <Heart
+                          className={`w-4 h-4 ${isTrackLiked ? 'fill-current' : ''}`}
+                        />
+                      </button>
+
+                      <span className="w-10 text-right font-mono text-xs tabular-nums kafal-text-muted">
+                        {formatTrackClock(track.durationSeconds)}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* SMART RECOMMENDATIONS FOR CUSTOM ALBUMS (1-tap + Add) */}
+          {displayAlbum.isCustomAlbum && onAddTrackToCustomAlbum && (
+            <SmartRecommendationsPanel
+              collectionName={displayAlbum.title}
+              collectionTracks={displayAlbum.tracks}
+              candidatePool={allCatalogTracks}
+              selectedLanguages={selectedLanguages}
+              globalDna={tasteDna}
+              currentTrackId={currentTrack?.id || null}
+              isPlaying={isPlaying}
+              onAddTrack={(recTrack) =>
+                onAddTrackToCustomAlbum(displayAlbum.id, recTrack)
+              }
+              onPlayTrack={(recTrack, recQueue) => {
+                if (onPlaySingleTrack) {
+                  onPlaySingleTrack(recTrack, recQueue);
+                } else {
+                  onPlayAlbum(
+                    {
+                      ...displayAlbum,
+                      tracks: recQueue,
+                    },
+                    Math.max(
+                      0,
+                      recQueue.findIndex((t) => t.id === recTrack.id)
+                    )
+                  );
+                }
+              }}
+              onTogglePlayPause={onTogglePlayPause}
+            />
+          )}
+
+          {/* BOTTOM SHELF 1: More by [Artist] (strictly within selectedLanguages) */}
+          {moreByArtist.length > 0 && (
+            <section
+              aria-label={`More albums by ${displayAlbum.artist}`}
+              className="pt-3 border-t border-[var(--border-ink)]/50 space-y-3"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <h3 className="font-display text-base font-extrabold tracking-tight kafal-text-primary truncate">
+                    More by {displayAlbum.artist}
+                  </h3>
+                  <p className="text-[11px] kafal-text-muted">
+                    Full releases & collections in your selected languages
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSelectArtistByName(displayAlbum.artist, displayAlbum.artistId);
+                    onClose();
+                  }}
+                  className="text-xs font-bold kafal-accent-text inline-flex items-center gap-0.5 shrink-0 hover:underline cursor-pointer"
+                >
+                  <span>Artist</span>
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <div className="flex items-stretch gap-3 overflow-x-auto pb-2 snap-x snap-mandatory scrollbar-none">
+                {moreByArtist.map((relAlbum) => {
+                  const isRelActive = Boolean(
+                    currentTrack &&
+                      relAlbum.tracks.some((t) => t.id === currentTrack.id)
+                  );
+                  return (
+                    <button
+                      key={relAlbum.id}
+                      type="button"
+                      onClick={() => onSelectAlbum?.(relAlbum)}
+                      className={`group w-[132px] sm:w-[144px] shrink-0 snap-start text-left rounded-3xl p-2 kafal-elevated/60 hover:bg-[var(--bg-elevated)] border transition-all cursor-pointer ${
+                        isRelActive
+                          ? 'border-[#FF3B5C] ring-1 ring-[#FF3B5C]/25'
+                          : 'border-[var(--border-hairline)] hover:border-[#FF3B5C]/45'
+                      }`}
+                    >
+                      <div className="relative aspect-square w-full rounded-2xl overflow-hidden bg-[var(--bg-elevated)] border border-[var(--border-hairline)] mb-2">
+                        <SafeCoverImage
+                          src={relAlbum.coverUrl}
+                          videoId={relAlbum.coverYoutubeId}
+                          alt={relAlbum.title}
+                          title={relAlbum.title}
+                          artist={relAlbum.artist}
+                          loading="lazy"
+                          isActive={isRelActive}
+                          isPlaying={isPlaying && isRelActive}
+                          className="w-full h-full"
+                          imgClassName="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                        />
+                      </div>
+                      <p
+                        className={`font-display text-xs font-bold truncate leading-snug px-0.5 ${
+                          isRelActive
+                            ? 'text-[#FF3B5C]'
+                            : 'kafal-text-primary'
+                        }`}
+                      >
+                        {relAlbum.title}
+                      </p>
+                      <p className="text-[11px] kafal-text-muted truncate mt-0.5 px-0.5">
+                        {relAlbum.albumType} · {relAlbum.tracks.length}{' '}
+                        {relAlbum.tracks.length === 1 ? 'track' : 'tracks'}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
+          {/* BOTTOM SHELF 2: Fans Also Listen To (Similar Albums strictly within selectedLanguages) */}
+          {similarAlbums.length > 0 && (
+            <section
+              aria-label="Fans also listen to similar albums"
+              className="pt-3 border-t border-[var(--border-hairline)] space-y-3"
+            >
+              <div className="min-w-0">
+                <h3 className="font-display text-base font-extrabold tracking-tight kafal-text-primary">
+                  Fans Also Listen To
+                </h3>
+                <p className="text-[11px] kafal-text-muted">
+                  Similar {displayAlbum.language} &amp; peer-artist albums
+                </p>
+              </div>
+
+              <div className="flex items-stretch gap-3 overflow-x-auto pb-2 snap-x snap-mandatory scrollbar-none">
+                {similarAlbums.map((simAlbum) => {
+                  const isSimActive = Boolean(
+                    currentTrack &&
+                      simAlbum.tracks.some((t) => t.id === currentTrack.id)
+                  );
+                  return (
+                    <button
+                      key={simAlbum.id}
+                      type="button"
+                      onClick={() => onSelectAlbum?.(simAlbum)}
+                      className={`group w-[132px] sm:w-[144px] shrink-0 snap-start text-left rounded-3xl p-2 kafal-elevated/60 hover:bg-[var(--bg-elevated)] border transition-all cursor-pointer ${
+                        isSimActive
+                          ? 'border-[#FF3B5C] ring-1 ring-[#FF3B5C]/25'
+                          : 'border-[var(--border-hairline)] hover:border-[#FF3B5C]/45'
+                      }`}
+                    >
+                      <div className="relative aspect-square w-full rounded-2xl overflow-hidden bg-[var(--bg-elevated)] border border-[var(--border-hairline)] mb-2">
+                        <SafeCoverImage
+                          src={simAlbum.coverUrl}
+                          videoId={simAlbum.coverYoutubeId}
+                          alt={simAlbum.title}
+                          title={simAlbum.title}
+                          artist={simAlbum.artist}
+                          loading="lazy"
+                          isActive={isSimActive}
+                          isPlaying={isPlaying && isSimActive}
+                          className="w-full h-full"
+                          imgClassName="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                        />
+                      </div>
+                      <p
+                        className={`font-display text-xs font-bold truncate leading-snug px-0.5 ${
+                          isSimActive
+                            ? 'text-[#FF3B5C]'
+                            : 'kafal-text-primary'
+                        }`}
+                      >
+                        {simAlbum.title}
+                      </p>
+                      <p className="text-[11px] kafal-text-secondary truncate mt-0.5 px-0.5">
+                        {simAlbum.artist} · {simAlbum.tracks.length}{' '}
+                        {simAlbum.tracks.length === 1 ? 'track' : 'tracks'}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
+          {/* Optional iTunes Copyright / Release Footnote */}
+          <div className="pt-2 pb-1 text-[11px] kafal-text-muted flex items-center justify-between gap-2 flex-wrap border-t border-[var(--border-ink)]/35">
+            <span>
+              {itunesMeta?.copyright ||
+                `© ${displayYear} ${displayAlbum.artist} · ${
+                  displayAlbum.label || 'Kafal FM Catalog'
+                }`}
+            </span>
+            <span>{displayAlbum.language}</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

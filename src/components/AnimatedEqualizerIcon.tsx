@@ -33,7 +33,7 @@ export const AnimatedEqualizerIcon: React.FC<AnimatedEqualizerIconProps> = ({
   isPlaying,
   bpm = 112,
   playbackRate = 1,
-  barClassName = 'bg-[#0D9488] dark:bg-[#2DD4BF]',
+  barClassName = 'bg-[#FF3B5C]',
   size = 'md',
   className = '',
 }) => {

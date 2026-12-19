@@ -25,6 +25,7 @@ interface LanguageMoodRadioShelfProps {
   rankedTracks: Track[];
   activeRadioId: string | null;
   isPlaying: boolean;
+  excludeCoverKeys?: Set<string>;
   onPlayRadioChannel: (channel: CuratedRadioChannel) => void;
 }
 
@@ -58,6 +59,14 @@ const MOOD_PRESETS: Array<{
   },
 ];
 
+function getTrackCoverKeys(t: Track): string[] {
+  const keys: string[] = [];
+  if (t.youtubeId) keys.push(`yt:${t.youtubeId.trim().toLowerCase()}`);
+  if (t.thumbnailUrl) keys.push(`thumb:${t.thumbnailUrl.trim().toLowerCase()}`);
+  if (t.id) keys.push(`id:${t.id.trim().toLowerCase()}`);
+  return keys;
+}
+
 export const LanguageMoodRadioShelf: React.FC<LanguageMoodRadioShelfProps> = memo(
   ({
     selectedLanguages,
@@ -65,18 +74,19 @@ export const LanguageMoodRadioShelf: React.FC<LanguageMoodRadioShelfProps> = mem
     rankedTracks,
     activeRadioId,
     isPlaying,
+    excludeCoverKeys,
     onPlayRadioChannel,
   }) => {
     const channels = useMemo<CuratedRadioChannel[]>(() => {
       if (rankedTracks.length === 0) return [];
       const built: CuratedRadioChannel[] = [];
-      const usedCoverIds = new Set<string>();
+      const usedCoverIds = new Set<string>(excludeCoverKeys || []);
 
       const pickDistinctCover = (list: Track[]): Track | null => {
         for (const t of list) {
-          const key = (t.youtubeId || t.id).toLowerCase();
-          if (!usedCoverIds.has(key)) {
-            usedCoverIds.add(key);
+          const keys = getTrackCoverKeys(t);
+          if (!keys.some((k) => usedCoverIds.has(k))) {
+            for (const k of keys) usedCoverIds.add(k);
             return t;
           }
         }
@@ -124,14 +134,14 @@ export const LanguageMoodRadioShelf: React.FC<LanguageMoodRadioShelfProps> = mem
           title: mood.label,
           subtitle: mood.subtitle,
           badge: 'Mood Radio',
-          accentHex: '#C2410C',
+          accentHex: '#FF3B5C',
           coverTrack,
           tracks: pool.slice(0, 20),
         });
       }
 
       return built.slice(0, 6);
-    }, [selectedLanguages, customLanguages, rankedTracks]);
+    }, [selectedLanguages, customLanguages, rankedTracks, excludeCoverKeys]);
 
     if (channels.length === 0) return null;
 
@@ -159,19 +169,26 @@ export const LanguageMoodRadioShelf: React.FC<LanguageMoodRadioShelfProps> = mem
                 key={channel.id}
                 type="button"
                 onClick={() => onPlayRadioChannel(channel)}
-                className={`group w-[228px] sm:w-[244px] shrink-0 rounded-2xl p-3 border text-left flex items-center gap-3 transition-colors cursor-pointer kafal-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] ${
+                className={`group w-[228px] sm:w-[244px] shrink-0 rounded-2xl p-3 border text-left flex items-center gap-3 transition-colors cursor-pointer kafal-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF3B5C] ${
                   isActive
-                    ? 'bg-[var(--bg-active-card)] border-[var(--accent-primary)]'
-                    : 'kafal-card hover:border-[var(--border-ink)]'
+                    ? 'bg-[#FFF1F3] dark:bg-[#1C1C22] border-[#FF3B5C]/60'
+                    : 'bg-[#F7F7F8] dark:bg-[#141417] border-black/[0.08] dark:border-white/[0.06] hover:bg-[#EFEFF1] dark:hover:bg-[#1C1C22]'
                 }`}
               >
                 <div className="relative w-14 h-14 rounded-xl overflow-hidden shrink-0 border border-[var(--border-hairline)]">
                   <SafeCoverImage
                     trackId={channel.coverTrack.id}
+                    uniqueOwnerId={`radio:${channel.id}`}
                     videoId={channel.coverTrack.youtubeId}
                     src={channel.coverTrack.thumbnailUrl}
                     title={channel.coverTrack.title}
                     artist={channel.coverTrack.artist}
+                    fallbackQueryTitle={channel.coverTrack.title}
+                    fallbackCandidates={channel.tracks.slice(0, 6).map((t) => ({
+                      title: t.title,
+                      artist: t.artist,
+                    }))}
+                    artworkKind="mix"
                     alt={channel.title}
                     variant="tile"
                     loading="lazy"
@@ -184,7 +201,7 @@ export const LanguageMoodRadioShelf: React.FC<LanguageMoodRadioShelfProps> = mem
                   <span
                     aria-hidden="true"
                     className={`absolute bottom-1 right-1 w-6 h-6 rounded-full flex items-center justify-center shadow-sm ${
-                      isActive ? 'kafal-btn-primary' : 'bg-[#0D1318]/85 text-white'
+                      isActive ? 'kafal-btn-primary' : 'bg-[#09090B]/80 backdrop-blur-md text-white'
                     }`}
                   >
                     {isActivePlaying ? (

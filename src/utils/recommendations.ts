@@ -3,6 +3,7 @@ import { ARTIST_EXTENDED_META } from '../data/cultureAndMediaData';
 import {
   MULTI_LANGUAGE_ARTIST_META,
   filterTracksBySelectedLanguagesStrict,
+  getTrackLanguageId,
   getTrackLanguageLabel,
   isTrustedOfficialTrack,
 } from '../data/multiLanguageCatalog';
@@ -254,7 +255,6 @@ export function computeRecommendedTracks({
     const justPlayedPenalty = isJustPlayed ? -6.0 : 0;
 
     // Strong 2026 / newest-release recency prioritization so fresh drops surface first
-    const releaseTs = parseTrackReleaseTimestamp(track);
     const verifiedYearStr = getDynamicDisplayYear(track);
     const releaseYear = Number(verifiedYearStr) || 0;
     const isVerified2026Release = releaseYear >= 2026;
@@ -341,15 +341,49 @@ export function computeRecommendedTracks({
   const selectedKeys = new Set<string>();
   const artistCap = new Map<string, number>();
 
+  // Group scored items by language so recommendations reflect regional/Uttarakhandi & Hindi/Punjabi/English picks cleanly
+  const itemsByLang = new Map<string, RecommendedTrackItem[]>();
   for (const item of scored) {
-    if (selected.length >= limit) break;
-    if (isTrackUsed(item.track, selectedKeys)) continue;
-    const key = getCleanPrimaryArtistKey(item.track);
-    const count = artistCap.get(key) || 0;
-    if (count >= 2 && scored.length > limit * 2) continue;
-    selected.push(item);
-    markTrackUsed(item.track, selectedKeys);
-    artistCap.set(key, count + 1);
+    const lang = getTrackLanguageId(item.track) || 'music';
+    const arr = itemsByLang.get(lang) || [];
+    arr.push(item);
+    itemsByLang.set(lang, arr);
+  }
+  const langKeys = Array.from(itemsByLang.keys());
+
+  let addedInRound = true;
+  while (addedInRound && selected.length < limit) {
+    addedInRound = false;
+    for (const lang of langKeys) {
+      if (selected.length >= limit) break;
+      const bucket = itemsByLang.get(lang);
+      while (bucket && bucket.length > 0) {
+        const item = bucket.shift()!;
+        if (isTrackUsed(item.track, selectedKeys)) continue;
+        const key = getCleanPrimaryArtistKey(item.track);
+        const count = artistCap.get(key) || 0;
+        if (count >= 1 && scored.length > limit * 1.5) continue;
+        selected.push(item);
+        markTrackUsed(item.track, selectedKeys);
+        artistCap.set(key, count + 1);
+        addedInRound = true;
+        break;
+      }
+    }
+  }
+
+  // Second pass: allow up to 2 per artist if needed to fill `limit`
+  if (selected.length < limit) {
+    for (const item of scored) {
+      if (selected.length >= limit) break;
+      if (isTrackUsed(item.track, selectedKeys)) continue;
+      const key = getCleanPrimaryArtistKey(item.track);
+      const count = artistCap.get(key) || 0;
+      if (count >= 2 && scored.length > limit * 2) continue;
+      selected.push(item);
+      markTrackUsed(item.track, selectedKeys);
+      artistCap.set(key, count + 1);
+    }
   }
 
   // Fill any remaining slots if diversity cap skipped too many

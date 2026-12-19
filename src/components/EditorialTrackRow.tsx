@@ -4,7 +4,9 @@ import {
   Check,
   Download,
   ListPlus,
+  ListStart,
   MoreHorizontal,
+  Radio,
 } from 'lucide-react';
 import { Track } from '../data/tracks';
 import { getDynamicDisplayYear, isVerified2026Track } from '../utils/freshnessEngine';
@@ -25,7 +27,9 @@ interface EditorialTrackRowProps {
   onPlay: () => void;
   onToggleFavorite: (e: React.MouseEvent) => void;
   onToggleCache?: (e: React.MouseEvent) => void;
+  onPlayNext?: (e: React.MouseEvent) => void;
   onAddToQueue?: (e: React.MouseEvent) => void;
+  onStartArtistRadio?: (e: React.MouseEvent) => void;
 }
 
 function formatTrackDuration(secs: number): string {
@@ -46,7 +50,9 @@ export const EditorialTrackRow: React.FC<EditorialTrackRowProps> = ({
   onPlay,
   onToggleFavorite,
   onToggleCache,
+  onPlayNext,
   onAddToQueue,
+  onStartArtistRadio,
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -109,7 +115,7 @@ export const EditorialTrackRow: React.FC<EditorialTrackRowProps> = ({
           isPlaying={isCurrent && isPlaying}
           showEqualizer={true}
           className="w-[52px] h-[52px] rounded-xl shrink-0 shadow-sm"
-          imgClassName="w-full h-full object-cover group-hover:scale-[1.24] transition-transform duration-300"
+          imgClassName="w-full h-full object-cover object-center group-hover:scale-[1.06] transition-transform duration-300"
         />
 
         <div className="min-w-0 flex-1 space-y-0.5">
@@ -193,8 +199,53 @@ export const EditorialTrackRow: React.FC<EditorialTrackRowProps> = ({
           {menuOpen && (
             <div
               onClick={(e) => e.stopPropagation()}
-              className="absolute right-0 top-10 z-30 w-44 rounded-2xl kafal-card bg-[var(--bg-card)] shadow-xl p-1.5 space-y-0.5 animate-fade-in-up"
+              className="absolute right-0 top-10 z-30 w-48 rounded-2xl kafal-card bg-[var(--bg-card)] shadow-xl p-1.5 space-y-0.5 animate-fade-in-up"
             >
+              {onPlayNext && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onPlayNext(e);
+                    setMenuOpen(false);
+                  }}
+                  className="w-full px-3 py-2 rounded-xl text-left text-xs font-semibold kafal-text-primary hover:bg-[var(--bg-elevated)] flex items-center gap-2.5 cursor-pointer transition-colors"
+                >
+                  <ListStart className="w-3.5 h-3.5 kafal-accent-text shrink-0" />
+                  <span>Play Next</span>
+                </button>
+              )}
+
+              {onAddToQueue && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onAddToQueue(e);
+                    setMenuOpen(false);
+                  }}
+                  className="w-full px-3 py-2 rounded-xl text-left text-xs font-semibold kafal-text-primary hover:bg-[var(--bg-elevated)] flex items-center gap-2.5 cursor-pointer transition-colors"
+                >
+                  <ListPlus className="w-3.5 h-3.5 kafal-accent-text shrink-0" />
+                  <span>Add to Queue</span>
+                </button>
+              )}
+
+              {onStartArtistRadio && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onStartArtistRadio(e);
+                    setMenuOpen(false);
+                  }}
+                  className="w-full px-3 py-2 rounded-xl text-left text-xs font-semibold kafal-text-primary hover:bg-[var(--bg-elevated)] flex items-center gap-2.5 cursor-pointer transition-colors"
+                >
+                  <Radio className="w-3.5 h-3.5 kafal-accent-text shrink-0" />
+                  <span>Start Artist Radio</span>
+                </button>
+              )}
+
               {onToggleCache && canSaveTrackOffline(track) && (
                 <button
                   type="button"
@@ -216,21 +267,6 @@ export const EditorialTrackRow: React.FC<EditorialTrackRowProps> = ({
                       <span>Download Offline</span>
                     </>
                   )}
-                </button>
-              )}
-
-              {onAddToQueue && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onAddToQueue(e);
-                    setMenuOpen(false);
-                  }}
-                  className="w-full px-3 py-2 rounded-xl text-left text-xs font-semibold kafal-text-primary hover:bg-[var(--bg-elevated)] flex items-center gap-2.5 cursor-pointer transition-colors"
-                >
-                  <ListPlus className="w-3.5 h-3.5 kafal-accent-text shrink-0" />
-                  <span>Add to Queue</span>
                 </button>
               )}
             </div>

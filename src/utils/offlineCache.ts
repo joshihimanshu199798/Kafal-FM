@@ -3,7 +3,7 @@ import { RegionType, Track } from '../data/tracks';
 const OFFLINE_TRACKS_STORAGE_KEY = 'kafal_fm_offline_cached_tracks_v1';
 const OFFLINE_AUTO_TOGGLE_KEY = 'kafal_fm_offline_auto_cache_v1';
 const MAX_CACHED_TRACKS = 18;
-const MAX_LOCAL_THUMBNAIL_BLOBS = 72;
+const MAX_LOCAL_THUMBNAIL_BLOBS = 240;
 
 const BLOB_DB_NAME = 'kafal_fm_media_blobs_v1';
 const BLOB_DB_VERSION = 1;
@@ -35,6 +35,7 @@ export interface CachedThumbnailMeta {
   mimeType: string;
   sourceUrl: string;
   cachedAt: number;
+  lastAccessedAt?: number;
 }
 
 const REGION_PENTATONIC_HZ: Record<RegionType, number[]> = {
@@ -46,17 +47,24 @@ const REGION_PENTATONIC_HZ: Record<RegionType, number[]> = {
 // In-memory registry of active blob: Object URLs for instant synchronous rendering
 const thumbnailBlobUrlMap = new Map<string, string>();
 const thumbnailMetaMap = new Map<string, CachedThumbnailMeta>();
-const inFlightThumbnailCaches = new Set<string>();
+const inFlightThumbnailCaches = new Map<string, Promise<boolean>>();
 const blobSubscribers = new Set<() => void>();
 let idbHydrationPromise: Promise<void> | null = null;
 
+let blobNotifyScheduled = false;
+
 function notifyBlobSubscribers(): void {
-  blobSubscribers.forEach((cb) => {
-    try {
-      cb();
-    } catch {
-      // Ignore subscriber callback errors
-    }
+  if (blobNotifyScheduled) return;
+  blobNotifyScheduled = true;
+  queueMicrotask(() => {
+    blobNotifyScheduled = false;
+    blobSubscribers.forEach((cb) => {
+      try {
+        cb();
+      } catch {
+        // Ignore subscriber callback errors
+      }
+    });
   });
 }
 
@@ -69,7 +77,14 @@ export function subscribeThumbnailBlobUpdates(listener: () => void): () => void 
 
 export function getCachedThumbnailBlobUrl(trackId?: string): string | null {
   if (!trackId) return null;
-  return thumbnailBlobUrlMap.get(trackId) || null;
+  const hit = thumbnailBlobUrlMap.get(trackId) || null;
+  if (hit) {
+    const meta = thumbnailMetaMap.get(trackId);
+    if (meta) {
+      meta.lastAccessedAt = Date.now();
+    }
+  }
+  return hit;
 }
 
 export function getCachedThumbnailBlobInfo(
@@ -121,6 +136,7 @@ function setMemoryBlobEntry(record: StoredThumbnailBlobRecord): void {
     mimeType: record.mimeType,
     sourceUrl: record.sourceUrl,
     cachedAt: record.cachedAt,
+    lastAccessedAt: Date.now(),
   });
 }
 
@@ -316,12 +332,54 @@ async function fetchImageBlobWithProxyFallback(url: string): Promise<Blob | null
   return tryFetch(`/api/proxy-image?url=${encodeURIComponent(url)}`);
 }
 
+async function maybeCompressBlobToWebp(blob: Blob): Promise<Blob> {
+  if (
+    typeof document === 'undefined' ||
+    typeof createImageBitmap !== 'function' ||
+    blob.size < 140 * 1024 ||
+    blob.type === 'image/webp' ||
+    blob.type === 'image/gif'
+  ) {
+    return blob;
+  }
+  try {
+    const bitmap = await createImageBitmap(blob);
+    const maxDim = 600;
+    const scale = Math.min(1, maxDim / Math.max(bitmap.width, bitmap.height));
+    const targetW = Math.max(1, Math.round(bitmap.width * scale));
+    const targetH = Math.max(1, Math.round(bitmap.height * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      bitmap.close();
+      return blob;
+    }
+    ctx.drawImage(bitmap, 0, 0, targetW, targetH);
+    bitmap.close();
+    const webpBlob = await new Promise<Blob | null>((resolve) => {
+      canvas.toBlob((out) => resolve(out), 'image/webp', 0.84);
+    });
+    if (webpBlob && webpBlob.size > 1600 && webpBlob.size < blob.size * 0.9) {
+      return webpBlob;
+    }
+    return blob;
+  } catch {
+    return blob;
+  }
+}
+
 async function pruneExcessLocalThumbnailBlobs(): Promise<void> {
   if (thumbnailMetaMap.size <= MAX_LOCAL_THUMBNAIL_BLOBS) return;
   const offlineSaved = getAllOfflineCachedTracks();
   const evictable = Array.from(thumbnailMetaMap.entries())
     .filter(([key]) => !offlineSaved[key])
-    .sort((a, b) => a[1].cachedAt - b[1].cachedAt);
+    .sort(
+      (a, b) =>
+        (a[1].lastAccessedAt || a[1].cachedAt) -
+        (b[1].lastAccessedAt || b[1].cachedAt)
+    );
 
   const excessCount = thumbnailMetaMap.size - MAX_LOCAL_THUMBNAIL_BLOBS;
   for (const [key] of evictable.slice(0, Math.max(0, excessCount))) {
@@ -334,51 +392,112 @@ async function pruneExcessLocalThumbnailBlobs(): Promise<void> {
  * so subsequent renders and flaky/offline sessions display artwork immediately
  * without waiting on remote CDNs or encountering CORS errors.
  */
-export async function cacheThumbnailUrlLocally(
+export function cacheThumbnailUrlLocally(
   cacheKey: string,
   sourceUrl: string
 ): Promise<boolean> {
   const cleanKey = cacheKey?.trim();
   const cleanUrl = sourceUrl?.trim();
-  if (!cleanKey || !cleanUrl) return false;
+  if (!cleanKey || !cleanUrl) return Promise.resolve(false);
   if (
     cleanUrl.startsWith('blob:') ||
     cleanUrl.startsWith('data:') ||
     !/^https?:\/\//i.test(cleanUrl)
   ) {
-    return false;
+    return Promise.resolve(false);
   }
-  if (thumbnailBlobUrlMap.has(cleanKey) || inFlightThumbnailCaches.has(cleanKey)) {
-    return false;
+  if (thumbnailBlobUrlMap.has(cleanKey)) {
+    const meta = thumbnailMetaMap.get(cleanKey);
+    if (meta) meta.lastAccessedAt = Date.now();
+    return Promise.resolve(true);
+  }
+  const existingPromise = inFlightThumbnailCaches.get(cleanKey);
+  if (existingPromise) {
+    return existingPromise;
   }
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-    return false;
+    return Promise.resolve(false);
   }
 
-  inFlightThumbnailCaches.add(cleanKey);
-  try {
-    await hydrateThumbnailBlobsFromIdb();
-    if (thumbnailBlobUrlMap.has(cleanKey)) return true;
+  const task = (async (): Promise<boolean> => {
+    try {
+      await hydrateThumbnailBlobsFromIdb();
+      if (thumbnailBlobUrlMap.has(cleanKey)) return true;
 
-    const blob = await fetchImageBlobWithProxyFallback(cleanUrl);
-    if (!blob) return false;
+      const rawBlob = await fetchImageBlobWithProxyFallback(cleanUrl);
+      if (!rawBlob) return false;
+      const blob = await maybeCompressBlobToWebp(rawBlob);
 
-    const record: StoredThumbnailBlobRecord = {
-      trackId: cleanKey,
-      blob,
-      mimeType: blob.type || 'image/jpeg',
-      sizeBytes: blob.size,
-      sourceUrl: cleanUrl,
-      cachedAt: Date.now(),
+      const record: StoredThumbnailBlobRecord = {
+        trackId: cleanKey,
+        blob,
+        mimeType: blob.type || 'image/jpeg',
+        sizeBytes: blob.size,
+        sourceUrl: cleanUrl,
+        cachedAt: Date.now(),
+      };
+
+      await saveThumbnailBlobToIdb(record);
+      void pruneExcessLocalThumbnailBlobs();
+      return true;
+    } catch {
+      return false;
+    } finally {
+      inFlightThumbnailCaches.delete(cleanKey);
+    }
+  })();
+
+  inFlightThumbnailCaches.set(cleanKey, task);
+  return task;
+}
+
+/**
+ * Low-priority background preloader for upcoming artwork URLs (e.g. next/prev
+ * queued tracks, visible Explore shelves, top albums). Runs with concurrency 4
+ * and respects offline mode so Android scrolling stays smooth.
+ */
+export function preloadArtworkUrls(
+  entries: Array<{ cacheKey: string; url: string }>
+): void {
+  if (typeof window === 'undefined' || !entries.length) return;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+
+  const uniqueQueue: Array<{ cacheKey: string; url: string }> = [];
+  const seen = new Set<string>();
+  for (const item of entries) {
+    const k = item.cacheKey?.trim();
+    const u = item.url?.trim();
+    if (!k || !u || seen.has(k) || thumbnailBlobUrlMap.has(k)) continue;
+    if (!/^https?:\/\//i.test(u)) continue;
+    seen.add(k);
+    uniqueQueue.push({ cacheKey: k, url: u });
+  }
+  if (!uniqueQueue.length) return;
+
+  const runBatch = () => {
+    let cursor = 0;
+    const workers = Math.min(4, uniqueQueue.length);
+    const worker = async () => {
+      while (cursor < uniqueQueue.length) {
+        const next = uniqueQueue[cursor];
+        cursor += 1;
+        if (!next) continue;
+        await cacheThumbnailUrlLocally(next.cacheKey, next.url);
+      }
     };
+    for (let i = 0; i < workers; i += 1) {
+      void worker();
+    }
+  };
 
-    await saveThumbnailBlobToIdb(record);
-    void pruneExcessLocalThumbnailBlobs();
-    return true;
-  } catch {
-    return false;
-  } finally {
-    inFlightThumbnailCaches.delete(cleanKey);
+  if ('requestIdleCallback' in window) {
+    (
+      window as Window & {
+        requestIdleCallback: (cb: () => void, opts?: { timeout?: number }) => number;
+      }
+    ).requestIdleCallback(runBatch, { timeout: 1500 });
+  } else {
+    globalThis.setTimeout(runBatch, 250);
   }
 }
 

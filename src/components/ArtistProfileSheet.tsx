@@ -19,17 +19,13 @@ import {
   ArrowUpDown,
   Music,
   CheckCircle2,
-  Mic,
   Disc,
   ExternalLink,
   Tag,
   ChevronRight,
 } from 'lucide-react';
 import { Album, ArtistProfile, Track } from '../data/tracks';
-import {
-  ARTIST_EXTENDED_META,
-  PODCASTS_AND_SHOWS,
-} from '../data/cultureAndMediaData';
+import { ARTIST_EXTENDED_META } from '../data/cultureAndMediaData';
 import {
   MULTI_LANGUAGE_ARTIST_META,
   getArtistLanguage,
@@ -49,14 +45,20 @@ import { getDialectBadgeClasses } from '../utils/dialectBadge';
 import { resolveArtistProfileChannelUrl } from '../utils/trackLicensing';
 import { TrackArtwork } from './TrackArtwork';
 import { ArtistPortraitAvatar } from './ArtistPortraitAvatar';
+import { SafeCoverImage } from './SafeCoverImage';
+import {
+  CatalogAlbum,
+  buildGroupedAlbumsFromTracks,
+  formatAlbumDuration,
+} from '../utils/albumGroupingEngine';
 
 type SortMode = 'popular' | 'latest' | 'az';
-type ArtistSection = 'all' | 'popular' | 'albums' | 'live';
+type ArtistSection = 'all' | 'popular' | 'albums';
 
 interface ArtistProfileSheetProps {
   artist: ArtistProfile;
   allTracks: Track[];
-  allAlbums: Album[];
+  allAlbums?: Album[];
   allArtists: ArtistProfile[];
   currentTrack: Track | null;
   isPlaying: boolean;
@@ -72,6 +74,9 @@ interface ArtistProfileSheetProps {
   onOpenVaultAlbum: (album: Album) => void;
   onSongCountResolved: (artistId: string, count: number) => void;
   onSelectGenre?: (genre: string) => void;
+  artistGroupedAlbums?: CatalogAlbum[];
+  onOpenCatalogAlbum?: (album: CatalogAlbum) => void;
+  onPlayCatalogAlbum?: (album: CatalogAlbum) => void;
 }
 
 const formatTime = (sec: number): string => {
@@ -84,7 +89,7 @@ const formatTime = (sec: number): string => {
 export const ArtistProfileSheet: React.FC<ArtistProfileSheetProps> = ({
   artist,
   allTracks,
-  allAlbums,
+  allAlbums = [],
   allArtists,
   currentTrack,
   isPlaying,
@@ -100,6 +105,9 @@ export const ArtistProfileSheet: React.FC<ArtistProfileSheetProps> = ({
   onOpenVaultAlbum,
   onSongCountResolved,
   onSelectGenre,
+  artistGroupedAlbums = [],
+  onOpenCatalogAlbum,
+  onPlayCatalogAlbum,
 }) => {
   const heroCardRef = useRef<HTMLDivElement | null>(null);
   const rawScrollProgress = useMotionValue(0);
@@ -258,6 +266,38 @@ export const ArtistProfileSheet: React.FC<ArtistProfileSheetProps> = ({
     );
   }, [allAlbums, artist]);
 
+  // Cohesive auto-grouped Albums, EPs & Singles for this artist
+  const derivedArtistAlbums = useMemo<CatalogAlbum[]>(() => {
+    const byNormTitle = new Map<string, CatalogAlbum>();
+
+    for (const alb of artistGroupedAlbums) {
+      const key = alb.title.toLowerCase().replace(/[^a-z0-9]/g, '');
+      if (key && !byNormTitle.has(key)) {
+        byNormTitle.set(key, alb);
+      }
+    }
+
+    if (discography.length > 0) {
+      const autoBuilt = buildGroupedAlbumsFromTracks({
+        tracks: discography,
+        selectedLanguages: [artistLanguage],
+        customUserAlbums: [],
+      });
+      for (const alb of autoBuilt.allScopedAlbums) {
+        if (alb.isConceptAlbum) continue;
+        const key = alb.title.toLowerCase().replace(/[^a-z0-9]/g, '');
+        if (key && !byNormTitle.has(key)) {
+          byNormTitle.set(key, alb);
+        }
+      }
+    }
+
+    return Array.from(byNormTitle.values()).sort((a, b) => {
+      if (b.tracks.length !== a.tracks.length) return b.tracks.length - a.tracks.length;
+      return b.releaseYear - a.releaseYear;
+    });
+  }, [artistGroupedAlbums, discography, artistLanguage]);
+
   // Unique genres derived from all tracks performed by this artist
   const artistGenres = useMemo(() => {
     const ownAliases = buildOwnArtistAliases(artist);
@@ -287,51 +327,6 @@ export const ArtistProfileSheet: React.FC<ArtistProfileSheetProps> = ({
       .slice(0, 10)
       .map(([genre, count]) => ({ genre, count }));
   }, [artist, allTracks, discography]);
-
-  // Live / Interviews / Podcasts / Stage Appearances for this artist
-  const artistLiveAndInterviews = useMemo(() => {
-    const ownAliases = buildOwnArtistAliases(artist);
-    const matchingPodcasts = PODCASTS_AND_SHOWS.filter(
-      (ep) =>
-        ep.artistId === artist.id ||
-        ownAliases.some(
-          (alias) =>
-            ep.guest.toLowerCase().includes(alias) ||
-            ep.title.toLowerCase().includes(alias)
-        )
-    );
-
-    const mediaHits = discography
-      .flatMap((t) =>
-        (t.mediaAppearances || []).map((m, idx) => ({
-          id: `${t.id}-media-${idx}`,
-          title: m.title,
-          subtitle: `${m.channel} · ${m.category}`,
-          youtubeId: m.youtubeId || t.youtubeId,
-          searchQuery: m.searchQuery || `${artist.name} ${m.title}`,
-          region: artist.region,
-          durationText: 'Live Clip',
-          durationSeconds: 240,
-          summary: m.contextNote || `Featuring ${t.title} — ${m.category}.`,
-        }))
-      )
-      .slice(0, 6);
-
-    return [
-      ...matchingPodcasts.map((ep) => ({
-        id: ep.id,
-        title: ep.title,
-        subtitle: `${ep.category} · ${ep.publishedDate}`,
-        youtubeId: ep.youtubeId,
-        searchQuery: ep.searchQuery,
-        region: ep.region === 'All' ? artist.region : ep.region,
-        durationText: ep.durationText,
-        durationSeconds: ep.durationSeconds,
-        summary: ep.summary,
-      })),
-      ...mediaHits,
-    ];
-  }, [artist, discography]);
 
   const relatedArtists = useMemo(
     () =>
@@ -637,10 +632,9 @@ export const ArtistProfileSheet: React.FC<ArtistProfileSheetProps> = ({
             [
               { id: 'all', label: `All Songs (${discography.length})` },
               { id: 'popular', label: 'Popular' },
-              { id: 'albums', label: `Albums (${artistAlbums.length})` },
               {
-                id: 'live',
-                label: `Live / Interviews (${artistLiveAndInterviews.length})`,
+                id: 'albums',
+                label: `Albums & Singles (${derivedArtistAlbums.length || artistAlbums.length})`,
               },
             ] as const
           ).map((sec) => {
@@ -696,9 +690,19 @@ export const ArtistProfileSheet: React.FC<ArtistProfileSheetProps> = ({
         </div>
       )}
 
-      {/* SECTION 1 & 2: All Songs / Popular */}
+      {/* SECTION 1 & 2: Top Songs + Cleanly Separated Albums & Singles */}
       {(activeSection === 'all' || activeSection === 'popular') && (
-        <div className="space-y-3">
+        <div className="space-y-5">
+          {/* Top Songs Heading */}
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="font-display font-extrabold text-base sm:text-lg kafal-text-primary">
+              {activeSection === 'popular' ? 'Popular Tracks' : 'Top Songs'}
+            </h3>
+            <span className="text-[11px] font-semibold kafal-text-muted">
+              {displayedSongs.length} {displayedSongs.length === 1 ? 'track' : 'tracks'}
+            </span>
+          </div>
+
           {/* In-Artist Search & Sort Controls */}
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
             <div className="relative flex-1">
@@ -902,13 +906,224 @@ export const ArtistProfileSheet: React.FC<ArtistProfileSheetProps> = ({
               })}
             </div>
           )}
+
+          {/* Cleanly Separated Albums & Singles Shelf inside Artist View */}
+          {activeSection === 'all' && derivedArtistAlbums.length > 0 && (
+            <div className="pt-4 border-t border-[var(--border-ink)]/50 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="font-display font-extrabold text-base sm:text-lg kafal-text-primary">
+                    Albums &amp; Singles
+                  </h3>
+                  <p className="text-xs kafal-text-secondary">
+                    Complete releases by {artist.name}
+                  </p>
+                </div>
+                {derivedArtistAlbums.length > 4 && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveSection('albums')}
+                    className="text-xs font-bold kafal-accent-text hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+                  >
+                    <span>See All</span>
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-stretch gap-3 overflow-x-auto no-scrollbar pb-1">
+                {derivedArtistAlbums.map((alb) => {
+                  const isAlbActive = Boolean(
+                    currentTrack &&
+                      alb.tracks.some((t) => t.id === currentTrack.id)
+                  );
+                  const isAlbPlaying = isPlaying && isAlbActive;
+                  return (
+                    <div
+                      key={alb.id}
+                      onClick={() => {
+                        if (onOpenCatalogAlbum) {
+                          onOpenCatalogAlbum(alb);
+                        } else if (alb.tracks[0]) {
+                          onSelectTrack(alb.tracks[0], alb.tracks);
+                        }
+                      }}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          if (onOpenCatalogAlbum) onOpenCatalogAlbum(alb);
+                        }
+                      }}
+                      className={`group w-[148px] sm:w-[162px] shrink-0 rounded-2xl p-2.5 kafal-card border transition-all cursor-pointer flex flex-col ${
+                        isAlbActive
+                          ? 'border-[#FF3B5C] ring-1 ring-[#FF3B5C]/25'
+                          : 'border-[var(--border-ink)] hover:border-[var(--accent-primary)]/50'
+                      }`}
+                    >
+                      <div className="relative aspect-square w-full rounded-xl overflow-hidden border border-[var(--border-ink)]/60 bg-[var(--bg-elevated)] mb-2">
+                        <SafeCoverImage
+                          trackId={alb.id}
+                          uniqueOwnerId={`artist-album:${alb.id}`}
+                          src={alb.coverUrl}
+                          videoId={alb.coverYoutubeId}
+                          alt={alb.title}
+                          title={alb.title}
+                          artist={alb.artist}
+                          fallbackQueryTitle={alb.tracks[0]?.title || ''}
+                          fallbackCandidates={alb.tracks.slice(0, 6).map((t) => ({
+                            title: t.title,
+                            artist: t.artist,
+                          }))}
+                          artworkKind="album"
+                          loading="lazy"
+                          isActive={isAlbActive}
+                          isPlaying={isAlbPlaying}
+                          className="w-full h-full"
+                          imgClassName="w-full h-full object-cover group-hover:scale-[1.04] transition-transform duration-300"
+                        />
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (onPlayCatalogAlbum) {
+                              onPlayCatalogAlbum(alb);
+                            } else if (alb.tracks[0]) {
+                              onSelectTrack(alb.tracks[0], alb.tracks);
+                            }
+                          }}
+                          aria-label={isAlbPlaying ? `Playing ${alb.title}` : `Play ${alb.title}`}
+                          className="absolute bottom-2 right-2 w-9 h-9 rounded-full bg-[#FF3B5C] text-white  flex items-center justify-center shadow-md hover:scale-105 transition-transform cursor-pointer"
+                        >
+                          {isAlbPlaying ? (
+                            <Pause className="w-3.5 h-3.5 fill-current" />
+                          ) : (
+                            <Play className="w-3.5 h-3.5 fill-current translate-x-[1px]" />
+                          )}
+                        </button>
+                      </div>
+                      <p
+                        className={`font-display font-bold text-xs sm:text-sm truncate ${
+                          isAlbActive
+                            ? 'text-[#FF3B5C]'
+                            : 'kafal-text-primary'
+                        }`}
+                      >
+                        {alb.title}
+                      </p>
+                      <p className="text-[11px] font-semibold kafal-text-muted truncate mt-0.5">
+                        {alb.albumType} · {alb.tracks.length}{' '}
+                        {alb.tracks.length === 1 ? 'track' : 'tracks'} · {alb.releaseYear}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
-      {/* SECTION 3: Albums & Archival Cassettes */}
+      {/* SECTION 3: Albums & Singles */}
       {activeSection === 'albums' && (
         <div className="space-y-3">
-          {artistAlbums.length === 0 ? (
+          {derivedArtistAlbums.length > 0 ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              {derivedArtistAlbums.map((alb) => {
+                const isAlbActive = Boolean(
+                  currentTrack &&
+                    alb.tracks.some((t) => t.id === currentTrack.id)
+                );
+                const isAlbPlaying = isPlaying && isAlbActive;
+                return (
+                  <div
+                    key={alb.id}
+                    onClick={() => {
+                      if (onOpenCatalogAlbum) {
+                        onOpenCatalogAlbum(alb);
+                      } else if (alb.tracks[0]) {
+                        onSelectTrack(alb.tracks[0], alb.tracks);
+                      }
+                    }}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        if (onOpenCatalogAlbum) onOpenCatalogAlbum(alb);
+                      }
+                    }}
+                    className={`p-3 rounded-2xl kafal-card border flex items-center gap-3.5 cursor-pointer transition-all ${
+                      isAlbActive
+                        ? 'border-[#FF3B5C] ring-1 ring-[#FF3B5C]/25'
+                        : 'border-[var(--border-ink)] hover:border-[var(--accent-primary)]/50'
+                    }`}
+                  >
+                    <div className="w-16 h-16 aspect-square rounded-xl overflow-hidden border border-[var(--border-ink)] shrink-0 bg-[var(--bg-elevated)]">
+                      <SafeCoverImage
+                        trackId={alb.id}
+                        uniqueOwnerId={`artist-album:${alb.id}`}
+                        src={alb.coverUrl}
+                        videoId={alb.coverYoutubeId}
+                        alt={alb.title}
+                        title={alb.title}
+                        artist={alb.artist}
+                        fallbackQueryTitle={alb.tracks[0]?.title || ''}
+                        fallbackCandidates={alb.tracks.slice(0, 6).map((t) => ({
+                          title: t.title,
+                          artist: t.artist,
+                        }))}
+                        artworkKind="album"
+                        loading="lazy"
+                        isActive={isAlbActive}
+                        isPlaying={isAlbPlaying}
+                        className="w-full h-full"
+                        imgClassName="w-full h-full object-cover"
+                      />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <span className="inline-block text-[10px] font-extrabold uppercase tracking-[0.12em] kafal-accent-text">
+                        {alb.albumType} · {alb.releaseYear}
+                      </span>
+                      <h4
+                        className={`font-display font-bold text-sm truncate mt-0.5 ${
+                          isAlbActive
+                            ? 'text-[#FF3B5C]'
+                            : 'kafal-text-primary'
+                        }`}
+                      >
+                        {alb.title}
+                      </h4>
+                      <p className="text-[11px] kafal-text-secondary truncate">
+                        {alb.tracks.length} {alb.tracks.length === 1 ? 'track' : 'tracks'} ·{' '}
+                        {formatAlbumDuration(alb.totalDurationSeconds)}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (onPlayCatalogAlbum) {
+                          onPlayCatalogAlbum(alb);
+                        } else if (alb.tracks[0]) {
+                          onSelectTrack(alb.tracks[0], alb.tracks);
+                        }
+                      }}
+                      aria-label={isAlbPlaying ? `Playing ${alb.title}` : `Play ${alb.title}`}
+                      className="w-10 h-10 rounded-full bg-[#FF3B5C] text-white  flex items-center justify-center shrink-0 shadow-sm hover:brightness-110 cursor-pointer"
+                    >
+                      {isAlbPlaying ? (
+                        <Pause className="w-4 h-4 fill-current" />
+                      ) : (
+                        <Play className="w-4 h-4 fill-current translate-x-[1px]" />
+                      )}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          ) : artistAlbums.length === 0 ? (
             <div className="p-8 rounded-2xl kafal-card text-center space-y-2">
               <Disc className="w-8 h-8 kafal-accent-text mx-auto" />
               <p className="font-display font-bold text-sm kafal-text-primary">
@@ -943,105 +1158,6 @@ export const ArtistProfileSheet: React.FC<ArtistProfileSheetProps> = ({
                       {al.label}
                     </p>
                   </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* SECTION 4: Live Performances & Interviews */}
-      {activeSection === 'live' && (
-        <div className="space-y-3">
-          {artistLiveAndInterviews.length === 0 ? (
-            <div className="p-8 rounded-2xl kafal-card text-center space-y-2">
-              <Mic className="w-8 h-8 kafal-accent-text mx-auto" />
-              <p className="font-display font-bold text-sm kafal-text-primary">
-                No recorded interviews logged for {artist.name} yet.
-              </p>
-              <p className="text-xs kafal-text-muted">
-                Check back soon for live sessions and stage recordings from {artist.name}.
-              </p>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {artistLiveAndInterviews.map((item) => (
-                <div
-                  key={item.id}
-                  onClick={() =>
-                    onSelectTrack({
-                      id: item.id,
-                      title: item.title,
-                      devanagariTitle: artist.devanagariName,
-                      artist: artist.name,
-                      artistId: artist.id,
-                      albumId: 'live-interviews',
-                      albumTitle: item.subtitle,
-                      releaseYear: '2026',
-                      valley: `${item.region}, Uttarakhand`,
-                      era: 'Modern Indie',
-                      region: item.region,
-                      folkForm: 'Live / Interview',
-                      instruments: ['Live Vocals', 'Hurka'],
-                      youtubeId: item.youtubeId,
-                      youtubeSearchQuery: item.searchQuery,
-                      durationSeconds: item.durationSeconds,
-                      moods: ['jagar'],
-                      culturalNote: item.summary,
-                      lyrics: {
-                        devanagari: [item.title],
-                        romanized: [item.subtitle],
-                        meaning: [item.summary],
-                      },
-                      credits: {
-                        leadSingers: artist.name,
-                        coSingers: '',
-                        lyricist: artist.name,
-                        composer: artist.name,
-                        arranger: 'Live Stage',
-                        studio: 'Uttarakhand',
-                        label: item.subtitle,
-                        director: 'Archive',
-                        cast: artist.name,
-                      },
-                      behindTheScenes: {
-                        originAndInspiration: item.summary,
-                        makingAndAnecdotes: item.subtitle,
-                      },
-                      glossary: [],
-                      musicology: {
-                        folkFormDescription: item.subtitle,
-                        bpm: 100,
-                        taal: 'Live',
-                        raagInfluence: 'Raag Pahadi',
-                        instrumentRoles: [],
-                      },
-                      mediaAppearances: [],
-                    })
-                  }
-                  className="p-3.5 rounded-2xl kafal-card flex items-center justify-between gap-3 cursor-pointer"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <TrackArtwork
-                      videoId={item.youtubeId}
-                      alt={item.title}
-                      className="w-12 h-12 rounded-xl border-[1.5px] border-[var(--border-ink)] shrink-0"
-                    />
-                    <div className="min-w-0">
-                      <span className="inline-block px-2 py-0.5 rounded kafal-feature-pill text-[9px] font-black uppercase">
-                        {item.durationText}
-                      </span>
-                      <h4 className="font-display font-bold text-xs sm:text-sm kafal-text-primary truncate mt-1">
-                        {item.title}
-                      </h4>
-                      <p className="text-[11px] kafal-text-muted truncate">
-                        {item.subtitle}
-                      </p>
-                    </div>
-                  </div>
-                  <span className="w-9 h-9 rounded-xl kafal-btn-primary flex items-center justify-center kafal-tactile shrink-0">
-                    <Play className="w-4 h-4 fill-current ml-0.5" />
-                  </span>
                 </div>
               ))}
             </div>

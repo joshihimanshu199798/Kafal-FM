@@ -1,5 +1,5 @@
 import React from 'react';
-import { Play, Pause, Quote, HardDriveDownload } from 'lucide-react';
+import { Play, Pause, HardDriveDownload } from 'lucide-react';
 import { Track } from '../data/tracks';
 import { SmartSearchMatch } from '../utils/smartSearch';
 import { TrackArtwork } from './TrackArtwork';

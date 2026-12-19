@@ -150,11 +150,21 @@ export const CuratedPlaylistsList: React.FC<CuratedPlaylistsListProps> = ({
                 }`}
               >
                 <TrackArtwork
-                  videoId={pl.coverVideoId}
+                  trackId={plTracks[0]?.id}
+                  uniqueOwnerId={`curated:${pl.id}`}
+                  videoId={pl.coverVideoId || plTracks[0]?.youtubeId}
+                  thumbnailUrl={plTracks[0]?.thumbnailUrl}
                   region={pl.region === 'All' ? undefined : pl.region}
                   alt={pl.title}
+                  artist={plTracks[0]?.artist}
+                  fallbackQueryTitle={plTracks[0]?.title}
+                  fallbackCandidates={plTracks.slice(0, 6).map((t) => ({
+                    title: t.title,
+                    artist: t.artist,
+                  }))}
+                  artworkKind="mix"
                   className="w-full h-full rounded-xl"
-                  imgClassName="w-full h-full object-cover object-center scale-105 group-hover:scale-110 transition-transform duration-300"
+                  imgClassName="w-full h-full object-cover object-center group-hover:scale-[1.04] transition-transform duration-300"
                 />
 
                 {/* Subtle Bottom-Right Circular Play / Equalizer Badge */}

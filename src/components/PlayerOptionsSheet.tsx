@@ -20,18 +20,17 @@ import {
   Sliders,
   Sparkles,
   User,
-  X,
 } from 'lucide-react';
 import { Track } from '../data/tracks';
 import { TrackArtwork } from './TrackArtwork';
 import { PulsingHeartIcon } from './PulsingHeartIcon';
+import {
+  EQ_PRESET_OPTIONS,
+  EqualizerPreset,
+} from '../utils/audioEqualizer';
 
-export type SleepTimerMode = 'off' | 15 | 30 | 45 | 60 | 'end-of-song';
-export type EqualizerPreset =
-  | 'Balanced'
-  | 'Vocal Clarity'
-  | 'Warm Bass'
-  | 'Acoustic';
+export type { EqualizerPreset };
+export type SleepTimerMode = 'off' | number | 'end-of-song';
 
 export interface UserPlaylistSummary {
   id: string;
@@ -67,6 +66,7 @@ interface PlayerOptionsSheetProps {
   onSelectAudioQuality: (quality: '192kbps' | '320kbps') => void;
   onSelectEqPreset: (preset: EqualizerPreset) => void;
   onShareTrack: () => Promise<boolean> | boolean;
+  onOpenEqualizer?: () => void;
   backgroundPlayEnabled?: boolean;
   onToggleBackgroundPlay?: () => void;
   dynamicAccentSolid?: string;
@@ -110,6 +110,7 @@ export const PlayerOptionsSheet: React.FC<PlayerOptionsSheetProps> = ({
   onSelectAudioQuality,
   onSelectEqPreset,
   onShareTrack,
+  onOpenEqualizer,
   backgroundPlayEnabled = true,
   onToggleBackgroundPlay,
   dynamicAccentSolid,
@@ -118,6 +119,7 @@ export const PlayerOptionsSheet: React.FC<PlayerOptionsSheetProps> = ({
 }) => {
   const [subView, setSubView] = useState<SheetSubView>('main');
   const [newPlaylistName, setNewPlaylistName] = useState('');
+  const [customSleepMinutes, setCustomSleepMinutes] = useState('');
   const [downloadPhase, setDownloadPhase] = useState<
     'idle' | 'downloading' | 'done'
   >(isOfflineCached ? 'done' : 'idle');
@@ -229,47 +231,60 @@ export const PlayerOptionsSheet: React.FC<PlayerOptionsSheetProps> = ({
     }
   };
 
-  // Theme tokens bound to Alpine Snow (Light) vs Midnight Ridge (Dark)
-  const t = isDark
-    ? {
-        sheetBg: 'bg-[#151E26] text-[#F2F7FA] border-t border-white/[0.10]',
-        cardBg: 'bg-[#1D2833] border border-white/[0.09]',
-        subtleBg: 'bg-[#0D1318]/85 border border-white/[0.09]',
-        rowHover: 'hover:bg-white/[0.06] active:bg-white/[0.09]',
-        divider: 'divide-y divide-white/[0.08]',
-        primaryText: 'text-[#F2F7FA]',
-        secondaryText: 'text-[#A6BCCB]',
-        handle: 'bg-[#A6BCCB]/35',
-        pillInactive:
-          'bg-[#0D1318]/80 text-[#A6BCCB] border border-white/[0.09] hover:text-[#F2F7FA]',
-        pillActive:
-          'bg-[#E07A47] text-[#0D1318] border border-[#E07A47] shadow-[0_4px_14px_rgba(224,122,71,0.35)]',
-        accentText: 'text-[#38BDF8]',
-        accentBgSoft: 'bg-[#38BDF8]/15 text-[#38BDF8] border-[#38BDF8]/35',
-        inputCls:
-          'bg-[#0D1318] border border-white/[0.14] text-[#F2F7FA] placeholder:text-[#849DAE]',
-      }
-    : {
-        sheetBg: 'bg-[#F3F7FA] text-[#0D1B24] border-t border-[#0D1B24]/10',
-        cardBg:
-          'bg-white border border-[#0D1B24]/10 shadow-[0_2px_10px_rgba(13,27,36,0.05)]',
-        subtleBg: 'bg-[#E7F0F5] border border-[#0D1B24]/08',
-        rowHover: 'hover:bg-[#0D1B24]/[0.03] active:bg-[#0D1B24]/[0.06]',
-        divider: 'divide-y divide-[#0D1B24]/08',
-        primaryText: 'text-[#0D1B24]',
-        secondaryText: 'text-[#415868]',
-        handle: 'bg-[#0D1B24]/20',
-        pillInactive:
-          'bg-[#E7F0F5] text-[#415868] border border-[#0D1B24]/08 hover:text-[#0D1B24]',
-        pillActive:
-          'bg-[#C2592B] text-white border border-[#C2592B] shadow-[0_4px_14px_rgba(194,89,43,0.28)]',
-        accentText: 'text-[#C86D3B]',
-        accentBgSoft: 'bg-[#C86D3B]/12 text-[#C86D3B] border-[#C86D3B]/30',
-        inputCls:
-          'bg-[#FAFAFA] border border-[#E6E2DC] text-[#1A1D21] placeholder:text-[#646B73]/70',
-      };
+  // Theme tokens bound to White (Light) & Obsidian Pulse (Dark)
+  const t = useMemo(
+    () =>
+      isDark
+        ? {
+            sheetBg:
+              'bg-[#141417] text-white border-t sm:border border-white/[0.08]',
+            cardBg:
+              'bg-[#1C1C21]/70 border border-white/[0.06]',
+            subtleBg:
+              'bg-[#1C1C21] border border-white/[0.06]',
+            rowHover:
+              'hover:bg-white/[0.05] active:bg-white/[0.08]',
+            divider: 'divide-y divide-white/[0.06]',
+            primaryText: 'text-white',
+            secondaryText: 'text-[#A1A1AA]',
+            handle: 'bg-white/20',
+            pillInactive:
+              'bg-[#1C1C21] text-[#A1A1AA] border border-white/[0.06] hover:text-white hover:border-white/15',
+            pillActive:
+              'bg-[#FF3B5C] text-white border border-transparent shadow-[0_8px_20px_-6px_rgba(255,59,92,0.45)]',
+            accentText: 'text-[#FF3B5C]',
+            accentBgSoft:
+              'bg-[#FF3B5C]/14 text-[#FF3B5C] border-[#FF3B5C]/30',
+            inputCls:
+              'bg-[#09090B] border border-white/[0.08] text-white placeholder:text-[#71717A] focus:border-[#FF3B5C]',
+          }
+        : {
+            sheetBg:
+              'bg-white text-[#09090B] border-t sm:border border-black/[0.08]',
+            cardBg:
+              'bg-[#F7F7F8] border border-black/[0.06]',
+            subtleBg:
+              'bg-[#EFEFF1] border border-black/[0.06]',
+            rowHover:
+              'hover:bg-black/[0.04] active:bg-black/[0.07]',
+            divider: 'divide-y divide-black/[0.06]',
+            primaryText: 'text-[#09090B]',
+            secondaryText: 'text-[#52525B]',
+            handle: 'bg-black/15',
+            pillInactive:
+              'bg-[#EFEFF1] text-[#52525B] border border-black/[0.06] hover:text-[#09090B] hover:border-black/15',
+            pillActive:
+              'bg-[#FF3B5C] text-white border border-transparent shadow-[0_8px_20px_-6px_rgba(255,59,92,0.38)]',
+            accentText: 'text-[#E11D48]',
+            accentBgSoft:
+              'bg-[#FF3B5C]/10 text-[#E11D48] border-[#FF3B5C]/25',
+            inputCls:
+              'bg-[#F7F7F8] border border-black/[0.10] text-[#09090B] placeholder:text-[#71717A] focus:border-[#FF3B5C]',
+          },
+    [isDark]
+  );
 
-  const accentHex = dynamicAccentText || dynamicAccentSolid || (isDark ? '#D97B48' : '#C86D3B');
+  const accentHex = dynamicAccentText || dynamicAccentSolid || '#FF3B5C';
   const activeSolidStyle: React.CSSProperties | undefined = dynamicAccentSolid
     ? {
         backgroundColor: dynamicAccentSolid,
@@ -293,29 +308,30 @@ export const PlayerOptionsSheet: React.FC<PlayerOptionsSheetProps> = ({
   return (
     <>
       {/* =================================================================== */}
-      {/* THREE-DOT (⋮) MATERIAL 3 MODAL BOTTOM SHEET                         */}
+      {/* FLOATING ISLAND CAPSULE TRACK OPTIONS BOTTOM SHEET                  */}
       {/* =================================================================== */}
       {isOpen && (
         <div
           role="dialog"
           aria-modal="true"
           aria-label={`Track options for ${track.title}`}
-          className="fixed inset-0 z-[60] flex items-end justify-center"
+          className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center p-0 sm:p-4"
         >
           {/* Backdrop Dim */}
           <div
             onClick={onClose}
-            className="absolute inset-0 bg-black/50 backdrop-blur-[2px] transition-opacity duration-200"
+            className="absolute inset-0 bg-black/55 backdrop-blur-xs transition-opacity duration-200"
           />
 
-          {/* Bottom Sheet Container (24px top radius) */}
+          {/* Bottom Sheet Container (Floating Island Capsule geometry) */}
           <div
             style={{
               transform: `translate3d(0, ${dragOffsetY}px, 0)`,
+              boxShadow: 'var(--capsule-shadow)',
               paddingBottom:
-                'max(1.25rem, calc(env(safe-area-inset-bottom, 0px) + 0.75rem))',
+                'max(1.5rem, calc(env(safe-area-inset-bottom, 0px) + 1rem))',
             }}
-            className={`relative z-10 w-full max-w-lg rounded-t-3xl max-h-[86dvh] flex flex-col shadow-2xl overflow-hidden ${
+            className={`relative z-10 w-full max-w-lg rounded-t-[30px] sm:rounded-[28px] max-h-[88dvh] flex flex-col overflow-hidden ${
               isDraggingSheet
                 ? ''
                 : 'transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] animate-fade-in-up'
@@ -333,7 +349,7 @@ export const PlayerOptionsSheet: React.FC<PlayerOptionsSheetProps> = ({
             </div>
 
             {/* Track Summary Header (48px Cover + Title + Artist + Favorite) */}
-            <div className="px-4 pb-3 flex items-center justify-between gap-3 shrink-0">
+            <div className="px-4 sm:px-5 pb-3.5 border-b border-[var(--border-hairline)] flex items-center justify-between gap-3 shrink-0">
               <div className="flex items-center gap-3 min-w-0 flex-1">
                 <TrackArtwork
                   trackId={track.id}
@@ -342,16 +358,12 @@ export const PlayerOptionsSheet: React.FC<PlayerOptionsSheetProps> = ({
                   region={track.region}
                   alt={track.title}
                   artist={track.artist}
-                  className={`w-12 h-12 rounded-xl shrink-0 ${
-                    isDark
-                      ? 'border border-white/[0.1]'
-                      : 'border border-[#E6E2DC]'
-                  }`}
+                  className="w-12 h-12 rounded-2xl shrink-0 border border-[var(--border-hairline)]"
                   imgClassName="w-full h-full object-cover object-center"
                 />
                 <div className="min-w-0 flex-1">
                   <h3
-                    className={`text-sm font-bold truncate leading-snug ${t.primaryText}`}
+                    className={`font-display text-sm sm:text-[15px] font-bold truncate leading-snug ${t.primaryText}`}
                   >
                     {track.title}
                   </h3>
@@ -369,9 +381,16 @@ export const PlayerOptionsSheet: React.FC<PlayerOptionsSheetProps> = ({
                 aria-label={
                   isFavorite ? 'Remove from favorites' : 'Save to favorites'
                 }
-                className="w-10 h-10 rounded-full flex items-center justify-center shrink-0 cursor-pointer active:scale-90 transition-transform"
+                aria-pressed={isFavorite}
+                className="w-11 h-11 rounded-full border border-[var(--border-hairline)] flex items-center justify-center shrink-0 cursor-pointer kafal-press transition-colors"
                 style={{
-                  color: isFavorite ? accentHex : undefined,
+                  color: isFavorite ? 'var(--accent-secondary)' : accentHex,
+                  backgroundColor: isFavorite
+                    ? 'color-mix(in srgb, var(--accent-secondary) 14%, var(--bg-card))'
+                    : 'var(--bg-card)',
+                  borderColor: isFavorite
+                    ? 'color-mix(in srgb, var(--accent-secondary) 38%, transparent)'
+                    : 'var(--border-hairline)',
                 }}
               >
                 <PulsingHeartIcon
@@ -383,23 +402,23 @@ export const PlayerOptionsSheet: React.FC<PlayerOptionsSheetProps> = ({
             </div>
 
             {/* Scrollable Body */}
-            <div className="flex-1 overflow-y-auto px-4 pb-2 space-y-3">
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 sm:px-5 pt-3.5 pb-4 space-y-3.5">
               {/* SUB-VIEW: ADD TO PLAYLIST CHECKLIST + CREATOR */}
               {subView === 'playlists' && (
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between">
+                <div className="space-y-3.5">
+                  <div className="flex items-center justify-between gap-2">
                     <button
                       type="button"
                       onClick={() => setSubView('main')}
-                      className={`inline-flex items-center gap-1.5 text-xs font-bold py-1.5 px-2.5 rounded-full cursor-pointer ${t.cardBg} ${t.primaryText}`}
+                      className={`min-h-[44px] inline-flex items-center gap-1.5 text-xs font-bold py-2 px-3.5 rounded-full cursor-pointer kafal-press ${t.cardBg} ${t.primaryText}`}
                     >
                       <ChevronLeft className="w-4 h-4" />
                       <span>Back</span>
                     </button>
-                    <span className={`text-xs font-bold ${t.primaryText}`}>
+                    <span className={`font-display text-xs sm:text-sm font-bold ${t.primaryText}`}>
                       Add to Playlist
                     </span>
-                    <span className="w-14" />
+                    <span className="w-16" aria-hidden="true" />
                   </div>
 
                   {/* + New Playlist Creator */}
@@ -411,33 +430,33 @@ export const PlayerOptionsSheet: React.FC<PlayerOptionsSheetProps> = ({
                       onCreatePlaylist(trimmed);
                       setNewPlaylistName('');
                     }}
-                    className={`rounded-2xl p-2.5 flex items-center gap-2 ${t.cardBg}`}
+                    className={`rounded-[22px] p-2.5 flex items-center gap-2 ${t.cardBg}`}
                   >
                     <input
                       type="text"
                       value={newPlaylistName}
                       onChange={(e) => setNewPlaylistName(e.target.value)}
                       placeholder="New playlist name..."
-                      className={`flex-1 min-w-0 px-3 py-2 rounded-xl text-xs font-medium focus:outline-none ${t.inputCls}`}
+                      className={`flex-1 min-w-0 min-h-[44px] px-3.5 py-2 rounded-2xl text-xs font-medium focus:outline-none transition-colors ${t.inputCls}`}
                     />
                     <button
                       type="submit"
                       disabled={!newPlaylistName.trim()}
-                      className={`px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1 shrink-0 cursor-pointer disabled:opacity-45 ${t.pillActive}`}
+                      className={`min-h-[44px] px-4 py-2 rounded-2xl text-xs font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer kafal-press disabled:opacity-45 transition-all ${t.pillActive}`}
                     >
-                      <Plus className="w-3.5 h-3.5" />
+                      <Plus className="w-4 h-4" />
                       <span>Create</span>
                     </button>
                   </form>
 
                   {/* Existing Playlists Checklist */}
-                  <div className={`rounded-2xl overflow-hidden ${t.cardBg} ${t.divider}`}>
+                  <div className={`rounded-[22px] overflow-hidden ${t.cardBg} ${t.divider}`}>
                     {customPlaylists.length === 0 ? (
-                      <div className="p-5 text-center space-y-1">
+                      <div className="p-6 text-center space-y-1">
                         <p className={`text-xs font-semibold ${t.primaryText}`}>
                           No custom playlists yet
                         </p>
-                        <p className={`text-[11px] ${t.secondaryText}`}>
+                        <p className={`text-[11.5px] ${t.secondaryText}`}>
                           Create your first playlist above to save &ldquo;{track.title}&rdquo;.
                         </p>
                       </div>
@@ -449,15 +468,15 @@ export const PlayerOptionsSheet: React.FC<PlayerOptionsSheetProps> = ({
                             key={pl.id}
                             type="button"
                             onClick={() => onToggleTrackInPlaylist(pl.id)}
-                            className={`w-full px-4 py-3 flex items-center justify-between gap-3 text-left cursor-pointer transition-colors ${t.rowHover}`}
+                            className={`w-full min-h-[52px] px-4 py-3 flex items-center justify-between gap-3 text-left cursor-pointer transition-colors ${t.rowHover}`}
                           >
                             <div className="min-w-0 flex-1">
                               <p
-                                className={`text-xs font-bold truncate ${t.primaryText}`}
+                                className={`text-[13px] font-bold truncate ${t.primaryText}`}
                               >
                                 {pl.name}
                               </p>
-                              <p className={`text-[11px] ${t.secondaryText}`}>
+                              <p className={`text-[11.5px] kafal-tabular ${t.secondaryText}`}>
                                 {pl.trackIds.length} songs
                               </p>
                             </div>
@@ -465,11 +484,7 @@ export const PlayerOptionsSheet: React.FC<PlayerOptionsSheetProps> = ({
                               className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 transition-colors ${
                                 checked
                                   ? t.pillActive
-                                  : `border ${
-                                      isDark
-                                        ? 'border-white/20'
-                                        : 'border-[#E6E2DC]'
-                                    }`
+                                  : 'border border-[var(--border-ink)] bg-[var(--bg-elevated)]/60'
                               }`}
                             >
                               {checked && <Check className="w-3.5 h-3.5" />}
@@ -484,23 +499,23 @@ export const PlayerOptionsSheet: React.FC<PlayerOptionsSheetProps> = ({
 
               {/* SUB-VIEW: SHARE TRACK PREVIEW */}
               {subView === 'share' && (
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between">
+                <div className="space-y-3.5">
+                  <div className="flex items-center justify-between gap-2">
                     <button
                       type="button"
                       onClick={() => setSubView('main')}
-                      className={`inline-flex items-center gap-1.5 text-xs font-bold py-1.5 px-2.5 rounded-full cursor-pointer ${t.cardBg} ${t.primaryText}`}
+                      className={`min-h-[44px] inline-flex items-center gap-1.5 text-xs font-bold py-2 px-3.5 rounded-full cursor-pointer kafal-press ${t.cardBg} ${t.primaryText}`}
                     >
                       <ChevronLeft className="w-4 h-4" />
                       <span>Back</span>
                     </button>
-                    <span className={`text-xs font-bold ${t.primaryText}`}>
+                    <span className={`font-display text-xs sm:text-sm font-bold ${t.primaryText}`}>
                       Share Track
                     </span>
-                    <span className="w-14" />
+                    <span className="w-16" aria-hidden="true" />
                   </div>
 
-                  <div className={`rounded-2xl p-4 space-y-3 ${t.cardBg}`}>
+                  <div className={`rounded-[22px] p-4 space-y-3.5 ${t.cardBg}`}>
                     <div className="flex items-center gap-3">
                       <TrackArtwork
                         trackId={track.id}
@@ -509,16 +524,16 @@ export const PlayerOptionsSheet: React.FC<PlayerOptionsSheetProps> = ({
                         region={track.region}
                         alt={track.title}
                         artist={track.artist}
-                        className="w-14 h-14 rounded-2xl shrink-0"
+                        className="w-14 h-14 rounded-2xl shrink-0 border border-[var(--border-hairline)]"
                         imgClassName="w-full h-full object-cover object-center"
                       />
                       <div className="min-w-0 flex-1">
                         <p
-                          className={`text-[10.5px] font-bold uppercase tracking-wider ${t.accentText}`}
+                          className={`text-[11px] font-bold tracking-tight ${t.accentText}`}
                         >
                           Kafal FM Share Card
                         </p>
-                        <p className={`text-sm font-bold truncate ${t.primaryText}`}>
+                        <p className={`font-display text-sm font-bold truncate mt-0.5 ${t.primaryText}`}>
                           {track.title}
                         </p>
                         <p className={`text-xs truncate ${t.secondaryText}`}>
@@ -537,7 +552,7 @@ export const PlayerOptionsSheet: React.FC<PlayerOptionsSheetProps> = ({
                           .catch(() => {});
                       }}
                       style={activeSolidStyle}
-                      className={`w-full py-2.5 px-4 rounded-xl text-xs font-bold flex items-center justify-center gap-2 cursor-pointer transition-transform active:scale-[0.98] ${t.pillActive}`}
+                      className={`w-full min-h-[44px] py-2.5 px-4 rounded-full text-xs font-bold flex items-center justify-center gap-2 cursor-pointer kafal-press transition-all ${t.pillActive}`}
                     >
                       {shareCopied ? (
                         <>
@@ -557,68 +572,68 @@ export const PlayerOptionsSheet: React.FC<PlayerOptionsSheetProps> = ({
 
               {/* SUB-VIEW: SONG CREDITS & BPM */}
               {subView === 'credits' && (
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between">
+                <div className="space-y-3.5">
+                  <div className="flex items-center justify-between gap-2">
                     <button
                       type="button"
                       onClick={() => setSubView('main')}
-                      className={`inline-flex items-center gap-1.5 text-xs font-bold py-1.5 px-2.5 rounded-full cursor-pointer ${t.cardBg} ${t.primaryText}`}
+                      className={`min-h-[44px] inline-flex items-center gap-1.5 text-xs font-bold py-2 px-3.5 rounded-full cursor-pointer kafal-press ${t.cardBg} ${t.primaryText}`}
                     >
                       <ChevronLeft className="w-4 h-4" />
                       <span>Back</span>
                     </button>
-                    <span className={`text-xs font-bold ${t.primaryText}`}>
+                    <span className={`font-display text-xs sm:text-sm font-bold ${t.primaryText}`}>
                       Song Credits &amp; BPM
                     </span>
-                    <span className="w-14" />
+                    <span className="w-16" aria-hidden="true" />
                   </div>
 
-                  <div className={`rounded-2xl p-4 space-y-3.5 ${t.cardBg}`}>
+                  <div className={`rounded-[22px] p-4 space-y-3.5 ${t.cardBg}`}>
                     <div className="grid grid-cols-3 gap-2">
-                      <div className={`p-2.5 rounded-xl text-center ${t.subtleBg}`}>
-                        <p className={`text-[10px] ${t.secondaryText}`}>Tempo</p>
-                        <p className={`text-xs font-bold tabular-nums mt-0.5 ${t.primaryText}`}>
+                      <div className={`p-3 rounded-2xl text-center ${t.subtleBg}`}>
+                        <p className={`text-[10.5px] font-medium ${t.secondaryText}`}>Tempo</p>
+                        <p className={`text-xs font-bold kafal-tabular mt-0.5 ${t.primaryText}`}>
                           {track.musicology?.bpm || 108} BPM
                         </p>
                       </div>
-                      <div className={`p-2.5 rounded-xl text-center ${t.subtleBg}`}>
-                        <p className={`text-[10px] ${t.secondaryText}`}>Time Sig</p>
+                      <div className={`p-3 rounded-2xl text-center ${t.subtleBg}`}>
+                        <p className={`text-[10.5px] font-medium ${t.secondaryText}`}>Time Sig</p>
                         <p className={`text-xs font-bold truncate mt-0.5 ${t.primaryText}`}>
                           {track.musicology?.taal || '4/4'}
                         </p>
                       </div>
-                      <div className={`p-2.5 rounded-xl text-center ${t.subtleBg}`}>
-                        <p className={`text-[10px] ${t.secondaryText}`}>Year</p>
-                        <p className={`text-xs font-bold tabular-nums mt-0.5 ${t.primaryText}`}>
+                      <div className={`p-3 rounded-2xl text-center ${t.subtleBg}`}>
+                        <p className={`text-[10.5px] font-medium ${t.secondaryText}`}>Year</p>
+                        <p className={`text-xs font-bold kafal-tabular mt-0.5 ${t.primaryText}`}>
                           {track.releaseYear || '2025'}
                         </p>
                       </div>
                     </div>
 
                     <div className="grid grid-cols-2 gap-2 text-xs">
-                      <div className={`p-2.5 rounded-xl ${t.subtleBg}`}>
-                        <p className={`text-[10px] ${t.secondaryText}`}>Lead Artist</p>
+                      <div className={`p-3 rounded-2xl ${t.subtleBg}`}>
+                        <p className={`text-[10.5px] font-medium ${t.secondaryText}`}>Lead Artist</p>
                         <p className={`font-semibold truncate mt-0.5 ${t.primaryText}`}>
                           {track.credits?.leadSingers || track.artist}
                         </p>
                       </div>
-                      <div className={`p-2.5 rounded-xl ${t.subtleBg}`}>
-                        <p className={`text-[10px] ${t.secondaryText}`}>Style / Genre</p>
+                      <div className={`p-3 rounded-2xl ${t.subtleBg}`}>
+                        <p className={`text-[10.5px] font-medium ${t.secondaryText}`}>Style / Genre</p>
                         <p className={`font-semibold truncate mt-0.5 ${t.primaryText}`}>
                           {track.folkForm || track.region}
                         </p>
                       </div>
                       {track.credits?.lyricist && (
-                        <div className={`p-2.5 rounded-xl ${t.subtleBg}`}>
-                          <p className={`text-[10px] ${t.secondaryText}`}>Lyricist</p>
+                        <div className={`p-3 rounded-2xl ${t.subtleBg}`}>
+                          <p className={`text-[10.5px] font-medium ${t.secondaryText}`}>Lyricist</p>
                           <p className={`font-semibold truncate mt-0.5 ${t.primaryText}`}>
                             {track.credits.lyricist}
                           </p>
                         </div>
                       )}
                       {(track.credits?.composer || track.credits?.label) && (
-                        <div className={`p-2.5 rounded-xl ${t.subtleBg}`}>
-                          <p className={`text-[10px] ${t.secondaryText}`}>Composer / Label</p>
+                        <div className={`p-3 rounded-2xl ${t.subtleBg}`}>
+                          <p className={`text-[10.5px] font-medium ${t.secondaryText}`}>Composer / Label</p>
                           <p className={`font-semibold truncate mt-0.5 ${t.primaryText}`}>
                             {[track.credits?.composer, track.credits?.label]
                               .filter(Boolean)
@@ -629,41 +644,34 @@ export const PlayerOptionsSheet: React.FC<PlayerOptionsSheetProps> = ({
                     </div>
 
                     {track.instruments && track.instruments.length > 0 && (
-                      <div className="space-y-1.5">
-                        <p className={`text-[10.5px] font-bold uppercase tracking-wider ${t.secondaryText}`}>
+                      <div className="space-y-1.5 pt-0.5">
+                        <p className={`text-[11px] font-bold ${t.secondaryText}`}>
                           Instrumentation
                         </p>
-                        <div className="flex flex-wrap gap-1.5">
-                          {track.instruments.map((inst) => (
-                            <span
-                              key={inst}
-                              className={`px-2.5 py-1 rounded-full text-[11px] font-medium ${t.subtleBg} ${t.primaryText}`}
-                            >
-                              {inst}
-                            </span>
-                          ))}
-                        </div>
+                        <p className={`text-xs leading-relaxed ${t.primaryText}`}>
+                          {track.instruments.join(' · ')}
+                        </p>
                       </div>
                     )}
                   </div>
                 </div>
               )}
 
-              {/* MAIN VIEW: ALL 13 OPTIONS */}
+              {/* MAIN VIEW: ALL OPTIONS */}
               {subView === 'main' && (
                 <>
                   {/* SECTION 1: Queue & Library Actions */}
-                  <div className={`rounded-2xl overflow-hidden ${t.cardBg} ${t.divider}`}>
+                  <div className={`rounded-[22px] overflow-hidden ${t.cardBg} ${t.divider}`}>
                     <button
                       type="button"
                       onClick={() => {
                         onPlayNext();
                         onClose();
                       }}
-                      className={`w-full px-4 py-3 flex items-center gap-3 text-left cursor-pointer transition-colors ${t.rowHover}`}
+                      className={`w-full min-h-[48px] px-4 py-3 flex items-center gap-3 text-left cursor-pointer transition-colors ${t.rowHover}`}
                     >
-                      <ListPlus className={`w-4 h-4 shrink-0 ${t.accentText}`} />
-                      <span className={`text-xs font-semibold flex-1 ${t.primaryText}`}>
+                      <ListPlus className={`w-[18px] h-[18px] shrink-0 ${t.accentText}`} />
+                      <span className={`text-[13px] font-semibold flex-1 ${t.primaryText}`}>
                         Play Next
                       </span>
                     </button>
@@ -674,10 +682,10 @@ export const PlayerOptionsSheet: React.FC<PlayerOptionsSheetProps> = ({
                         onAddToQueue();
                         onClose();
                       }}
-                      className={`w-full px-4 py-3 flex items-center gap-3 text-left cursor-pointer transition-colors ${t.rowHover}`}
+                      className={`w-full min-h-[48px] px-4 py-3 flex items-center gap-3 text-left cursor-pointer transition-colors ${t.rowHover}`}
                     >
-                      <ListEnd className={`w-4 h-4 shrink-0 ${t.secondaryText}`} />
-                      <span className={`text-xs font-semibold flex-1 ${t.primaryText}`}>
+                      <ListEnd className={`w-[18px] h-[18px] shrink-0 ${t.secondaryText}`} />
+                      <span className={`text-[13px] font-semibold flex-1 ${t.primaryText}`}>
                         Add to Queue
                       </span>
                     </button>
@@ -685,10 +693,10 @@ export const PlayerOptionsSheet: React.FC<PlayerOptionsSheetProps> = ({
                     <button
                       type="button"
                       onClick={() => setSubView('playlists')}
-                      className={`w-full px-4 py-3 flex items-center gap-3 text-left cursor-pointer transition-colors ${t.rowHover}`}
+                      className={`w-full min-h-[48px] px-4 py-3 flex items-center gap-3 text-left cursor-pointer transition-colors ${t.rowHover}`}
                     >
-                      <Plus className={`w-4 h-4 shrink-0 ${t.secondaryText}`} />
-                      <span className={`text-xs font-semibold flex-1 ${t.primaryText}`}>
+                      <Plus className={`w-[18px] h-[18px] shrink-0 ${t.secondaryText}`} />
+                      <span className={`text-[13px] font-semibold flex-1 ${t.primaryText}`}>
                         Add to Playlist
                       </span>
                       <ChevronRight className={`w-4 h-4 shrink-0 ${t.secondaryText}`} />
@@ -697,21 +705,21 @@ export const PlayerOptionsSheet: React.FC<PlayerOptionsSheetProps> = ({
                     <button
                       type="button"
                       onClick={handleTriggerDownload}
-                      className={`w-full px-4 py-3 flex items-center gap-3 text-left cursor-pointer transition-colors ${t.rowHover}`}
+                      className={`w-full min-h-[48px] px-4 py-3 flex items-center gap-3 text-left cursor-pointer transition-colors ${t.rowHover}`}
                     >
                       {downloadPhase === 'downloading' ? (
                         <Loader2
-                          className={`w-4 h-4 shrink-0 animate-spin ${t.accentText}`}
+                          className={`w-[18px] h-[18px] shrink-0 animate-spin ${t.accentText}`}
                         />
                       ) : downloadPhase === 'done' ? (
-                        <Check className={`w-4 h-4 shrink-0 ${t.accentText}`} />
+                        <Check className={`w-[18px] h-[18px] shrink-0 ${t.accentText}`} />
                       ) : (
                         <Download
-                          className={`w-4 h-4 shrink-0 ${t.secondaryText}`}
+                          className={`w-[18px] h-[18px] shrink-0 ${t.secondaryText}`}
                         />
                       )}
                       <span
-                        className={`text-xs font-semibold flex-1 ${
+                        className={`text-[13px] font-semibold flex-1 ${
                           downloadPhase === 'done' ? t.accentText : t.primaryText
                         }`}
                       >
@@ -722,7 +730,7 @@ export const PlayerOptionsSheet: React.FC<PlayerOptionsSheetProps> = ({
                             : 'Download Offline'}
                       </span>
                       <span
-                        className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border ${
+                        className={`text-[11px] font-bold px-2.5 py-1 rounded-full border shrink-0 ${
                           downloadPhase === 'done'
                             ? t.accentBgSoft
                             : t.pillInactive
@@ -738,17 +746,17 @@ export const PlayerOptionsSheet: React.FC<PlayerOptionsSheetProps> = ({
                   </div>
 
                   {/* SECTION 2: Discovery & Artist */}
-                  <div className={`rounded-2xl overflow-hidden ${t.cardBg} ${t.divider}`}>
+                  <div className={`rounded-[22px] overflow-hidden ${t.cardBg} ${t.divider}`}>
                     <button
                       type="button"
                       onClick={() => {
                         onStartTrackRadio();
                         onClose();
                       }}
-                      className={`w-full px-4 py-3 flex items-center gap-3 text-left cursor-pointer transition-colors ${t.rowHover}`}
+                      className={`w-full min-h-[48px] px-4 py-3 flex items-center gap-3 text-left cursor-pointer transition-colors ${t.rowHover}`}
                     >
-                      <Radio className={`w-4 h-4 shrink-0 ${t.secondaryText}`} />
-                      <span className={`text-xs font-semibold flex-1 ${t.primaryText}`}>
+                      <Radio className="w-[18px] h-[18px] shrink-0 text-[var(--accent-secondary)]" />
+                      <span className={`text-[13px] font-semibold flex-1 ${t.primaryText}`}>
                         Start Track Radio
                       </span>
                     </button>
@@ -759,10 +767,10 @@ export const PlayerOptionsSheet: React.FC<PlayerOptionsSheetProps> = ({
                         onClose();
                         onGoToArtist();
                       }}
-                      className={`w-full px-4 py-3 flex items-center gap-3 text-left cursor-pointer transition-colors ${t.rowHover}`}
+                      className={`w-full min-h-[48px] px-4 py-3 flex items-center gap-3 text-left cursor-pointer transition-colors ${t.rowHover}`}
                     >
-                      <User className={`w-4 h-4 shrink-0 ${t.secondaryText}`} />
-                      <span className={`text-xs font-semibold flex-1 ${t.primaryText}`}>
+                      <User className={`w-[18px] h-[18px] shrink-0 ${t.secondaryText}`} />
+                      <span className={`text-[13px] font-semibold flex-1 ${t.primaryText}`}>
                         Go to Artist
                       </span>
                       <ChevronRight className={`w-4 h-4 shrink-0 ${t.secondaryText}`} />
@@ -774,10 +782,10 @@ export const PlayerOptionsSheet: React.FC<PlayerOptionsSheetProps> = ({
                         onClose();
                         onGoToAlbum();
                       }}
-                      className={`w-full px-4 py-3 flex items-center gap-3 text-left cursor-pointer transition-colors ${t.rowHover}`}
+                      className={`w-full min-h-[48px] px-4 py-3 flex items-center gap-3 text-left cursor-pointer transition-colors ${t.rowHover}`}
                     >
-                      <Disc3 className={`w-4 h-4 shrink-0 ${t.secondaryText}`} />
-                      <span className={`text-xs font-semibold flex-1 ${t.primaryText}`}>
+                      <Disc3 className={`w-[18px] h-[18px] shrink-0 ${t.secondaryText}`} />
+                      <span className={`text-[13px] font-semibold flex-1 ${t.primaryText}`}>
                         Go to Album
                       </span>
                       <ChevronRight className={`w-4 h-4 shrink-0 ${t.secondaryText}`} />
@@ -785,31 +793,32 @@ export const PlayerOptionsSheet: React.FC<PlayerOptionsSheetProps> = ({
                   </div>
 
                   {/* SECTION 3: Audio & Playback Settings (Inline Selectors) */}
-                  <div className={`rounded-2xl overflow-hidden ${t.cardBg} ${t.divider}`}>
+                  <div className={`rounded-[22px] overflow-hidden ${t.cardBg} ${t.divider}`}>
                     {/* Background Play Toggle */}
                     {onToggleBackgroundPlay && (
                       <button
                         type="button"
                         onClick={onToggleBackgroundPlay}
-                        className={`w-full px-4 py-3 flex items-center justify-between gap-3 text-left cursor-pointer transition-colors ${t.rowHover}`}
+                        aria-pressed={backgroundPlayEnabled}
+                        className={`w-full min-h-[54px] px-4 py-3 flex items-center justify-between gap-3 text-left cursor-pointer transition-colors ${t.rowHover}`}
                       >
                         <div className="flex items-center gap-3 min-w-0">
                           <Headphones
-                            className={`w-4 h-4 shrink-0 ${
+                            className={`w-[18px] h-[18px] shrink-0 ${
                               backgroundPlayEnabled ? t.accentText : t.secondaryText
                             }`}
                           />
                           <div className="min-w-0">
-                            <p className={`text-xs font-semibold ${t.primaryText}`}>
+                            <p className={`text-[13px] font-semibold ${t.primaryText}`}>
                               Background Play
                             </p>
-                            <p className={`text-[11px] truncate ${t.secondaryText}`}>
+                            <p className={`text-[11.5px] truncate ${t.secondaryText}`}>
                               Keep playing when minimized or screen locked
                             </p>
                           </div>
                         </div>
                         <span
-                          className={`px-2.5 py-1 rounded-full text-[11px] font-bold shrink-0 border transition-colors ${
+                          className={`px-3 py-1 rounded-full text-[11px] font-bold shrink-0 border transition-colors ${
                             backgroundPlayEnabled ? t.pillActive : t.pillInactive
                           }`}
                         >
@@ -819,28 +828,29 @@ export const PlayerOptionsSheet: React.FC<PlayerOptionsSheetProps> = ({
                     )}
 
                     {/* 9. Sleep Timer (Expandable inline pills + live countdown badge) */}
-                    <div className="px-4 py-3 space-y-2.5">
+                    <div className="px-4 py-2.5 space-y-2.5">
                       <button
                         type="button"
                         onClick={() => setSleepExpanded((prev) => !prev)}
-                        className="w-full flex items-center justify-between gap-2 text-left cursor-pointer"
+                        aria-expanded={sleepExpanded}
+                        className="w-full min-h-[44px] flex items-center justify-between gap-2 text-left cursor-pointer"
                       >
                         <div className="flex items-center gap-3">
                           <Moon
-                            className={`w-4 h-4 shrink-0 ${
-                              sleepBadgeLabel ? t.accentText : t.secondaryText
+                            className={`w-[18px] h-[18px] shrink-0 ${
+                              sleepBadgeLabel
+                                ? 'text-[var(--accent-secondary)]'
+                                : t.secondaryText
                             }`}
                           />
-                          <span className={`text-xs font-semibold ${t.primaryText}`}>
+                          <span className={`text-[13px] font-semibold ${t.primaryText}`}>
                             Sleep Timer
                           </span>
                         </div>
 
                         <div className="flex items-center gap-2">
                           {sleepBadgeLabel && (
-                            <span
-                              className={`px-2 py-0.5 rounded-full text-[11px] font-bold tabular-nums border ${t.accentBgSoft}`}
-                            >
+                            <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold kafal-tabular border bg-[var(--accent-secondary)]/12 text-[var(--accent-secondary)] border-[var(--accent-secondary)]/30">
                               {sleepBadgeLabel}
                             </span>
                           )}
@@ -853,44 +863,77 @@ export const PlayerOptionsSheet: React.FC<PlayerOptionsSheetProps> = ({
                       </button>
 
                       {sleepExpanded && (
-                        <div className="flex flex-wrap gap-1.5 pt-0.5">
-                          {(
-                            [
-                              { id: 'off', label: 'Off' },
-                              { id: 15, label: '15m' },
-                              { id: 30, label: '30m' },
-                              { id: 45, label: '45m' },
-                              { id: 60, label: '60m' },
-                              { id: 'end-of-song', label: 'End of Song' },
-                            ] as const
-                          ).map((opt) => {
-                            const active = sleepTimerMode === opt.id;
-                            return (
-                              <button
-                                key={String(opt.id)}
-                                type="button"
-                                onClick={() => onSelectSleepTimer(opt.id)}
-                                className={`px-3 py-1.5 rounded-full text-[11px] font-semibold cursor-pointer transition-all ${
-                                  active ? t.pillActive : t.pillInactive
-                                }`}
-                              >
-                                {opt.label}
-                              </button>
-                            );
-                          })}
+                        <div className="space-y-2.5 pb-1.5">
+                          <div className="grid grid-cols-3 gap-2">
+                            {(
+                              [
+                                { id: 'off', label: 'Off' },
+                                { id: 15, label: '15m' },
+                                { id: 30, label: '30m' },
+                                { id: 45, label: '45m' },
+                                { id: 60, label: '60m' },
+                                { id: 'end-of-song', label: 'End of Track' },
+                              ] as const
+                            ).map((opt) => {
+                              const active = sleepTimerMode === opt.id;
+                              return (
+                                <button
+                                  key={String(opt.id)}
+                                  type="button"
+                                  onClick={() => onSelectSleepTimer(opt.id)}
+                                  className={`min-h-[44px] px-2.5 py-2 rounded-full text-[11.5px] font-bold cursor-pointer kafal-press transition-all truncate ${
+                                    active ? t.pillActive : t.pillInactive
+                                  }`}
+                                >
+                                  {opt.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                          <form
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              const mins = Math.round(Number(customSleepMinutes));
+                              if (!Number.isFinite(mins) || mins < 1 || mins > 240) {
+                                return;
+                              }
+                              onSelectSleepTimer(mins);
+                              setCustomSleepMinutes('');
+                            }}
+                            className="flex items-center gap-2"
+                          >
+                            <input
+                              type="number"
+                              min={1}
+                              max={240}
+                              inputMode="numeric"
+                              value={customSleepMinutes}
+                              onChange={(e) => setCustomSleepMinutes(e.target.value)}
+                              placeholder="Custom min (1-240)"
+                              aria-label="Custom sleep timer minutes"
+                              className={`flex-1 min-w-0 min-h-[44px] px-3.5 py-2 rounded-2xl text-xs font-medium kafal-tabular focus:outline-none transition-colors ${t.inputCls}`}
+                            />
+                            <button
+                              type="submit"
+                              disabled={!customSleepMinutes.trim()}
+                              className={`min-h-[44px] px-4 py-2 rounded-2xl text-xs font-bold cursor-pointer kafal-press disabled:opacity-45 shrink-0 ${t.pillActive}`}
+                            >
+                              Set
+                            </button>
+                          </form>
                         </div>
                       )}
                     </div>
 
                     {/* 10. Playback Speed */}
-                    <div className="px-4 py-3 space-y-2">
+                    <div className="px-4 py-3.5 space-y-2.5">
                       <div className="flex items-center gap-3">
-                        <Gauge className={`w-4 h-4 shrink-0 ${t.secondaryText}`} />
-                        <span className={`text-xs font-semibold ${t.primaryText}`}>
+                        <Gauge className={`w-[18px] h-[18px] shrink-0 ${t.secondaryText}`} />
+                        <span className={`text-[13px] font-semibold ${t.primaryText}`}>
                           Playback Speed
                         </span>
                       </div>
-                      <div className="grid grid-cols-4 gap-1.5">
+                      <div className="grid grid-cols-4 gap-2">
                         {[0.8, 1.0, 1.25, 1.5].map((rate) => {
                           const active = Math.abs(playbackRate - rate) < 0.02;
                           return (
@@ -898,7 +941,7 @@ export const PlayerOptionsSheet: React.FC<PlayerOptionsSheetProps> = ({
                               key={rate}
                               type="button"
                               onClick={() => onSelectPlaybackRate(rate)}
-                              className={`py-1.5 rounded-full text-[11px] font-bold tabular-nums cursor-pointer transition-all ${
+                              className={`min-h-[44px] py-2 rounded-full text-xs font-bold kafal-tabular cursor-pointer kafal-press transition-all ${
                                 active ? t.pillActive : t.pillInactive
                               }`}
                             >
@@ -910,18 +953,18 @@ export const PlayerOptionsSheet: React.FC<PlayerOptionsSheetProps> = ({
                     </div>
 
                     {/* 11. Audio Quality */}
-                    <div className="px-4 py-3 space-y-2">
+                    <div className="px-4 py-3.5 space-y-2.5">
                       <div className="flex items-center gap-3">
-                        <Sparkles className={`w-4 h-4 shrink-0 ${t.secondaryText}`} />
-                        <span className={`text-xs font-semibold ${t.primaryText}`}>
+                        <Sparkles className={`w-[18px] h-[18px] shrink-0 ${t.secondaryText}`} />
+                        <span className={`text-[13px] font-semibold ${t.primaryText}`}>
                           Audio Quality
                         </span>
                       </div>
-                      <div className="grid grid-cols-2 gap-1.5">
+                      <div className="grid grid-cols-2 gap-2">
                         <button
                           type="button"
                           onClick={() => onSelectAudioQuality('192kbps')}
-                          className={`py-1.5 px-3 rounded-full text-[11px] font-semibold cursor-pointer transition-all ${
+                          className={`min-h-[44px] py-2 px-3 rounded-full text-xs font-bold cursor-pointer kafal-press transition-all ${
                             !qualityIsLossless ? t.pillActive : t.pillInactive
                           }`}
                         >
@@ -930,7 +973,7 @@ export const PlayerOptionsSheet: React.FC<PlayerOptionsSheetProps> = ({
                         <button
                           type="button"
                           onClick={() => onSelectAudioQuality('320kbps')}
-                          className={`py-1.5 px-3 rounded-full text-[11px] font-semibold cursor-pointer transition-all ${
+                          className={`min-h-[44px] py-2 px-3 rounded-full text-xs font-bold cursor-pointer kafal-press transition-all ${
                             qualityIsLossless ? t.pillActive : t.pillInactive
                           }`}
                         >
@@ -939,30 +982,37 @@ export const PlayerOptionsSheet: React.FC<PlayerOptionsSheetProps> = ({
                       </div>
                     </div>
 
-                    {/* 12. Equalizer Preset */}
-                    <div className="px-4 py-3 space-y-2">
-                      <div className="flex items-center gap-3">
-                        <Sliders className={`w-4 h-4 shrink-0 ${t.secondaryText}`} />
-                        <span className={`text-xs font-semibold ${t.primaryText}`}>
-                          Equalizer Preset
-                        </span>
+                    {/* 12. Equalizer Preset & 5-Band EQ Modal */}
+                    <div className="px-4 py-3.5 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <Sliders className={`w-[18px] h-[18px] shrink-0 ${t.secondaryText}`} />
+                          <span className={`text-[13px] font-semibold truncate ${t.primaryText}`}>
+                            Equalizer &amp; Audio FX
+                          </span>
+                        </div>
+                        {onOpenEqualizer && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onClose();
+                              onOpenEqualizer();
+                            }}
+                            className={`min-h-[44px] px-3.5 py-2 rounded-full text-xs font-bold border cursor-pointer kafal-press whitespace-nowrap shrink-0 ${t.accentBgSoft}`}
+                          >
+                            5-Band EQ
+                          </button>
+                        )}
                       </div>
-                      <div className="flex flex-wrap gap-1.5">
-                        {(
-                          [
-                            'Balanced',
-                            'Vocal Clarity',
-                            'Warm Bass',
-                            'Acoustic',
-                          ] as const
-                        ).map((preset) => {
+                      <div className="flex flex-wrap gap-2">
+                        {EQ_PRESET_OPTIONS.map((preset) => {
                           const active = eqPreset === preset;
                           return (
                             <button
                               key={preset}
                               type="button"
                               onClick={() => onSelectEqPreset(preset)}
-                              className={`px-3 py-1.5 rounded-full text-[11px] font-semibold cursor-pointer transition-all ${
+                              className={`min-h-[44px] px-3.5 py-2 rounded-full text-xs font-semibold cursor-pointer kafal-press transition-all whitespace-nowrap ${
                                 active ? t.pillActive : t.pillInactive
                               }`}
                             >
@@ -984,10 +1034,10 @@ export const PlayerOptionsSheet: React.FC<PlayerOptionsSheetProps> = ({
                           .catch(() => {});
                         setSubView('share');
                       }}
-                      className={`w-full px-4 py-3 flex items-center gap-3 text-left cursor-pointer transition-colors ${t.rowHover}`}
+                      className={`w-full min-h-[48px] px-4 py-3 flex items-center gap-3 text-left cursor-pointer transition-colors ${t.rowHover}`}
                     >
-                      <Share2 className={`w-4 h-4 shrink-0 ${t.secondaryText}`} />
-                      <span className={`text-xs font-semibold flex-1 ${t.primaryText}`}>
+                      <Share2 className={`w-[18px] h-[18px] shrink-0 ${t.secondaryText}`} />
+                      <span className={`text-[13px] font-semibold flex-1 ${t.primaryText}`}>
                         Share Track
                       </span>
                       <ChevronRight className={`w-4 h-4 shrink-0 ${t.secondaryText}`} />
@@ -997,13 +1047,13 @@ export const PlayerOptionsSheet: React.FC<PlayerOptionsSheetProps> = ({
                     <button
                       type="button"
                       onClick={() => setSubView('credits')}
-                      className={`w-full px-4 py-3 flex items-center gap-3 text-left cursor-pointer transition-colors ${t.rowHover}`}
+                      className={`w-full min-h-[48px] px-4 py-3 flex items-center gap-3 text-left cursor-pointer transition-colors ${t.rowHover}`}
                     >
-                      <Activity className={`w-4 h-4 shrink-0 ${t.accentText}`} />
-                      <span className={`text-xs font-semibold flex-1 ${t.primaryText}`}>
+                      <Activity className={`w-[18px] h-[18px] shrink-0 ${t.accentText}`} />
+                      <span className={`text-[13px] font-semibold flex-1 ${t.primaryText}`}>
                         Song Credits &amp; BPM
                       </span>
-                      <span className={`text-[11px] font-bold tabular-nums ${t.secondaryText}`}>
+                      <span className={`text-[11.5px] font-bold kafal-tabular ${t.secondaryText}`}>
                         {track.musicology?.bpm || 108} BPM
                       </span>
                       <ChevronRight className={`w-4 h-4 shrink-0 ${t.secondaryText}`} />
@@ -1024,10 +1074,10 @@ export const PlayerOptionsSheet: React.FC<PlayerOptionsSheetProps> = ({
                       rel="noopener"
                       referrerPolicy="strict-origin-when-cross-origin"
                       onClick={onClose}
-                      className={`w-full px-4 py-3 flex items-center gap-3 text-left cursor-pointer transition-colors ${t.rowHover}`}
+                      className={`w-full min-h-[48px] px-4 py-3 flex items-center gap-3 text-left cursor-pointer transition-colors ${t.rowHover}`}
                     >
-                      <ExternalLink className={`w-4 h-4 shrink-0 ${t.accentText}`} />
-                      <span className={`text-xs font-semibold flex-1 ${t.primaryText}`}>
+                      <ExternalLink className={`w-[18px] h-[18px] shrink-0 ${t.accentText}`} />
+                      <span className={`text-[13px] font-semibold flex-1 ${t.primaryText}`}>
                         Open Original Source
                       </span>
                       <ChevronRight className={`w-4 h-4 shrink-0 ${t.secondaryText}`} />

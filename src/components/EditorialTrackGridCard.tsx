@@ -74,6 +74,7 @@ export const EditorialTrackGridCard: React.FC<EditorialTrackGridCardProps> = ({
         <div className="relative w-12 h-12 rounded-lg overflow-hidden shrink-0">
           <TrackArtwork
             trackId={track.id}
+            uniqueOwnerId={`grid-compact:${track.id}`}
             videoId={track.youtubeId}
             thumbnailUrl={track.thumbnailUrl}
             region={track.region}
@@ -83,7 +84,7 @@ export const EditorialTrackGridCard: React.FC<EditorialTrackGridCardProps> = ({
             isPlaying={isCurrent && isPlaying}
             showEqualizer={true}
             className="w-full h-full"
-            imgClassName="w-full h-full object-cover group-hover:scale-[1.24] transition-transform duration-300"
+            imgClassName="w-full h-full object-cover group-hover:scale-[1.04] transition-transform duration-300"
           />
           {isNewRelease && (
             <span className="absolute top-1 left-1 px-1 py-0.2 rounded bg-[var(--accent-primary)] text-white text-[8px] font-extrabold uppercase tracking-wider shadow-xs">
@@ -169,6 +170,7 @@ export const EditorialTrackGridCard: React.FC<EditorialTrackGridCardProps> = ({
         <div className="relative w-full aspect-square rounded-xl overflow-hidden mb-2.5">
           <TrackArtwork
             trackId={track.id}
+            uniqueOwnerId={`grid-card:${track.id}`}
             videoId={track.youtubeId}
             thumbnailUrl={track.thumbnailUrl}
             region={track.region}
@@ -178,7 +180,7 @@ export const EditorialTrackGridCard: React.FC<EditorialTrackGridCardProps> = ({
             isPlaying={isCurrent && isPlaying}
             showEqualizer={true}
             className="w-full h-full"
-            imgClassName="w-full h-full object-cover group-hover:scale-[1.24] transition-transform duration-300"
+            imgClassName="w-full h-full object-cover group-hover:scale-[1.04] transition-transform duration-300"
           />
 
           {/* Top Left Badges: NEW + Release Year */}

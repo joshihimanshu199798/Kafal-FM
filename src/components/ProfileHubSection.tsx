@@ -2,13 +2,13 @@ import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Check,
+  Copy,
   Download,
   Globe2,
-  Moon,
-  Palette,
+  Music,
+  Play,
   Plus,
-  Sparkles,
-  Sun,
+  Share2,
   Upload,
   Users,
   X,
@@ -22,8 +22,10 @@ import {
   normalizeLanguageId,
 } from '../data/multiLanguageCatalog';
 import { parseTrackEntities } from '../utils/trackMetadataParser';
+import { readListeningSignals } from '../utils/personalizationEngine';
 import { ArtistPortraitAvatar } from './ArtistPortraitAvatar';
 import { LanguageMultiSelectPicker } from './LanguageMultiSelectPicker';
+import { SpotifySyncPanel } from './SpotifySyncPanel';
 
 export interface ValidatedBackupPreview {
   exportedAt?: string;
@@ -76,6 +78,11 @@ interface ProfileHubSectionProps {
   onDismissBackupFeedback: () => void;
   onOpenArtist: (artist: ArtistProfile) => void;
   onPlayTrack: (track: Track, queue?: Track[]) => void;
+  spotifySyncProps?: Omit<
+    React.ComponentProps<typeof SpotifySyncPanel>,
+    'compact' | 'onOpenOtherImportModal'
+  >;
+  onOpenOtherImportModal?: () => void;
 }
 
 export const ProfileHubSection: React.FC<ProfileHubSectionProps> = ({
@@ -105,6 +112,8 @@ export const ProfileHubSection: React.FC<ProfileHubSectionProps> = ({
   onDismissBackupFeedback,
   onOpenArtist,
   onPlayTrack,
+  spotifySyncProps,
+  onOpenOtherImportModal,
 }) => {
   const [isLanguagePickerOpen, setIsLanguagePickerOpen] = useState(false);
   const [languagesModifiedWhileOpen, setLanguagesModifiedWhileOpen] =
@@ -112,6 +121,7 @@ export const ProfileHubSection: React.FC<ProfileHubSectionProps> = ({
   const [languageGuardWarning, setLanguageGuardWarning] = useState<
     string | null
   >(null);
+  const [recapCopied, setRecapCopied] = useState(false);
 
   const preferredArtistProfiles = useMemo(() => {
     const byId = new Map(allArtists.map((a) => [a.id, a]));
@@ -154,66 +164,178 @@ export const ProfileHubSection: React.FC<ProfileHubSectionProps> = ({
     [normalizedSelected, customLanguages]
   );
 
-  // Compute Listening Snapshot strictly from localStorage-backed state
+  // Compute accurate Listening Statistics & Monthly Recap from real recorded playback events
   const snapshot = useMemo(() => {
+    const signals = readListeningSignals();
+    const now = new Date();
+    const monthStartMs = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+
     const totalPlaySum = Object.values(playCounts).reduce(
-      (sum, c) => sum + (Number.isFinite(c) ? c : 0),
+      (sum, c) => sum + (Number.isFinite(c) && c > 0 ? c : 0),
       0
     );
-    const totalPlays = Math.max(totalPlaySum, recentTrackIds.length);
+    const hasHistory = totalPlaySum > 0 || recentTrackIds.length > 0;
 
+    let estimatedSeconds = 0;
+    let countedPlayEvents = 0;
+    let monthPlays = 0;
     const artistWeights = new Map<string, number>();
+    const artistPlays = new Map<string, number>();
     const languageWeights = new Map<string, number>();
+    const genreWeights = new Map<string, number>();
+    const activeDays = new Set<string>();
+    let topTrackCandidate: { track: Track; score: number; plays: number } | null =
+      null;
+    const topTrackRows: Array<{ track: Track; plays: number }> = [];
 
     for (const track of allTracks) {
-      const plays = playCounts[track.id] || 0;
-      const isLiked = favorites.includes(track.id);
+      const plays = Math.max(0, Number(playCounts[track.id]) || 0);
       const isRecent = recentTrackIds.includes(track.id);
-      if (plays > 0 || isLiked || isRecent) {
-        const score = plays * 3 + (isLiked ? 2 : 0) + (isRecent ? 1 : 0);
+      const lastTs = signals.lastPlayedAt[track.id] || 0;
+
+      if (lastTs >= monthStartMs) {
+        monthPlays += Math.max(1, plays);
+        activeDays.add(new Date(lastTs).toDateString());
+      }
+
+      if (plays > 0) {
+        estimatedSeconds += plays * (track.durationSeconds || 210);
+        countedPlayEvents += plays;
+        topTrackRows.push({ track, plays });
+      }
+
+      if (plays > 0 || isRecent) {
+        const weight = plays > 0 ? plays : 1;
+        if (
+          !topTrackCandidate ||
+          plays > topTrackCandidate.plays ||
+          (plays === topTrackCandidate.plays && isRecent)
+        ) {
+          topTrackCandidate = { track, score: weight, plays };
+        }
         const artistName = parseTrackEntities(track).primaryArtist;
         if (artistName) {
-          artistWeights.set(
-            artistName,
-            (artistWeights.get(artistName) || 0) + score
-          );
+          artistWeights.set(artistName, (artistWeights.get(artistName) || 0) + weight);
+          artistPlays.set(artistName, (artistPlays.get(artistName) || 0) + plays);
         }
         const langLabel = getTrackLanguageLabel(track);
         if (langLabel && langLabel !== 'Unmapped') {
-          languageWeights.set(
-            langLabel,
-            (languageWeights.get(langLabel) || 0) + score
-          );
+          languageWeights.set(langLabel, (languageWeights.get(langLabel) || 0) + weight);
+        }
+        const genreLabel = track.folkForm || track.era || '';
+        if (genreLabel) {
+          genreWeights.set(genreLabel, (genreWeights.get(genreLabel) || 0) + weight);
         }
       }
     }
 
-    const topArtistEntry = Array.from(artistWeights.entries()).sort(
+    if (countedPlayEvents === 0 && recentTrackIds.length > 0) {
+      estimatedSeconds = recentTrackIds.length * 210;
+    }
+    const totalMinutes = Math.round(estimatedSeconds / 60);
+
+    const sortedArtists = Array.from(artistWeights.entries()).sort(
       (a, b) => b[1] - a[1]
-    )[0];
-    const topLanguageEntry = Array.from(languageWeights.entries()).sort(
+    );
+    const maxArtistWeight = sortedArtists[0]?.[1] || 1;
+    const artistByName = new Map(
+      allArtists.map((a) => [a.name.trim().toLowerCase(), a])
+    );
+
+    const topArtists = sortedArtists.slice(0, 3).map(([name, weight]) => ({
+      name,
+      weight,
+      plays: artistPlays.get(name) || 0,
+      percent: Math.max(12, Math.round((weight / maxArtistWeight) * 100)),
+      profile: artistByName.get(name.trim().toLowerCase()),
+    }));
+
+    const topTracks = topTrackRows
+      .sort((a, b) => b.plays - a.plays)
+      .slice(0, 3);
+
+    const topLanguages = Array.from(languageWeights.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 3)
+      .map(([label]) => label);
+
+    const topGenreEntry = Array.from(genreWeights.entries()).sort(
       (a, b) => b[1] - a[1]
     )[0];
 
-    const primaryLanguage =
-      topLanguageEntry?.[0] || activeLanguageChips[0]?.label || 'Not set';
-    const topArtist =
-      topArtistEntry?.[0] || followedArtists[0]?.name || 'No plays yet';
+    const primaryLanguage = topLanguages[0] || '—';
+    const topArtist = sortedArtists[0]?.[0] || '—';
+    const topGenre = topGenreEntry?.[0] || '—';
+
+    const monthLabel = now.toLocaleDateString('en-US', {
+      month: 'long',
+      year: 'numeric',
+    });
+
+    const totalPlays = totalPlaySum > 0 ? totalPlaySum : recentTrackIds.length;
+    const tod = signals.timeOfDayPlays;
+    const totalTod = tod.morning + tod.afternoon + tod.evening + tod.night;
 
     return {
+      hasHistory,
+      monthLabel,
+      monthPlays,
+      activeDaysCount: activeDays.size,
       totalPlays,
-      vaultedTracks: favorites.length,
+      totalMinutes,
+      likedSongs: favorites.length,
+      followedCount: followedArtists.length,
       topArtist,
+      topGenre,
+      topArtists,
+      topTracks,
+      topTrack: topTrackCandidate,
+      topLanguages,
       primaryLanguage,
+      timeOfDay: tod,
+      totalTod,
     };
   }, [
     allTracks,
+    allArtists,
     playCounts,
     favorites,
     recentTrackIds,
     followedArtists,
-    activeLanguageChips,
   ]);
+
+  const handleShareOrCopyRecap = async () => {
+    const topTrackLabel = snapshot.topTrack
+      ? parseTrackEntities(snapshot.topTrack.track).cleanTitle
+      : 'None yet';
+    const lines = [
+      `Kafal FM · ${snapshot.monthLabel} Recap`,
+      `Plays: ${snapshot.totalPlays} · Minutes: ${snapshot.totalMinutes}`,
+      `Most Played Artist: ${snapshot.topArtist}`,
+      `Most Played Genre: ${snapshot.topGenre}`,
+      `Top Track: ${topTrackLabel}`,
+      `Favorite Languages: ${snapshot.topLanguages.join(', ') || 'None yet'}`,
+    ];
+    const summaryText = lines.join('\n');
+
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({
+          title: `Kafal FM ${snapshot.monthLabel} Recap`,
+          text: summaryText,
+        });
+        return;
+      } catch {
+        // User cancelled or share unavailable — fall through to clipboard copy
+      }
+    }
+
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(summaryText).catch(() => {});
+    }
+    setRecapCopied(true);
+    window.setTimeout(() => setRecapCopied(false), 2200);
+  };
 
   const handleRemoveLanguageChip = (langId: LanguageId) => {
     if (normalizedSelected.length <= 1) {
@@ -400,10 +522,11 @@ export const ProfileHubSection: React.FC<ProfileHubSectionProps> = ({
         {onOpenArtistPicker && (
           <div className="pt-3 border-t border-[var(--border-hairline)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
-              <Users className="w-4 h-4 text-[#0F766E] dark:text-[#2DD4BF] shrink-0" />
+              <Users className="w-4 h-4 text-[#FF3B5C] shrink-0" />
               <div className="min-w-0">
                 <p className="text-xs font-bold kafal-text-primary">
                   Preferred Artists ({preferredArtistProfiles.length})
+                  <span className="font-medium kafal-text-muted"> · Discovery seeds</span>
                 </p>
                 {preferredArtistProfiles.length > 0 ? (
                   <div className="flex items-center gap-2 mt-1">
@@ -435,7 +558,7 @@ export const ProfileHubSection: React.FC<ProfileHubSectionProps> = ({
             <button
               type="button"
               onClick={onOpenArtistPicker}
-              className="min-h-[38px] px-3.5 py-1.5 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-hairline)] hover:border-[#0F766E] dark:hover:border-[#2DD4BF] text-xs font-bold kafal-text-primary shrink-0 cursor-pointer kafal-press"
+              className="min-h-[38px] px-3.5 py-1.5 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-hairline)] hover:border-[#FF3B5C] text-xs font-bold kafal-text-primary shrink-0 cursor-pointer kafal-press"
             >
               Edit Artists
             </button>
@@ -444,24 +567,50 @@ export const ProfileHubSection: React.FC<ProfileHubSectionProps> = ({
       </section>
 
       {/* ================================================================ */}
-      {/* 2. LISTENING SNAPSHOT & QUICK APPEARANCE TOGGLES                 */}
+      {/* 2. LISTENING STATISTICS & MONTHLY RECAP                          */}
       {/* ================================================================ */}
       <section
-        aria-label="Listening Snapshot and Appearance"
-        className="kafal-card rounded-3xl p-4 sm:p-5 space-y-4"
+        aria-label="Listening Statistics and Monthly Recap"
+        className="kafal-card rounded-3xl p-4 sm:p-5 space-y-4 overflow-hidden"
       >
-        <div className="space-y-0.5">
-          <p className="text-[10.5px] font-bold uppercase tracking-wider kafal-accent-text">
-            Listening Insights
-          </p>
-          <h2 className="font-display font-extrabold text-lg sm:text-xl kafal-text-primary">
-            Listening Snapshot
-          </h2>
+        <div className="flex items-start justify-between gap-3">
+          <div className="space-y-0.5 min-w-0">
+            <p className="text-[10.5px] font-bold uppercase tracking-wider text-purple-400">
+              {snapshot.monthLabel} Recap
+            </p>
+            <h2 className="font-display font-extrabold text-lg sm:text-xl kafal-text-primary truncate">
+              Listening Statistics
+            </h2>
+          </div>
+          {snapshot.hasHistory && (
+            <button
+              type="button"
+              onClick={() => void handleShareOrCopyRecap()}
+              className="min-h-[36px] px-3 rounded-full kafal-elevated border border-[var(--border-hairline)] hover:border-pink-400/50 text-xs font-semibold kafal-text-primary inline-flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors"
+            >
+              {recapCopied ? (
+                <>
+                  <Check className="w-3.5 h-3.5 text-pink-400" />
+                  <span>Copied</span>
+                </>
+              ) : (
+                <>
+                  {typeof navigator !== 'undefined' && typeof navigator.share === 'function' ? (
+                    <Share2 className="w-3.5 h-3.5 text-purple-400" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5 text-purple-400" />
+                  )}
+                  <span>Share Recap</span>
+                </>
+              )}
+            </button>
+          )}
         </div>
 
+        {/* Core Live Stats Row */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-          <div className="p-3.5 rounded-2xl kafal-elevated">
-            <p className="text-[11px] font-semibold kafal-text-muted">
+          <div className="p-3 rounded-2xl kafal-elevated min-w-0">
+            <p className="text-[11px] font-semibold kafal-text-muted truncate">
               Total Plays
             </p>
             <p className="font-display font-extrabold text-xl kafal-text-primary mt-1 kafal-tabular leading-tight">
@@ -469,111 +618,182 @@ export const ProfileHubSection: React.FC<ProfileHubSectionProps> = ({
             </p>
           </div>
 
-          <div className="p-3.5 rounded-2xl kafal-elevated">
-            <p className="text-[11px] font-semibold kafal-text-muted">
-              Vaulted Tracks
+          <div className="p-3 rounded-2xl kafal-elevated min-w-0">
+            <p className="text-[11px] font-semibold kafal-text-muted truncate">
+              Minutes Listened
             </p>
             <p className="font-display font-extrabold text-xl kafal-text-primary mt-1 kafal-tabular leading-tight">
-              {snapshot.vaultedTracks}
+              {snapshot.totalMinutes}
             </p>
           </div>
 
-          <div className="p-3.5 rounded-2xl kafal-elevated min-w-0">
-            <p className="text-[11px] font-semibold kafal-text-muted">
-              Top Artist
+          <div className="p-3 rounded-2xl kafal-elevated min-w-0">
+            <p className="text-[11px] font-semibold kafal-text-muted truncate">
+              Most Played Artist
             </p>
             <p
-              className="font-display font-extrabold text-sm sm:text-[15px] kafal-text-primary mt-1.5 truncate leading-tight"
+              className="font-display font-extrabold text-xs sm:text-sm text-purple-400 mt-1.5 truncate leading-tight"
               title={snapshot.topArtist}
             >
               {snapshot.topArtist}
             </p>
           </div>
 
-          <div className="p-3.5 rounded-2xl kafal-elevated min-w-0">
-            <p className="text-[11px] font-semibold kafal-text-muted">
-              Primary Language
+          <div className="p-3 rounded-2xl kafal-elevated min-w-0">
+            <p className="text-[11px] font-semibold kafal-text-muted truncate">
+              Most Played Genre
             </p>
             <p
-              className="font-display font-extrabold text-sm sm:text-[15px] kafal-accent-text mt-1.5 truncate leading-tight"
-              title={snapshot.primaryLanguage}
+              className="font-display font-extrabold text-xs sm:text-sm text-pink-400 mt-1.5 truncate leading-tight"
+              title={snapshot.topGenre}
             >
-              {snapshot.primaryLanguage}
+              {snapshot.topGenre}
             </p>
           </div>
         </div>
 
-        {/* Quick Theme & Dynamic Thumbnail Accent Controls */}
-        <div className="pt-3 border-t border-[var(--border-hairline)] grid grid-cols-1 sm:grid-cols-2 gap-3">
-          {/* Alpine Snow Light / Midnight Ridge Dark Toggle */}
-          <div className="p-3 rounded-2xl bg-[var(--bg-elevated)]/70 border border-[var(--border-hairline)] space-y-2">
-            <div className="flex items-center gap-1.5 text-xs font-bold kafal-text-primary">
-              <Palette className="w-3.5 h-3.5 kafal-accent-text" />
-              <span>Theme Mode</span>
+        {/* Empty state when genuinely no playback history exists */}
+        {!snapshot.hasHistory ? (
+          <div className="rounded-2xl kafal-elevated border border-dashed border-[var(--border-hairline)] p-6 text-center space-y-2">
+            <div className="w-11 h-11 mx-auto rounded-2xl bg-purple-500/12 flex items-center justify-center">
+              <Music className="w-5 h-5 text-purple-400" />
             </div>
-            <div className="grid grid-cols-2 gap-1.5">
-              <button
-                type="button"
-                onClick={() => onSelectThemeMode('light')}
-                aria-pressed={resolvedTheme === 'nanda-devi-light'}
-                className={`min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors kafal-press ${
-                  resolvedTheme === 'nanda-devi-light'
-                    ? 'kafal-btn-primary shadow-xs'
-                    : 'bg-[var(--bg-surface)] kafal-text-secondary hover:kafal-text-primary border border-[var(--border-hairline)]'
-                }`}
-              >
-                <Sun className="w-3.5 h-3.5" />
-                <span>Alpine Snow</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onSelectThemeMode('dark')}
-                aria-pressed={resolvedTheme === 'nanda-devi-dark'}
-                className={`min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors kafal-press ${
-                  resolvedTheme === 'nanda-devi-dark'
-                    ? 'kafal-btn-primary shadow-xs'
-                    : 'bg-[var(--bg-surface)] kafal-text-secondary hover:kafal-text-primary border border-[var(--border-hairline)]'
-                }`}
-              >
-                <Moon className="w-3.5 h-3.5" />
-                <span>Midnight Ridge</span>
-              </button>
-            </div>
+            <p className="text-sm font-bold kafal-text-primary">
+              No listening history yet
+            </p>
+            <p className="text-xs kafal-text-muted max-w-xs mx-auto leading-relaxed">
+              Play songs across Explore or Media Player to build your real {snapshot.monthLabel} recap, top artists, and listening activity.
+            </p>
           </div>
+        ) : (
+          <div className="rounded-2xl bg-gradient-to-br from-purple-600/[0.1] via-pink-500/[0.06] to-transparent border border-purple-400/20 p-4 space-y-4">
+            {/* Monthly Summary Chips */}
+            <div className="flex items-center gap-2 flex-wrap text-[11px] font-semibold kafal-text-secondary">
+              <span className="px-2.5 py-1 rounded-full bg-[var(--bg-card)] border border-[var(--border-hairline)] kafal-tabular">
+                {snapshot.monthPlays} plays recorded this month
+              </span>
+              {snapshot.activeDaysCount > 0 && (
+                <span className="px-2.5 py-1 rounded-full bg-[var(--bg-card)] border border-[var(--border-hairline)] kafal-tabular">
+                  {snapshot.activeDaysCount} active {snapshot.activeDaysCount === 1 ? 'day' : 'days'}
+                </span>
+              )}
+              {snapshot.topLanguages.length > 0 && (
+                <span className="px-2.5 py-1 rounded-full bg-[var(--bg-card)] border border-[var(--border-hairline)] truncate max-w-full">
+                  Languages: {snapshot.topLanguages.join(', ')}
+                </span>
+              )}
+            </div>
 
-          {/* Dynamic Thumbnail Accent Toggle */}
-          <div className="p-3 rounded-2xl bg-[var(--bg-elevated)]/70 border border-[var(--border-hairline)] flex items-center justify-between gap-3">
-            <div className="min-w-0 space-y-0.5">
-              <div className="flex items-center gap-1.5 text-xs font-bold kafal-text-primary">
-                <Sparkles className="w-3.5 h-3.5 kafal-accent-copper-text" />
-                <span>Dynamic Thumbnail Accent</span>
+            {snapshot.topTrack && (
+              <div className="flex items-center justify-between gap-3 pb-3 border-b border-[var(--border-hairline)]">
+                <div className="min-w-0">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-pink-400">
+                    Most Played Song
+                  </p>
+                  <p className="font-display text-sm sm:text-[15px] font-bold kafal-text-primary truncate mt-0.5">
+                    {parseTrackEntities(snapshot.topTrack.track).cleanTitle}
+                  </p>
+                  <p className="text-[11px] kafal-text-muted truncate">
+                    {parseTrackEntities(snapshot.topTrack.track).displayArtistLine}
+                    {snapshot.topTrack.plays > 0
+                      ? ` · ${snapshot.topTrack.plays} plays`
+                      : ''}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onPlayTrack(snapshot.topTrack!.track, recentlyPlayedTracks)
+                  }
+                  aria-label="Play top track"
+                  className="w-10 h-10 rounded-full bg-gradient-to-br from-purple-600 to-pink-500 text-white flex items-center justify-center shadow-md cursor-pointer shrink-0 active:scale-95 transition-transform"
+                >
+                  <Play className="w-4 h-4 fill-current ml-0.5" />
+                </button>
               </div>
-              <p className="text-[11px] kafal-text-muted leading-snug">
-                Tint Now Playing &amp; mini-player from cover artwork.
-              </p>
-            </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={dynamicThumbnailAccentEnabled}
-              aria-label="Toggle Dynamic Thumbnail Accent"
-              onClick={onToggleDynamicThumbnailAccent}
-              className={`relative w-12 h-7 rounded-full transition-colors shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] ${
-                dynamicThumbnailAccentEnabled
-                  ? 'bg-[var(--accent-primary)]'
-                  : 'bg-[var(--border-ink)]/35'
-              }`}
-            >
-              <span
-                className={`absolute top-1 left-1 w-5 h-5 rounded-full bg-white shadow-sm transition-transform ${
-                  dynamicThumbnailAccentEnabled
-                    ? 'translate-x-5'
-                    : 'translate-x-0'
-                }`}
-              />
-            </button>
+            )}
+
+            {snapshot.topArtists.length > 0 && (
+              <div className="space-y-2.5">
+                <p className="text-[10px] font-bold uppercase tracking-wider kafal-text-muted">
+                  Top Artists
+                </p>
+                {snapshot.topArtists.map((entry, idx) => (
+                  <div key={entry.name} className="flex items-center gap-3">
+                    <span className="text-[11px] font-bold kafal-text-muted w-3 kafal-tabular">
+                      {idx + 1}
+                    </span>
+                    {entry.profile && (
+                      <ArtistPortraitAvatar
+                        artist={entry.profile}
+                        name={entry.name}
+                        photoVideoId={entry.profile.photoVideoId}
+                        sizeClass="w-8 h-8"
+                        roundedClass="rounded-full"
+                        ringClass="ring-1 ring-black/10 dark:ring-white/10"
+                      />
+                    )}
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-semibold kafal-text-primary truncate">
+                          {entry.name}
+                        </span>
+                        {entry.plays > 0 && (
+                          <span className="text-[11px] kafal-text-muted kafal-tabular shrink-0">
+                            {entry.plays} plays
+                          </span>
+                        )}
+                      </div>
+                      <div className="h-1.5 w-full rounded-full bg-black/[0.06] dark:bg-white/[0.08] overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-gradient-to-r from-purple-500 to-pink-500 transition-all duration-500"
+                          style={{ width: `${entry.percent}%` }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* Real Time-of-Day Listening Activity */}
+            {snapshot.totalTod > 0 && (
+              <div className="pt-2 border-t border-[var(--border-hairline)] space-y-2">
+                <p className="text-[10px] font-bold uppercase tracking-wider kafal-text-muted">
+                  Listening Activity
+                </p>
+                <div className="grid grid-cols-4 gap-2 text-center">
+                  {(
+                    [
+                      { key: 'morning', label: 'Morning', value: snapshot.timeOfDay.morning },
+                      { key: 'afternoon', label: 'Afternoon', value: snapshot.timeOfDay.afternoon },
+                      { key: 'evening', label: 'Evening', value: snapshot.timeOfDay.evening },
+                      { key: 'night', label: 'Night', value: snapshot.timeOfDay.night },
+                    ] as const
+                  ).map((bucket) => {
+                    const pct = Math.round((bucket.value / Math.max(1, snapshot.totalTod)) * 100);
+                    return (
+                      <div key={bucket.key} className="rounded-xl bg-[var(--bg-card)]/70 p-2 space-y-1">
+                        <div className="h-1.5 w-full rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
+                          <div
+                            className="h-full rounded-full bg-gradient-to-r from-purple-500 to-pink-500"
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                        <p className="text-[10px] font-semibold kafal-text-secondary truncate">
+                          {bucket.label}
+                        </p>
+                        <p className="text-[10px] font-mono kafal-text-muted kafal-tabular">
+                          {pct}%
+                        </p>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
-        </div>
+        )}
 
         {/* Quick Links to Followed Artists & Recent Plays */}
         {(followedArtists.length > 0 || recentlyPlayedTracks.length > 0) && (
@@ -581,7 +801,7 @@ export const ProfileHubSection: React.FC<ProfileHubSectionProps> = ({
             {followedArtists.length > 0 && (
               <div className="space-y-1.5">
                 <p className="text-[10.5px] font-bold uppercase tracking-wider kafal-text-muted">
-                  Followed Artists
+                  Followed Artists ({followedArtists.length})
                 </p>
                 <div className="flex items-center gap-1.5 flex-wrap">
                   {followedArtists.slice(0, 4).map((artist) => (
@@ -622,6 +842,16 @@ export const ProfileHubSection: React.FC<ProfileHubSectionProps> = ({
           </div>
         )}
       </section>
+
+      {/* ================================================================ */}
+      {/* 2B. SPOTIFY PLAYLIST & TASTE SYNC                                */}
+      {/* ================================================================ */}
+      {spotifySyncProps && (
+        <SpotifySyncPanel
+          {...spotifySyncProps}
+          onOpenOtherImportModal={onOpenOtherImportModal}
+        />
+      )}
 
       {/* ================================================================ */}
       {/* 3. DATA & BACKUP (JSON Export + Validated Merge/Replace Import)  */}
