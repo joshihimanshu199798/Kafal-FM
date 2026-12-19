@@ -209,6 +209,8 @@ import {
 } from './utils/smartSearch';
 import { RecommendedForYouShelf } from './components/RecommendedForYouShelf';
 import { computeRecommendedTracks } from './utils/recommendations';
+import { computeRecommendedAlbums } from './utils/albumRecommendations';
+import { RecommendedAlbumsShelf } from './components/RecommendedAlbumsShelf';
 import {
   deduplicateTrackList,
   isTrackUsed,
@@ -3568,6 +3570,27 @@ export function App() {
     exploreRotationEpoch,
   ]);
 
+  const recommendedAlbumItems = useMemo(
+    () => computeRecommendedAlbums({
+      albums: ALBUMS,
+      tracks: exploreScopedTracks,
+      likedIds: scopedLikedSeedIds,
+      recentTrackIds: scopedRecentSeedIds,
+      playCounts: scopedPlayCountsForExplore,
+      followedArtists: scopedFollowedArtistIdsForExplore,
+      selectedLanguages: exploreScopedLanguages,
+      limit: 10,
+    }),
+    [
+      exploreScopedTracks,
+      scopedLikedSeedIds,
+      scopedRecentSeedIds,
+      scopedPlayCountsForExplore,
+      scopedFollowedArtistIdsForExplore,
+      exploreScopedLanguages,
+    ]
+  );
+
   // Persist surfaced top Explore tracks to `recentExploreImpressions` once per epoch/language view
   // so subsequent app opens or manual refreshes rotate previously shown tracks down.
   useEffect(() => {
@@ -5853,6 +5876,11 @@ export function App() {
                       setSelectedArtist(artist);
                       setActiveTab('artists');
                     }}
+                  />
+
+                  <RecommendedAlbumsShelf
+                    items={recommendedAlbumItems}
+                    onPlayAlbum={(tracks) => handlePlayShelfMix(tracks)}
                   />
 
                   {/* 6. Recommended for You Horizontal Shelf (Strictly Scoped to Active Languages) */}
