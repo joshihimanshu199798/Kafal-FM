@@ -25,13 +25,10 @@ export function computeRecommendedAlbums({
   albums, tracks, likedIds, recentTrackIds, playCounts,
   followedArtists = [], selectedLanguages = [], limit = 10,
 }: Input): RecommendedAlbumItem[] {
-  const allowedLanguages = new Set(selectedLanguages.map(key));
-  const inScope = tracks.filter((track) => {
-    if (track.isPodcast) return false;
-    if (allowedLanguages.size === 0) return false;
-    const language = key(track.languageId || track.language || track.region);
-    return allowedLanguages.has(language);
-  });
+  // `tracks` is supplied by Explore after its canonical strict language filter.
+  // Do not re-interpret language IDs here: aliases/labels may differ while the parent
+  // catalog matcher has already correctly resolved them.
+  const inScope = tracks.filter((track) => !track.isPodcast);
   const trackMap = new Map(inScope.map((track) => [track.id, track]));
   const liked = likedIds.map((id) => trackMap.get(id)).filter(Boolean) as Track[];
   const recent = recentTrackIds.map((id) => trackMap.get(id)).filter(Boolean) as Track[];
