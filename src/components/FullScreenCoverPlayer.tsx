@@ -25,6 +25,8 @@ import { parseTrackEntities } from '../utils/trackMetadataParser';
 import { usePlaybackProgress } from '../utils/playbackProgressStore';
 import { useDynamicTrackTheme } from '../utils/artworkAmbientGlow';
 import { AmbientBackdropGlow, ArtworkReactiveHalo } from './AmbientCoverGlow';
+import { useAudioEngine } from '../playback/useAudioEngine';
+import { getCanonicalTrackKey } from '../playback/trackKey';
 
 export interface PlayerSourceContext {
   caption: string; // e.g. 'From playlist' | 'From album' | 'From collection'
@@ -140,6 +142,12 @@ export const FullScreenCoverPlayer: React.FC<FullScreenCoverPlayerProps> = ({
   const touchStartYRef = useRef<number | null>(null);
   const prefersReducedMotion = useReducedMotion();
   const dynamicTheme = useDynamicTrackTheme(track, isDark);
+  const playbackEngine = useAudioEngine();
+  const activeTrackKey = getCanonicalTrackKey(track);
+  const showEngineError = Boolean(
+    playbackEngine.errorMessage &&
+      (!playbackEngine.trackKey || playbackEngine.trackKey === activeTrackKey)
+  );
   const parsedTrack = parseTrackEntities(track);
   const displayTitle = parsedTrack.cleanTitle || track.title;
   const displayArtist = parsedTrack.primaryArtist || track.artist;
@@ -480,6 +488,19 @@ export const FullScreenCoverPlayer: React.FC<FullScreenCoverPlayerProps> = ({
               />
             </button>
           </div>
+
+          {showEngineError && (
+            <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-2xl bg-[#FF3B5C]/12 text-[#FF3B5C] text-xs font-semibold">
+              <span className="truncate">{playbackEngine.errorMessage}</span>
+              <button
+                type="button"
+                onClick={() => void playbackEngine.retryCurrent()}
+                className="shrink-0 px-2.5 py-1 rounded-full bg-[#FF3B5C] text-white text-[11px] font-bold cursor-pointer active:scale-95"
+              >
+                Retry
+              </button>
+            </div>
+          )}
 
           {/* Scrubber Row: Precision Track + Thumb + Tabular Timestamps */}
           <div className="space-y-1.5">

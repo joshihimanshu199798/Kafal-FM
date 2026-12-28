@@ -139,32 +139,35 @@ export function resolvePlayableAudioSource(
   };
 }
 
-function readArchiveMp3Cache(): Record<string, string> {
-  if (typeof window === 'undefined') return {};
+const inMemoryArchiveUrlMap = new Map<string, string>();
+let legacyArchivePurged = false;
+
+function purgeLegacyArchiveUrlCacheOnce(): void {
+  if (legacyArchivePurged || typeof window === 'undefined') return;
+  legacyArchivePurged = true;
   try {
-    const raw = localStorage.getItem(ARCHIVE_MP3_MAP_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? (parsed as Record<string, string>) : {};
+    localStorage.removeItem(ARCHIVE_MP3_MAP_KEY);
   } catch {
-    return {};
+    // ignore
   }
 }
 
+function readArchiveMp3Cache(): Record<string, string> {
+  purgeLegacyArchiveUrlCacheOnce();
+  const out: Record<string, string> = {};
+  inMemoryArchiveUrlMap.forEach((url, id) => {
+    out[id] = url;
+  });
+  return out;
+}
+
 function writeArchiveMp3CacheEntry(identifier: string, url: string): void {
-  if (typeof window === 'undefined' || !identifier || !url) return;
-  try {
-    const map = readArchiveMp3Cache();
-    map[identifier] = url;
-    const keys = Object.keys(map);
-    if (keys.length > 80) {
-      for (const oldKey of keys.slice(0, keys.length - 80)) {
-        delete map[oldKey];
-      }
-    }
-    localStorage.setItem(ARCHIVE_MP3_MAP_KEY, JSON.stringify(map));
-  } catch {
-    // ignore storage quota errors
+  if (!identifier || !url) return;
+  purgeLegacyArchiveUrlCacheOnce();
+  inMemoryArchiveUrlMap.set(identifier, url);
+  if (inMemoryArchiveUrlMap.size > 80) {
+    const oldestKey = inMemoryArchiveUrlMap.keys().next().value;
+    if (oldestKey) inMemoryArchiveUrlMap.delete(oldestKey);
   }
 }
 

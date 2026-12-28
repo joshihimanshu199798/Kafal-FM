@@ -87,13 +87,28 @@ export interface VerifiedAudioCandidate extends ResolvedAudioStreamResult {
   matchedArtist: string;
 }
 
-const STREAM_CACHE_KEY = 'kafal_stream_cache_v1';
-const CACHE_MAX_ENTRIES = 250;
-const JIOSAAVN_CACHE_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
-const AUDIUS_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+const LEGACY_STREAM_CACHE_KEY = 'kafal_stream_cache_v1';
+const MANUAL_LOCK_META_KEY = 'kafal_manual_version_meta_v2';
+const IN_MEMORY_MAX_ENTRIES = 120;
+const JIOSAAVN_CACHE_TTL_MS = 10 * 60 * 1000; // 10 min in-memory only (never persisted)
+const AUDIUS_CACHE_TTL_MS = 20 * 60 * 1000; // 20 min in-memory only (never persisted)
 const TIER1_BUDGET_MS = 5500;
 const TIER2_TIMEOUT_MS = 4500;
 const AUDIUS_APP_NAME = 'KafalFM';
+
+// Strictly in-memory ephemeral URL cache — raw stream URLs are NEVER written to localStorage or IndexedDB
+const inMemoryStreamCache = new Map<string, CachedStreamEntry>();
+let legacyCachePurged = false;
+
+function purgeLegacyStreamUrlCacheOnce(): void {
+  if (legacyCachePurged || typeof window === 'undefined') return;
+  legacyCachePurged = true;
+  try {
+    localStorage.removeItem(LEGACY_STREAM_CACHE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
 
 const JIOSAAVN_SEARCH_MIRRORS: Array<(query: string) => string> = [
   (q) => `/api/jiosaavn-search?query=${encodeURIComponent(q)}&limit=8`,
@@ -176,39 +191,45 @@ function buildStreamCacheKey(track: Track): string {
 }
 
 function readStreamCacheMap(): Record<string, CachedStreamEntry> {
-  if (typeof window === 'undefined') return {};
-  try {
-    const raw = localStorage.getItem(STREAM_CACHE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object'
-      ? (parsed as Record<string, CachedStreamEntry>)
-      : {};
-  } catch {
-    return {};
-  }
+  purgeLegacyStreamUrlCacheOnce();
+  const out: Record<string, CachedStreamEntry> = {};
+  inMemoryStreamCache.forEach((value, key) => {
+    out[key] = value;
+  });
+  return out;
 }
 
 function writeStreamCacheEntry(
   key: string,
   entry: CachedStreamEntry
 ): void {
-  if (typeof window === 'undefined' || !key || !entry.streamUrl) return;
+  if (!key || !entry.streamUrl) return;
+  purgeLegacyStreamUrlCacheOnce();
+  inMemoryStreamCache.set(key, entry);
+  if (inMemoryStreamCache.size > IN_MEMORY_MAX_ENTRIES) {
+    const oldestKey = inMemoryStreamCache.keys().next().value;
+    if (oldestKey) inMemoryStreamCache.delete(oldestKey);
+  }
+}
+
+function persistManualLockMetadataOnly(key: string, entry: CachedStreamEntry): void {
+  if (typeof window === 'undefined' || !key) return;
   try {
-    const map = readStreamCacheMap();
-    map[key] = entry;
-    const keys = Object.keys(map);
-    if (keys.length > CACHE_MAX_ENTRIES) {
-      const sorted = keys.sort(
-        (a, b) => (map[a]?.cachedAt || 0) - (map[b]?.cachedAt || 0)
-      );
-      for (const oldKey of sorted.slice(0, keys.length - CACHE_MAX_ENTRIES)) {
-        delete map[oldKey];
-      }
-    }
-    localStorage.setItem(STREAM_CACHE_KEY, JSON.stringify(map));
+    const raw = localStorage.getItem(MANUAL_LOCK_META_KEY);
+    const map = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+    // Persist metadata ONLY — never raw stream URLs
+    map[key] = {
+      source: entry.source,
+      quality: entry.quality,
+      matchedTitle: entry.matchedTitle || entry.title || '',
+      matchedArtist: entry.matchedArtist || entry.artist || '',
+      durationSeconds: entry.durationSeconds,
+      timestamp: entry.timestamp || Date.now(),
+      manualLock: true,
+    };
+    localStorage.setItem(MANUAL_LOCK_META_KEY, JSON.stringify(map));
   } catch {
-    // Ignore quota errors
+    // ignore storage errors
   }
 }
 
@@ -273,27 +294,20 @@ export function lockManualAudioCandidate(
     manualLock: true,
   };
   const key = buildStreamCacheKey(track);
-  writeStreamCacheEntry(key, {
+  const cachedEntry: CachedStreamEntry = {
     ...locked,
     cachedAt: now,
     timestamp: now,
     manualLock: true,
-  });
+  };
+  writeStreamCacheEntry(key, cachedEntry);
+  persistManualLockMetadataOnly(key, cachedEntry);
   return locked;
 }
 
 export function invalidateCachedResolvedStream(track: Track): void {
-  if (typeof window === 'undefined') return;
-  try {
-    const key = buildStreamCacheKey(track);
-    const map = readStreamCacheMap();
-    if (key in map) {
-      delete map[key];
-      localStorage.setItem(STREAM_CACHE_KEY, JSON.stringify(map));
-    }
-  } catch {
-    // ignore
-  }
+  const key = buildStreamCacheKey(track);
+  inMemoryStreamCache.delete(key);
 }
 
 interface RawSaavnMediaItem {
@@ -804,53 +818,59 @@ export async function resolveTrackAudioStream(
 
     clearAudioResolutionDiagnostics(track.id);
 
-    // Tier 1: Keyless JioSaavn Mirrors (Indian & Regional full tracks + strict multi-signal verification)
-    const tier1 = await resolveFromJioSaavnTier1(
+    // Race primary (JioSaavn) and open fallback (Audius) concurrently with Promise.any()
+    // so a slow or failing primary mirror never stalls playback start.
+    const primaryRace = resolveFromJioSaavnTier1(
       cleanTitle,
       primaryArtist,
       langLabel,
       preferredQuality,
       track.durationSeconds,
       options?.forceQueryTitle
-    );
-    if (tier1) {
-      clearAudioResolutionDiagnostics(track.id);
-      const now = Date.now();
-      writeStreamCacheEntry(cacheKey, {
-        ...tier1,
-        cachedAt: now,
-        timestamp: now,
-      });
-      return tier1;
-    }
-    recordAudioTierFailure(
-      track.id,
-      'jiosaavn',
-      `JioSaavn returned no strict verified match for "${cleanTitle}" by "${primaryArtist}"`
-    );
+    ).then((res) => {
+      if (!res?.streamUrl) {
+        recordAudioTierFailure(
+          track.id,
+          'jiosaavn',
+          `JioSaavn returned no strict verified match for "${cleanTitle}" by "${primaryArtist}"`
+        );
+        throw new Error('jiosaavn-miss');
+      }
+      return res;
+    });
 
-    // Tier 2: Keyless Audius REST API (strict title + artist + duration match required)
-    const tier2 = await resolveFromAudiusTier2(
+    const fallbackRace = resolveFromAudiusTier2(
       cleanTitle,
       primaryArtist,
       track.durationSeconds,
       options?.forceQueryTitle
-    );
-    if (tier2) {
-      clearAudioResolutionDiagnostics(track.id);
-      const now = Date.now();
-      writeStreamCacheEntry(cacheKey, {
-        ...tier2,
-        cachedAt: now,
-        timestamp: now,
-      });
-      return tier2;
+    ).then((res) => {
+      if (!res?.streamUrl) {
+        recordAudioTierFailure(
+          track.id,
+          'audius',
+          `Audius returned no strict verified match for "${cleanTitle}" by "${primaryArtist}"`
+        );
+        throw new Error('audius-miss');
+      }
+      return res;
+    });
+
+    try {
+      const winner = await Promise.any([primaryRace, fallbackRace]);
+      if (winner?.streamUrl) {
+        clearAudioResolutionDiagnostics(track.id);
+        const now = Date.now();
+        writeStreamCacheEntry(cacheKey, {
+          ...winner,
+          cachedAt: now,
+          timestamp: now,
+        });
+        return winner;
+      }
+    } catch {
+      // Both primary and fallback missed — fall through to previewUrl if present
     }
-    recordAudioTierFailure(
-      track.id,
-      'audius',
-      `Audius returned no strict verified match for "${cleanTitle}" by "${primaryArtist}"`
-    );
 
     // Last-resort preview URL if both full-track endpoints returned no match
     const previewSafe = toSafeHttpsUrl(track.previewUrl);

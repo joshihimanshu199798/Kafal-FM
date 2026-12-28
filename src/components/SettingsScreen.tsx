@@ -3,7 +3,9 @@ import {
   AlertTriangle,
   ArrowRight,
   Check,
+  ClipboardCopy,
   Clock,
+  FileText,
   Globe2,
   HardDrive,
   Moon,
@@ -46,6 +48,7 @@ import {
   sharedAudioDspEngine,
   subscribeAudioDspSettings,
 } from '../services/audioDspEngine';
+import { audioEngine } from '../playback/audioEngine';
 
 interface SettingsScreenProps {
   // 1. Listening Languages & Preferred Artists
@@ -114,6 +117,11 @@ interface SettingsScreenProps {
   onResetRecommendations?: () => void;
   onClearPersonalizationHistory?: () => void;
   onClearArtworkCache?: () => void;
+
+  // 7. Playback Diagnostics
+  playbackLogCount?: number;
+  onCopyPlaybackLog?: () => Promise<boolean>;
+  onClearPlaybackLog?: () => void;
 }
 
 const SLEEP_TIMER_PRESETS: Array<{
@@ -242,10 +250,37 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   onResetRecommendations,
   onClearPersonalizationHistory,
   onClearArtworkCache,
+  playbackLogCount,
+  onCopyPlaybackLog,
+  onClearPlaybackLog,
 }) => {
   const [confirmPrivacyAction, setConfirmPrivacyAction] = useState<
     null | 'history' | 'recommendations' | 'artwork'
   >(null);
+  const [logCopyStatus, setLogCopyStatus] = useState<'idle' | 'copied' | 'error'>('idle');
+  const resolvedLogCount =
+    typeof playbackLogCount === 'number'
+      ? playbackLogCount
+      : audioEngine.getPlaybackLog().length;
+
+  const handleCopyLogClick = useCallback(async () => {
+    let ok = false;
+    if (onCopyPlaybackLog) {
+      ok = await onCopyPlaybackLog();
+    } else {
+      const text = audioEngine.formatPlaybackLog();
+      try {
+        if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(text);
+          ok = true;
+        }
+      } catch {
+        ok = false;
+      }
+    }
+    setLogCopyStatus(ok ? 'copied' : 'error');
+    window.setTimeout(() => setLogCopyStatus('idle'), 2400);
+  }, [onCopyPlaybackLog]);
   const [releaseAlertsEnabled, setReleaseAlertsEnabled] = useState<boolean>(() => {
     try {
       return localStorage.getItem('kafal_release_alerts_v1') === 'true';
@@ -1344,6 +1379,82 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             </div>
           </section>
         )}
+
+        {/* ================================================================== */}
+        {/* 6.5 PLAYBACK DIAGNOSTICS                                           */}
+        {/* ================================================================== */}
+        <section
+          aria-labelledby="settings-playback-diagnostics-heading"
+          className="kafal-card rounded-3xl p-5 sm:p-6 space-y-3"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="space-y-1">
+              <h2
+                id="settings-playback-diagnostics-heading"
+                className="font-display font-extrabold text-base sm:text-lg kafal-text-primary flex items-center gap-2"
+              >
+                <FileText className="w-4 h-4 text-[var(--accent-primary)]" />
+                <span>Playback Diagnostics</span>
+              </h2>
+              <p className="text-xs kafal-text-secondary leading-relaxed">
+                Copy the rolling 100-entry playback event log to inspect track selection, resolution races, prefetching, retries, and errors.
+              </p>
+            </div>
+            <span className="shrink-0 px-2.5 py-1 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-hairline)] text-[11px] font-bold kafal-text-secondary tabular-nums">
+              {resolvedLogCount} / 100
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                void handleCopyLogClick();
+              }}
+              className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer kafal-press border transition-colors ${
+                logCopyStatus === 'copied'
+                  ? 'bg-emerald-600 text-white border-emerald-600'
+                  : logCopyStatus === 'error'
+                    ? 'bg-red-600 text-white border-red-600'
+                    : 'bg-[var(--accent-primary)] text-white border-[var(--accent-primary)] hover:brightness-110'
+              }`}
+            >
+              {logCopyStatus === 'copied' ? (
+                <>
+                  <Check className="w-3.5 h-3.5" />
+                  <span>Copied Playback Log</span>
+                </>
+              ) : logCopyStatus === 'error' ? (
+                <>
+                  <AlertTriangle className="w-3.5 h-3.5" />
+                  <span>Copy failed</span>
+                </>
+              ) : (
+                <>
+                  <ClipboardCopy className="w-3.5 h-3.5" />
+                  <span>Copy Playback Log</span>
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                if (onClearPlaybackLog) {
+                  onClearPlaybackLog();
+                } else {
+                  audioEngine.clearPlaybackLog();
+                }
+                setLogCopyStatus('idle');
+              }}
+              disabled={resolvedLogCount === 0}
+              className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer kafal-press border bg-[var(--bg-elevated)] kafal-text-primary border-[var(--border-hairline)] hover:border-[var(--accent-primary)] disabled:opacity-45 disabled:cursor-not-allowed"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Clear Log</span>
+            </button>
+          </div>
+        </section>
 
         {/* ================================================================== */}
         {/* 7. NOTIFICATIONS                                                   */}

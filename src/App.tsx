@@ -267,6 +267,9 @@ import {
   saveDynamicThumbnailAccent,
 } from './utils/artworkAmbientGlow';
 import { SettingsScreen } from './components/SettingsScreen';
+import { audioEngine } from './playback/audioEngine';
+import { useAudioEngine } from './playback/useAudioEngine';
+import { findTrackIndexByKey, getCanonicalTrackKey } from './playback/trackKey';
 import {
   SavedCustomPlaylist,
   VaultSubTab,
@@ -1472,7 +1475,9 @@ export function App() {
   const [currentIndex, setCurrentIndex] = useState<number>(-1);
   const activeQueueRef = useRef<Track[]>([]);
   const currentIndexRef = useRef<number>(-1);
+  const currentTrackKeyRef = useRef<string>('');
   const unshuffledQueueRef = useRef<Track[]>([]);
+  const playbackEngine = useAudioEngine();
   activeQueueRef.current = activeQueue;
   currentIndexRef.current = currentIndex;
 
@@ -1480,6 +1485,9 @@ export function App() {
     if (currentIndex < 0 || currentIndex >= activeQueue.length) return null;
     return activeQueue[currentIndex] || null;
   }, [activeQueue, currentIndex]);
+  currentTrackKeyRef.current = currentTrack
+    ? getCanonicalTrackKey(currentTrack)
+    : '';
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [hasUserInitiatedPlayback, setHasUserInitiatedPlayback] = useState(false);
@@ -2772,19 +2780,21 @@ export function App() {
             : sessionLocalTracks.length > 0
               ? sessionLocalTracks
               : [track];
-        const nextQueue = localSource.some((t) => t.id === track.id)
-          ? localSource
-          : [track, ...localSource];
-        const foundIdx = nextQueue.findIndex((t) => t.id === track.id);
+        const targetKey = getCanonicalTrackKey(track);
+        const foundIdx = findTrackIndexByKey(localSource, targetKey, track.id);
+        const nextQueue = foundIdx >= 0 ? localSource : [track, ...localSource];
         const nextIndex = foundIdx >= 0 ? foundIdx : 0;
+        const selectedTrack = nextQueue[nextIndex] || track;
         unshuffledQueueRef.current = nextQueue;
         activeQueueRef.current = nextQueue;
         currentIndexRef.current = nextIndex;
+        currentTrackKeyRef.current = getCanonicalTrackKey(selectedTrack);
+        audioEngine.beginTrackSelection(selectedTrack, nextQueue);
         setActiveAutoMixId(autoMixId);
         setActiveGenreShuffle(null);
         setActiveQueue(nextQueue);
         setCurrentIndex(nextIndex);
-        activateTrackSession(nextQueue[nextIndex] || track, startAtSeconds);
+        activateTrackSession(selectedTrack, startAtSeconds);
         return;
       }
 
@@ -2799,11 +2809,13 @@ export function App() {
         selectedLanguages,
         scopeMode,
       });
-      const baseIdx = baseQueue.findIndex((t) => t.id === track.id);
+      const requestedKey = getCanonicalTrackKey(track);
+      const baseIdx = findTrackIndexByKey(baseQueue, requestedKey, track.id);
       if (baseIdx === -1) {
         baseQueue = [track, ...baseQueue];
       }
       const targetTrack = baseIdx >= 0 ? baseQueue[baseIdx] : track;
+      const targetKey = getCanonicalTrackKey(targetTrack);
 
       // Always store the clean unshuffled order so toggling Shuffle Off restores it.
       // When Shuffle is active, pre-shuffle deterministically with targetTrack pinned at index 0
@@ -2813,7 +2825,7 @@ export function App() {
         isShuffleRef.current && baseQueue.length > 1
           ? createDeterministicShuffledQueue(baseQueue, targetTrack)
           : baseQueue;
-      const foundIdx = nextQueue.findIndex((t) => t.id === targetTrack.id);
+      const foundIdx = findTrackIndexByKey(nextQueue, targetKey, targetTrack.id);
       let nextIndex = foundIdx >= 0 ? foundIdx : 0;
 
       if (isSmartShuffleRef.current && !isCopyrightFreeTrack(targetTrack)) {
@@ -2834,6 +2846,8 @@ export function App() {
 
       activeQueueRef.current = nextQueue;
       currentIndexRef.current = nextIndex;
+      currentTrackKeyRef.current = targetKey;
+      audioEngine.beginTrackSelection(targetTrack, nextQueue);
       setActiveAutoMixId(autoMixId);
       setActiveGenreShuffle(null);
       setActiveQueue(nextQueue);
@@ -3281,7 +3295,12 @@ export function App() {
       setPlaybackTrigger(resolvedTrigger);
 
       // Record early skip into taste profile (-3 within first 10s) and skipHistory (< 25s)
-      const prevIdx = currentIndexRef.current;
+      const canonicalIdx = findTrackIndexByKey(
+        q,
+        currentTrackKeyRef.current,
+        q[currentIndexRef.current]?.id
+      );
+      const prevIdx = canonicalIdx >= 0 ? canonicalIdx : currentIndexRef.current;
       const skippedCandidate =
         prevIdx >= 0 && prevIdx < q.length ? q[prevIdx] : null;
       if (
@@ -3339,12 +3358,13 @@ export function App() {
 
       // Always advance deterministically by +1 within activeQueue (already pre-shuffled when Shuffle is ON)
       const nextIdx = prevIdx >= 0 ? (prevIdx + 1) % q.length : 0;
-      currentIndexRef.current = nextIdx;
-
-      setCurrentIndex((prev) => (prev >= 0 ? (prev + 1) % q.length : 0));
-
       const nextTrack = q[nextIdx];
+      currentIndexRef.current = nextIdx;
+      setCurrentIndex(nextIdx);
+
       if (nextTrack) {
+        currentTrackKeyRef.current = getCanonicalTrackKey(nextTrack);
+        audioEngine.beginTrackSelection(nextTrack, q);
         activateTrackSession(nextTrack, 0, q.length === 1);
       }
     },
@@ -3364,21 +3384,23 @@ export function App() {
     const q = activeQueueRef.current;
     if (q.length === 0) return;
 
-    const prevIdx = currentIndexRef.current;
+    const canonicalIdx = findTrackIndexByKey(
+      q,
+      currentTrackKeyRef.current,
+      q[currentIndexRef.current]?.id
+    );
+    const prevIdx = canonicalIdx >= 0 ? canonicalIdx : currentIndexRef.current;
     const targetIdx =
       prevIdx >= 0
         ? (prevIdx - 1 + q.length) % q.length
         : Math.max(0, q.length - 1);
-    currentIndexRef.current = targetIdx;
-
-    setCurrentIndex((prev) =>
-      prev >= 0
-        ? (prev - 1 + q.length) % q.length
-        : Math.max(0, q.length - 1)
-    );
-
     const prevTrack = q[targetIdx];
+    currentIndexRef.current = targetIdx;
+    setCurrentIndex(targetIdx);
+
     if (prevTrack) {
+      currentTrackKeyRef.current = getCanonicalTrackKey(prevTrack);
+      audioEngine.beginTrackSelection(prevTrack, q);
       activateTrackSession(prevTrack, 0, q.length === 1);
     }
   }, [activateTrackSession]);
@@ -3428,6 +3450,23 @@ export function App() {
     // never falling back to an unfiltered all-language catalog.
     handleNextTrack('natural-end');
   }, [sleepTimerMode, repeatMode, handleNextTrack, showToast]);
+
+  useEffect(() => {
+    audioEngine.setPreferredQuality(audioQuality);
+  }, [audioQuality]);
+
+  useEffect(() => {
+    audioEngine.setQueue(activeQueue, currentTrack);
+  }, [activeQueue, currentTrack]);
+
+  useEffect(() => {
+    audioEngine.setTransportCallbacks({
+      onNext: () => handleNextTrack('user-tap'),
+      onPrevious: () => handlePrevTrack(),
+      onEnded: () => handleTrackEnded(),
+      onPlayStateExternal: (playing) => setIsPlaying(playing),
+    });
+  }, [handleNextTrack, handlePrevTrack, handleTrackEnded]);
 
   const handlePlayerError = useCallback(
     (context: string, detail?: unknown) => {
@@ -9716,6 +9755,9 @@ export function App() {
                       showToast('Cleared cached artwork');
                     });
                   }}
+                  playbackLogCount={playbackEngine.logCount}
+                  onCopyPlaybackLog={playbackEngine.copyPlaybackLog}
+                  onClearPlaybackLog={playbackEngine.clearPlaybackLog}
                 />
               ) : (
                 <div className="space-y-4 sm:space-y-5 overflow-x-hidden">

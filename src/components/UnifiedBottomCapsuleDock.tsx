@@ -22,6 +22,8 @@ import { SafeCoverImage } from './SafeCoverImage';
 import { parseTrackEntities } from '../utils/trackMetadataParser';
 import { usePlaybackProgress } from '../utils/playbackProgressStore';
 import { useDynamicTrackTheme } from '../utils/artworkAmbientGlow';
+import { useAudioEngine } from '../playback/useAudioEngine';
+import { getCanonicalTrackKey } from '../playback/trackKey';
 
 export type CapsuleNavTabId = 'explore' | 'artists' | 'media-player' | 'profile';
 
@@ -216,6 +218,12 @@ export const UnifiedBottomCapsuleDock: React.FC<
         ? document.documentElement.classList.contains('dark')
         : true;
   const miniTheme = useDynamicTrackTheme(currentTrack, resolvedIsDark);
+  const playbackEngine = useAudioEngine();
+  const currentTrackKey = currentTrack ? getCanonicalTrackKey(currentTrack) : '';
+  const showEngineError = Boolean(
+    playbackEngine.errorMessage &&
+      (!playbackEngine.trackKey || playbackEngine.trackKey === currentTrackKey)
+  );
   const swipeX = useMotionValue(0);
   const swipeY = useMotionValue(0);
   const [swipeHint, setSwipeHint] = React.useState<'prev' | 'next' | 'dismiss' | null>(null);
@@ -485,6 +493,22 @@ export const UnifiedBottomCapsuleDock: React.FC<
                 </button>
               </div>
             </motion.div>
+
+            {showEngineError && (
+              <div className="px-3 pb-1.5 flex items-center justify-between gap-2 text-[11px] font-semibold text-[#FF3B5C]">
+                <span className="truncate">{playbackEngine.errorMessage}</span>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void playbackEngine.retryCurrent();
+                  }}
+                  className="shrink-0 px-2 py-0.5 rounded-full bg-[#FF3B5C]/15 hover:bg-[#FF3B5C]/25 text-[#FF3B5C] cursor-pointer active:scale-95"
+                >
+                  Retry
+                </button>
+              </div>
+            )}
 
             {/* Razor-Thin Coral-Crimson (#FF3B5C) Progress Hairline */}
             <PulseProgressHairline
