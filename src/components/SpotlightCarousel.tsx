@@ -1,9 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Pause, Play } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Pause, Play } from 'lucide-react';
+import {
+  MotionValue,
+  animate,
+  motion,
+  useMotionValue,
+  useTransform,
+} from 'motion/react';
 import { Track } from '../data/tracks';
 import { SafeCoverImage } from './SafeCoverImage';
-import { getDynamicDisplayYear, isVerified2026Track } from '../utils/freshnessEngine';
-import { getTrackLanguageLabel } from '../data/multiLanguageCatalog';
+import { isVerified2026Track } from '../utils/freshnessEngine';
 import { parseTrackEntities } from '../utils/trackMetadataParser';
 import { useDynamicTrackTheme } from '../utils/artworkAmbientGlow';
 
@@ -59,18 +65,219 @@ function sanitizeSpotlightTitle(rawTitle: string, artistName?: string): string {
   return clean || rawTitle.split('|')[0].trim() || rawTitle;
 }
 
+/** Smooth circular offset wrapped cleanly into [-total/2, +total/2] */
+function wrapCircularOffset(rawDiff: number, total: number): number {
+  if (total <= 1) return 0;
+  let d = ((rawDiff % total) + total) % total;
+  if (d > total / 2) d -= total;
+  return d;
+}
+
+interface CoverFlowCardProps {
+  track: Track;
+  index: number;
+  total: number;
+  pos: MotionValue<number>;
+  isCenter: boolean;
+  isCurrent: boolean;
+  isPlayingThis: boolean;
+  isDark: boolean;
+  onFocusIndex: (idx: number) => void;
+  onPlayCenter: () => void;
+  didDragRef: React.MutableRefObject<boolean>;
+}
+
+/**
+ * Isolated GPU-composited Cover-Flow card subscribing directly to the shared
+ * continuous `pos` MotionValue so dragging produces 60-120fps fluid motion
+ * across every stacked left & right card with zero React re-renders.
+ */
+const CoverFlowCard: React.FC<CoverFlowCardProps> = React.memo(
+  ({
+    track,
+    index,
+    total,
+    pos,
+    isCenter,
+    isPlayingThis,
+    isDark,
+    onFocusIndex,
+    onPlayCenter,
+    didDragRef,
+  }) => {
+    const parsed = useMemo(() => parseTrackEntities(track), [track]);
+    const cleanTitle = useMemo(
+      () => parsed.cleanTitle || sanitizeSpotlightTitle(track.title, track.artist),
+      [parsed.cleanTitle, track.artist, track.title]
+    );
+
+    // Continuous signed circular distance from current drag position
+    const offset = useTransform(pos, (p) => wrapCircularOffset(index - p, total));
+
+    // Fan up to ±4 cards seamlessly across both left and right edges
+    const x = useTransform(
+      offset,
+      [-4.6, -4, -3, -2, -1, 0, 1, 2, 3, 4, 4.6],
+      [-310, -268, -216, -158, -92, 0, 92, 158, 216, 268, 310]
+    );
+    const scale = useTransform(
+      offset,
+      [-4.5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 4.5],
+      [0.48, 0.56, 0.65, 0.75, 0.87, 1, 0.87, 0.75, 0.65, 0.56, 0.48]
+    );
+    const rotateY = useTransform(
+      offset,
+      [-4, -3, -2, -1, 0, 1, 2, 3, 4],
+      [34, 29, 24, 17, 0, -17, -24, -29, -34]
+    );
+    const opacity = useTransform(
+      offset,
+      [-4.6, -4, -3, -2, -1, 0, 1, 2, 3, 4, 4.6],
+      [0, 0.34, 0.54, 0.76, 0.94, 1, 0.94, 0.76, 0.54, 0.34, 0]
+    );
+    const zIndex = useTransform(offset, (d) => Math.round(50 - Math.abs(d) * 10));
+    const pointerEvents = useTransform(offset, (d) =>
+      Math.abs(d) <= 4.15 ? 'auto' : 'none'
+    );
+
+    return (
+      <motion.div
+        data-spotlight-card="true"
+        role="button"
+        tabIndex={isCenter ? 0 : -1}
+        aria-label={
+          isCenter
+            ? `${isPlayingThis ? 'Pause' : 'Play'} ${cleanTitle} by ${parsed.primaryArtist}`
+            : `Focus ${cleanTitle} by ${parsed.primaryArtist}`
+        }
+        style={{
+          x,
+          scale,
+          rotateY,
+          opacity,
+          zIndex,
+          pointerEvents,
+          transformStyle: 'preserve-3d',
+          boxShadow: isCenter
+            ? isDark
+              ? '0 22px 44px -14px rgba(0, 0, 0, 0.88)'
+              : '0 18px 36px -14px rgba(9, 9, 11, 0.28)'
+            : isDark
+              ? '0 14px 26px -12px rgba(0, 0, 0, 0.78)'
+              : '0 12px 22px -12px rgba(9, 9, 11, 0.18)',
+        }}
+        onClick={() => {
+          if (didDragRef.current) return;
+          if (!isCenter) {
+            onFocusIndex(index);
+          } else {
+            onPlayCenter();
+          }
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            if (!isCenter) {
+              onFocusIndex(index);
+            } else {
+              onPlayCenter();
+            }
+          }
+        }}
+        className={`absolute w-[160px] sm:w-[180px] rounded-[24px] p-1.5 pb-2.5 cursor-pointer backdrop-blur-2xl border will-change-transform ${
+          isCenter
+            ? 'bg-white/54 dark:bg-[#1E1E2A]/48 border-white/80 dark:border-white/[0.28] shadow-[inset_0_1.5px_1px_rgba(255,255,255,0.9)] dark:shadow-[inset_0_1.5px_1px_rgba(255,255,255,0.28)]'
+            : 'bg-white/36 dark:bg-[#181822]/40 border-white/55 dark:border-white/[0.15] shadow-[inset_0_1px_0.5px_rgba(255,255,255,0.6)] dark:shadow-[inset_0_1px_0.5px_rgba(255,255,255,0.14)]'
+        }`}
+      >
+        <div className="relative w-full aspect-square rounded-[16px] overflow-hidden bg-[#141417]">
+          <SafeCoverImage
+            trackId={track.id}
+            videoId={track.youtubeId}
+            src={track.thumbnailUrl}
+            title={cleanTitle}
+            artist={parsed.primaryArtist}
+            alt={cleanTitle}
+            variant="tile"
+            loading="eager"
+            enableRecovery={false}
+            className="w-full h-full pointer-events-none"
+            imgClassName="w-full h-full object-cover object-center select-none"
+          />
+
+          {isCenter && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                if (didDragRef.current) return;
+                onPlayCenter();
+              }}
+              aria-label={isPlayingThis ? 'Pause track' : 'Play track'}
+              className={`absolute bottom-2 right-2 w-8.5 h-8.5 rounded-full flex items-center justify-center cursor-pointer active:scale-95 transition-transform backdrop-blur-md shadow-lg ${
+                isPlayingThis
+                  ? 'bg-[#FF3B5C] text-white'
+                  : 'bg-black/60 hover:bg-black/80 text-white border border-white/20'
+              }`}
+            >
+              {isPlayingThis ? (
+                <Pause className="w-3.5 h-3.5 fill-current" />
+              ) : (
+                <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+              )}
+            </button>
+          )}
+        </div>
+
+        <div className="pt-2 px-1 text-center min-w-0">
+          <p className="font-display font-bold text-[12px] sm:text-[12.5px] text-[#09090B] dark:text-white leading-tight truncate">
+            {parsed.primaryArtist || 'Kafal FM'}
+          </p>
+          <p className="text-[10.5px] font-medium text-[#52525B] dark:text-white/70 leading-tight truncate mt-0.5">
+            {cleanTitle}
+          </p>
+        </div>
+      </motion.div>
+    );
+  }
+);
+
+CoverFlowCard.displayName = 'CoverFlowCard';
+
 export const SpotlightCarousel: React.FC<SpotlightCarouselProps> = ({
   tracks,
   currentTrack,
   isPlaying,
-  badgePrefix = 'Spotlight',
+  isDark = true,
   sectionAriaLabel = 'Spotlight',
   onSelectTrack,
   onPlayPause,
 }) => {
-  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
+  const pos = useMotionValue(0);
+  const animRef = useRef<ReturnType<typeof animate> | null>(null);
+  const dragRef = useRef<{
+    active: boolean;
+    pointerId: number | null;
+    startX: number;
+    startPos: number;
+    lastX: number;
+    lastTs: number;
+    velocityPxMs: number;
+  }>({
+    active: false,
+    pointerId: null,
+    startX: 0,
+    startPos: 0,
+    lastX: 0,
+    lastTs: 0,
+    velocityPxMs: 0,
+  });
+  const didDragRef = useRef(false);
+  const wheelAccumRef = useRef(0);
+  const wheelTimerRef = useRef<number | null>(null);
 
+  // Pull up to 18 unique tracks so both left and right stacks stay richly populated
   const spotlightTracks = useMemo(() => {
     const unique: Track[] = [];
     const seen = new Set<string>();
@@ -80,206 +287,241 @@ export const SpotlightCarousel: React.FC<SpotlightCarouselProps> = ({
         seen.add(t.id);
         unique.push(t);
       }
-      if (unique.length >= 4) break;
+      if (unique.length >= 18) break;
     }
-    if (unique.length === 0) {
+    if (unique.length < 15) {
       for (const t of tracks) {
         if (!seen.has(t.id)) {
           seen.add(t.id);
           unique.push(t);
         }
-        if (unique.length >= 4) break;
+        if (unique.length >= 18) break;
       }
     }
     return unique;
   }, [tracks]);
 
-  const activeSlideTrack = spotlightTracks[activeIndex] || spotlightTracks[0] || null;
-  const ambientTheme = useDynamicTrackTheme(activeSlideTrack, true);
+  const total = spotlightTracks.length;
+  const safeActiveIndex = total > 0 ? ((activeIndex % total) + total) % total : 0;
+  const activeSlideTrack = spotlightTracks[safeActiveIndex] || spotlightTracks[0] || null;
+  const ambientTheme = useDynamicTrackTheme(activeSlideTrack, isDark);
 
-  const handleScroll = useCallback(() => {
-    const container = scrollContainerRef.current;
-    if (!container || container.clientWidth === 0) return;
-    const nextIdx = Math.round(container.scrollLeft / container.clientWidth);
-    const bounded = Math.max(0, Math.min(spotlightTracks.length - 1, nextIdx));
-    setActiveIndex(bounded);
-  }, [spotlightTracks.length]);
+  const settleToPosition = useCallback(
+    (targetPos: number) => {
+      if (total === 0) return;
+      animRef.current?.stop();
+      const snappedTarget = Math.round(targetPos);
+      const nextIdx = ((snappedTarget % total) + total) % total;
+      setActiveIndex(nextIdx);
+      animRef.current = animate(pos, snappedTarget, {
+        type: 'spring',
+        stiffness: 220,
+        damping: 26,
+        mass: 0.78,
+      });
+    },
+    [pos, total]
+  );
+
+  const focusIndexShortest = useCallback(
+    (targetIdx: number) => {
+      if (total === 0) return;
+      const currentPos = pos.get();
+      const diff = wrapCircularOffset(targetIdx - currentPos, total);
+      settleToPosition(currentPos + diff);
+    },
+    [pos, settleToPosition, total]
+  );
+
+  const stepCarousel = useCallback(
+    (delta: number) => {
+      if (total <= 1) return;
+      const currentPos = pos.get();
+      settleToPosition(Math.round(currentPos) + delta);
+    },
+    [pos, settleToPosition, total]
+  );
 
   useEffect(() => {
-    if (activeIndex >= spotlightTracks.length) {
+    if (activeIndex >= total && total > 0) {
       setActiveIndex(0);
+      pos.set(0);
     }
-  }, [activeIndex, spotlightTracks.length]);
+  }, [activeIndex, pos, total]);
 
-  const jumpToSlide = useCallback((index: number) => {
-    const container = scrollContainerRef.current;
-    if (!container) return;
-    setActiveIndex(index);
-    container.scrollTo({
-      left: index * container.clientWidth,
-      behavior: 'smooth',
-    });
+  useEffect(() => {
+    return () => {
+      animRef.current?.stop();
+      if (wheelTimerRef.current) window.clearTimeout(wheelTimerRef.current);
+    };
   }, []);
 
-  if (spotlightTracks.length === 0 || !activeSlideTrack) return null;
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (total <= 1) return;
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    animRef.current?.stop();
+    const now = performance.now();
+    dragRef.current = {
+      active: true,
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startPos: pos.get(),
+      lastX: e.clientX,
+      lastTs: now,
+      velocityPxMs: 0,
+    };
+    didDragRef.current = false;
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag.active || drag.pointerId !== e.pointerId) return;
+    const dx = e.clientX - drag.startX;
+    if (Math.abs(dx) > 6) {
+      didDragRef.current = true;
+    }
+    const now = performance.now();
+    const dt = Math.max(1, now - drag.lastTs);
+    drag.velocityPxMs = (e.clientX - drag.lastX) / dt;
+    drag.lastX = e.clientX;
+    drag.lastTs = now;
+
+    // 1:1 continuous fluid tracking directly under pointer/finger
+    const dragStepPx = 112;
+    pos.set(drag.startPos - dx / dragStepPx);
+  };
+
+  const handlePointerEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag.active || drag.pointerId !== e.pointerId) return;
+    drag.active = false;
+    drag.pointerId = null;
+
+    // Add gentle momentum carry based on horizontal flick velocity
+    const momentumCards = Math.max(
+      -2.2,
+      Math.min(2.2, -drag.velocityPxMs * 1.45)
+    );
+    settleToPosition(pos.get() + momentumCards);
+
+    window.setTimeout(() => {
+      didDragRef.current = false;
+    }, 0);
+  };
+
+  const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    if (total <= 1) return;
+    if (Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return;
+    e.preventDefault();
+    animRef.current?.stop();
+    wheelAccumRef.current += e.deltaX;
+    pos.set(pos.get() + e.deltaX / 150);
+    if (wheelTimerRef.current) window.clearTimeout(wheelTimerRef.current);
+    wheelTimerRef.current = window.setTimeout(() => {
+      wheelAccumRef.current = 0;
+      settleToPosition(pos.get());
+    }, 95);
+  };
+
+  if (total === 0 || !activeSlideTrack) return null;
 
   return (
     <section
       aria-label={sectionAriaLabel}
-      className="relative w-full max-w-full"
+      className="relative w-full max-w-full space-y-2.5"
     >
-      {/* Subtle Dynamic Radial Ambient Glow Behind Spotlight Hero */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -inset-x-4 -top-10 -bottom-6 -z-10 opacity-55 blur-3xl transition-all duration-700"
-        style={{
-          background: `radial-gradient(65% 65% at 28% 38%, rgba(${ambientTheme.glowPrimaryRgb}, 0.42) 0%, rgba(${ambientTheme.glowSecondaryRgb}, 0.16) 52%, transparent 80%)`,
-        }}
-      />
-
-      {/* Full-Width Cinematic Spotlight Card */}
-      <div className="w-full max-w-full rounded-3xl overflow-hidden bg-[#141417] border border-black/[0.08] dark:border-white/[0.08] shadow-[0_20px_48px_-18px_rgba(9,9,11,0.28)] dark:shadow-[0_24px_56px_-18px_rgba(0,0,0,0.8)] relative">
-        <div
-          ref={scrollContainerRef}
-          onScroll={handleScroll}
-          className="relative z-10 w-full max-w-full overflow-x-auto snap-x snap-mandatory flex no-scrollbar"
-        >
-          {spotlightTracks.map((track, slideIdx) => {
-            const parsed = parseTrackEntities(track);
-            const cleanTitle =
-              parsed.cleanTitle || sanitizeSpotlightTitle(track.title, track.artist);
-            const isCurrent = currentTrack?.id === track.id;
-            const isPlayingThis = isCurrent && isPlaying;
-            const releaseYear = getDynamicDisplayYear(track) || '2026';
-            const langLabel = getTrackLanguageLabel(track);
-            const kickerText = langLabel
-              ? `${badgePrefix} · ${langLabel} · ${releaseYear}`
-              : `${badgePrefix} · ${releaseYear}`;
-
-            return (
-              <div
-                key={track.id}
-                data-spotlight-card="true"
-                onClick={() => {
-                  if (isCurrent) {
-                    onPlayPause();
-                  } else {
-                    onSelectTrack(track, spotlightTracks);
-                  }
-                }}
-                className="w-full max-w-full shrink-0 snap-center relative cursor-pointer group min-h-[260px] sm:min-h-[300px] flex flex-col justify-end p-5 sm:p-7 overflow-hidden"
-              >
-                {/* Full-Bleed Crisp Artwork Layer + Soft Blurred Ambient Extension */}
-                <div
-                  aria-hidden="true"
-                  className="absolute inset-0 overflow-hidden pointer-events-none select-none"
-                >
-                  {Math.abs(slideIdx - activeIndex) <= 1 && (
-                    <SafeCoverImage
-                      trackId={track.id}
-                      videoId={track.youtubeId}
-                      src={track.thumbnailUrl}
-                      title={cleanTitle}
-                      artist={parsed.primaryArtist}
-                      alt=""
-                      variant="backdrop"
-                      loading={slideIdx === 0 ? 'eager' : 'lazy'}
-                      enableRecovery={false}
-                      className="w-full h-full"
-                      imgClassName={`w-full h-full object-cover object-center transition-transform duration-700 ${
-                        slideIdx === activeIndex ? 'scale-105 group-hover:scale-110' : 'scale-105'
-                      }`}
-                    />
-                  )}
-                </div>
-
-                {/* Measured Obsidian Contrast Scrim (>= 7:1 Text Legibility) */}
-                <div
-                  aria-hidden="true"
-                  className="absolute inset-0 pointer-events-none"
-                  style={{
-                    background:
-                      'linear-gradient(180deg, rgba(9, 9, 11, 0.14) 0%, rgba(9, 9, 11, 0.56) 52%, rgba(9, 9, 11, 0.94) 100%)',
-                  }}
-                />
-
-                {/* Bottom Content Overlay */}
-                <div className="relative z-10 flex items-end justify-between gap-4">
-                  <div className="min-w-0 flex-1 space-y-1.5">
-                    <p className="text-[12px] font-medium text-[#A1A1AA] truncate">
-                      {kickerText}
-                    </p>
-                    <h2 className="font-display font-bold text-2xl sm:text-3xl tracking-tight text-white leading-[1.15] line-clamp-2 text-balance">
-                      {cleanTitle}
-                    </h2>
-                    <p className="text-sm font-medium text-[#A1A1AA] truncate">
-                      {parsed.displayArtistLine}
-                    </p>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      if (isCurrent) {
-                        onPlayPause();
-                      } else {
-                        onSelectTrack(track, spotlightTracks);
-                      }
-                    }}
-                    className="min-h-[48px] px-6 rounded-full bg-[#FF3B5C] hover:bg-[#FF526F] text-white text-sm font-bold tracking-tight inline-flex items-center gap-2 shadow-[0_12px_28px_-6px_rgba(255,59,92,0.55)] cursor-pointer active:scale-95 transition-all shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
-                  >
-                    {isPlayingThis ? (
-                      <>
-                        <Pause className="w-4 h-4 fill-current" />
-                        <span>Pause</span>
-                      </>
-                    ) : (
-                      <>
-                        <Play className="w-4 h-4 fill-current ml-0.5" />
-                        <span>Play</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-
-                {/* Minimal Slide Progress Dots */}
-                {spotlightTracks.length > 1 && (
-                  <div
-                    className="relative z-10 flex items-center gap-1.5 pt-4"
-                    role="tablist"
-                    aria-label="Featured spotlight slides"
-                  >
-                    {spotlightTracks.map((dotTrack, idx) => {
-                      const isActive = idx === activeIndex;
-                      return (
-                        <button
-                          key={dotTrack.id}
-                          type="button"
-                          role="tab"
-                          aria-selected={isActive}
-                          aria-label={`View spotlight ${idx + 1}: ${sanitizeSpotlightTitle(
-                            dotTrack.title,
-                            dotTrack.artist
-                          )}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            jumpToSlide(idx);
-                          }}
-                          className={`h-1 rounded-full transition-all duration-300 cursor-pointer ${
-                            isActive
-                              ? 'w-6 bg-[#FF3B5C]'
-                              : 'w-2 bg-white/30 hover:bg-white/60'
-                          }`}
-                        />
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            );
-          })}
+      {/* Header Row: Section Title + Compact Prev/Next Arrows */}
+      <div className="flex items-center justify-between gap-2 px-0.5">
+        <div className="flex items-baseline gap-2 min-w-0">
+          <h2 className="font-display font-bold text-[17px] sm:text-lg tracking-tight text-[#09090B] dark:text-white leading-none">
+            {sectionAriaLabel}
+          </h2>
+          <span className="text-[11.5px] font-medium text-[#71717A] dark:text-[#A1A1AA] tabular-nums">
+            {safeActiveIndex + 1}/{total}
+          </span>
         </div>
+
+        {total > 1 && (
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => stepCarousel(-1)}
+              aria-label="Previous featured song"
+              className="w-8 h-8 rounded-full bg-black/[0.06] dark:bg-white/[0.1] hover:bg-black/[0.1] dark:hover:bg-white/[0.18] text-[#09090B] dark:text-white flex items-center justify-center transition-colors cursor-pointer active:scale-95"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => stepCarousel(1)}
+              aria-label="Next featured song"
+              className="w-8 h-8 rounded-full bg-black/[0.06] dark:bg-white/[0.1] hover:bg-black/[0.1] dark:hover:bg-white/[0.18] text-[#09090B] dark:text-white flex items-center justify-center transition-colors cursor-pointer active:scale-95"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Compact Ultra-Fluid 3D Fanned Cover-Flow Stage (±4 Stacked Left & Right) */}
+      <div
+        role="region"
+        aria-roledescription="carousel"
+        aria-label={`${sectionAriaLabel} songs`}
+        tabIndex={0}
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowLeft') {
+            e.preventDefault();
+            stepCarousel(-1);
+          } else if (e.key === 'ArrowRight') {
+            e.preventDefault();
+            stepCarousel(1);
+          }
+        }}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerEnd}
+        onPointerCancel={handlePointerEnd}
+        onWheel={handleWheel}
+        className="relative w-full h-[246px] sm:h-[268px] flex items-center justify-center overflow-hidden rounded-[28px] select-none touch-pan-y cursor-grab active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF3B5C]"
+        style={{ perspective: '920px' }}
+      >
+        {/* Soft Dynamic Ambient Color Wash Behind Active Cover */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 transition-all duration-700"
+          style={{
+            background: isDark
+              ? `radial-gradient(62% 78% at 50% 48%, rgba(${ambientTheme.glowPrimaryRgb}, 0.44) 0%, rgba(${ambientTheme.glowSecondaryRgb}, 0.2) 52%, rgba(9, 9, 11, 0) 88%)`
+              : `radial-gradient(62% 78% at 50% 48%, rgba(${ambientTheme.glowPrimaryRgb}, 0.24) 0%, rgba(${ambientTheme.glowSecondaryRgb}, 0.1) 54%, rgba(255, 255, 255, 0) 88%)`,
+          }}
+        />
+
+        {spotlightTracks.map((track, idx) => {
+          const isCurrent = currentTrack?.id === track.id;
+          return (
+            <CoverFlowCard
+              key={track.id}
+              track={track}
+              index={idx}
+              total={total}
+              pos={pos}
+              isCenter={idx === safeActiveIndex}
+              isCurrent={isCurrent}
+              isPlayingThis={isCurrent && isPlaying}
+              isDark={isDark}
+              didDragRef={didDragRef}
+              onFocusIndex={focusIndexShortest}
+              onPlayCenter={() => {
+                if (isCurrent) {
+                  onPlayPause();
+                } else {
+                  onSelectTrack(track, spotlightTracks);
+                }
+              }}
+            />
+          );
+        })}
       </div>
     </section>
   );

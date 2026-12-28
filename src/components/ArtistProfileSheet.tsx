@@ -13,9 +13,9 @@ import {
   RefreshCw,
   Heart,
   Share2,
-  ShieldCheck,
   Bookmark,
   X,
+  ArrowLeft,
   ArrowUpDown,
   Music,
   CheckCircle2,
@@ -51,6 +51,10 @@ import {
   buildGroupedAlbumsFromTracks,
   formatAlbumDuration,
 } from '../utils/albumGroupingEngine';
+import {
+  enrichArtistInBackground,
+  getCachedArtistEnrichment,
+} from '../utils/freeRecoEnrichment';
 
 type SortMode = 'popular' | 'latest' | 'az';
 type ArtistSection = 'all' | 'popular' | 'albums';
@@ -177,6 +181,23 @@ export const ArtistProfileSheet: React.FC<ArtistProfileSheetProps> = ({
   const [filterQuery, setFilterQuery] = useState('');
   const [sortMode, setSortMode] = useState<SortMode>('popular');
   const [activeSection, setActiveSection] = useState<ArtistSection>('all');
+  const [deezerRelatedNames, setDeezerRelatedNames] = useState<string[]>(() => {
+    const cached = getCachedArtistEnrichment(artist.name);
+    return cached?.relatedArtists?.map((r) => r.name) || [];
+  });
+
+  useEffect(() => {
+    let cancelled = false;
+    const cached = getCachedArtistEnrichment(artist.name);
+    setDeezerRelatedNames(cached?.relatedArtists?.map((r) => r.name) || []);
+    void enrichArtistInBackground(artist.name).then((entry) => {
+      if (cancelled || !entry?.relatedArtists?.length) return;
+      setDeezerRelatedNames(entry.relatedArtists.map((r) => r.name));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [artist.id, artist.name]);
 
   const loadDiscography = useCallback(
     async (forceRefresh = false) => {
@@ -328,21 +349,37 @@ export const ArtistProfileSheet: React.FC<ArtistProfileSheetProps> = ({
       .map(([genre, count]) => ({ genre, count }));
   }, [artist, allTracks, discography]);
 
-  const relatedArtists = useMemo(
-    () =>
-      allArtists
-        .filter((a) => {
-          if (a.id === artist.id) return false;
-          if (ext?.relatedArtistIds?.includes(a.id)) return true;
-          const otherLang = getArtistLanguage(a);
-          if (artistLanguage !== 'Uttarakhandi') {
-            return otherLang === artistLanguage;
-          }
-          return otherLang === 'Uttarakhandi' && a.region === artist.region;
-        })
-        .slice(0, 6),
-    [allArtists, artist, artistLanguage, ext]
-  );
+  const relatedArtists = useMemo(() => {
+    const deezerSet = new Set(
+      deezerRelatedNames.map((n) => n.trim().toLowerCase()).filter(Boolean)
+    );
+    const localRelated: ArtistProfile[] = [];
+    const deezerMatched: ArtistProfile[] = [];
+    const fallbackPeers: ArtistProfile[] = [];
+
+    for (const a of allArtists) {
+      if (a.id === artist.id) continue;
+      const lowerName = a.name.trim().toLowerCase();
+      if (deezerSet.has(lowerName)) {
+        deezerMatched.push(a);
+        continue;
+      }
+      if (ext?.relatedArtistIds?.includes(a.id)) {
+        localRelated.push(a);
+        continue;
+      }
+      const otherLang = getArtistLanguage(a);
+      const langMatches =
+        artistLanguage !== 'Uttarakhandi'
+          ? otherLang === artistLanguage
+          : otherLang === 'Uttarakhandi' && a.region === artist.region;
+      if (langMatches) {
+        fallbackPeers.push(a);
+      }
+    }
+
+    return [...deezerMatched, ...localRelated, ...fallbackPeers].slice(0, 6);
+  }, [allArtists, artist, artistLanguage, ext, deezerRelatedNames]);
 
   const displayedSongs = useMemo(() => {
     const q = filterQuery.trim().toLowerCase();
@@ -400,15 +437,16 @@ export const ArtistProfileSheet: React.FC<ArtistProfileSheetProps> = ({
 
   return (
     <div className="space-y-5 pb-44 animate-fade-in-up">
-      {/* Scroll-Triggered Sticky Top Navigation Bar (Fades in Artist Name & Mini Avatar) */}
-      <div className="sticky top-[64px] sm:top-[68px] z-20 -mx-1 px-2.5 py-2 rounded-2xl kafal-glass border border-[var(--border-hairline)] flex items-center justify-between gap-2 shadow-xs">
+      {/* Minimal Rounded Top Bar: Circular Back · Centered Handle on Scroll · Pill Follow CTA */}
+      <div className="sticky top-[62px] sm:top-[66px] z-20 -mx-1 px-2.5 py-2 rounded-full kafal-nav-pill flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
           <button
             type="button"
             onClick={onBack}
-            className="px-3 py-1.5 rounded-xl bg-[var(--bg-card)] text-xs font-bold kafal-text-primary kafal-tactile cursor-pointer shrink-0"
+            aria-label="Back to Artists"
+            className="w-10 h-10 rounded-full bg-black/[0.06] dark:bg-white/[0.12] hover:bg-black/[0.1] dark:hover:bg-white/[0.2] text-[#09090B] dark:text-white flex items-center justify-center cursor-pointer shrink-0 transition-colors active:scale-95"
           >
-            ← Back
+            <ArrowLeft className="w-[18px] h-[18px]" />
           </button>
 
           <motion.div
@@ -419,7 +457,7 @@ export const ArtistProfileSheet: React.FC<ArtistProfileSheetProps> = ({
             }}
             className="flex items-center gap-2 min-w-0"
           >
-            <div className="w-7 h-7 rounded-full overflow-hidden border border-[var(--border-ink)] shrink-0">
+            <div className="w-7 h-7 rounded-full overflow-hidden ring-1 ring-white/15 shrink-0">
               <ArtistPortraitAvatar
                 artist={artist}
                 name={artist.name}
@@ -430,10 +468,10 @@ export const ArtistProfileSheet: React.FC<ArtistProfileSheetProps> = ({
               />
             </div>
             <div className="min-w-0">
-              <p className="font-display font-extrabold text-xs sm:text-sm kafal-text-primary truncate leading-tight">
+              <p className="font-display font-bold text-xs sm:text-sm text-[#09090B] dark:text-white truncate leading-tight">
                 {artist.name}
               </p>
-              <p className="text-[10px] font-semibold kafal-text-muted truncate leading-tight">
+              <p className="text-[10px] font-medium text-[#71717A] dark:text-[#A1A1AA] truncate leading-tight tabular-nums">
                 {discography.length} {discography.length === 1 ? 'track' : 'tracks'}
               </p>
             </div>
@@ -445,32 +483,15 @@ export const ArtistProfileSheet: React.FC<ArtistProfileSheetProps> = ({
             type="button"
             onClick={() => loadDiscography(true)}
             disabled={isSyncing}
-            className="px-2.5 sm:px-3 py-1.5 rounded-xl bg-[var(--bg-card)] text-xs font-bold kafal-text-primary kafal-tactile flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
-            title="Refresh full discography"
+            aria-label="Refresh full discography"
+            title="Sync Songs"
+            className="w-9 h-9 rounded-full bg-black/[0.06] dark:bg-white/[0.1] hover:bg-black/[0.1] dark:hover:bg-white/[0.18] text-[#09090B] dark:text-white flex items-center justify-center cursor-pointer disabled:opacity-60 transition-colors"
           >
             <RefreshCw
-              className={`w-3.5 h-3.5 kafal-accent-text ${
-                isSyncing ? 'animate-spin' : ''
+              className={`w-4 h-4 ${
+                isSyncing ? 'animate-spin text-[#FF3B5C]' : ''
               }`}
             />
-            <span className="hidden sm:inline">
-              {isSyncing ? 'Syncing...' : 'Sync Songs'}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={(e) => onToggleFollowArtist(artist.id, e)}
-            className={`px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 kafal-tactile cursor-pointer ${
-              isFollowed
-                ? 'kafal-highlight-bg'
-                : 'bg-[var(--bg-card)] kafal-text-primary'
-            }`}
-          >
-            <Heart
-              className={`w-3.5 h-3.5 ${isFollowed ? 'fill-current' : ''}`}
-            />
-            <span>{isFollowed ? 'Following' : 'Follow'}</span>
           </button>
 
           <button
@@ -479,150 +500,226 @@ export const ArtistProfileSheet: React.FC<ArtistProfileSheetProps> = ({
               onShareEntity(artist.name, artist.roleTitle)
             }
             aria-label={`Share ${artist.name}`}
-            className="px-2.5 sm:px-3 py-1.5 rounded-xl bg-[var(--bg-card)] text-xs font-bold kafal-text-primary kafal-tactile flex items-center gap-1.5 cursor-pointer"
+            title="Share Artist"
+            className="w-9 h-9 rounded-full bg-black/[0.06] dark:bg-white/[0.1] hover:bg-black/[0.1] dark:hover:bg-white/[0.18] text-[#09090B] dark:text-white flex items-center justify-center cursor-pointer transition-colors"
           >
-            <Share2 className="w-3.5 h-3.5 kafal-accent-text" />
-            <span className="hidden sm:inline">Share</span>
+            <Share2 className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={(e) => onToggleFollowArtist(artist.id, e)}
+            className={`min-h-[38px] px-4 rounded-full text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all active:scale-95 ${
+              isFollowed
+                ? 'bg-[#FF3B5C] text-white shadow-[0_6px_18px_-4px_rgba(255,59,92,0.55)]'
+                : 'bg-[#09090B] dark:bg-white text-white dark:text-[#09090B]'
+            }`}
+          >
+            <Heart
+              className={`w-3.5 h-3.5 ${isFollowed ? 'fill-current' : ''}`}
+            />
+            <span>{isFollowed ? 'Following' : 'Follow'}</span>
           </button>
         </div>
       </div>
 
-      {/* Tactile Ink-Bordered Artist Profile Card */}
-      <div ref={heroCardRef} className="rounded-3xl overflow-hidden kafal-card">
-        <div className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[var(--border-ink)]/15">
-          <div className="flex items-center gap-4 min-w-0">
-            <motion.div
-              style={{
-                scale: heroAvatarScale,
-                opacity: heroAvatarOpacity,
-              }}
-              className="origin-center w-20 h-20 sm:w-24 sm:h-24 rounded-2xl overflow-hidden border-[1.5px] border-[var(--border-ink)] shadow-[var(--pill-shadow)] shrink-0 will-change-transform"
-            >
-              <ArtistPortraitAvatar
-                artist={artist}
-                name={artist.name}
-                sizeClass="w-full h-full"
-                roundedClass="rounded-2xl"
-                textClass="text-2xl"
-                ringClass=""
-              />
-            </motion.div>
+      {/* Glassmorphic Rounded-Sheet Artist Hero Card */}
+      <div
+        ref={heroCardRef}
+        className="relative rounded-[32px] overflow-hidden bg-[#141417]/78 backdrop-blur-3xl text-white border border-white/22 shadow-[inset_0_1.5px_1px_rgba(255,255,255,0.28),0_26px_64px_-16px_rgba(0,0,0,0.72)]"
+      >
+        {/* Blurred Full-Bleed Artist Backdrop */}
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 overflow-hidden pointer-events-none select-none"
+        >
+          {discography[0]?.thumbnailUrl ? (
+            <SafeCoverImage
+              trackId={discography[0].id}
+              videoId={discography[0].youtubeId}
+              src={discography[0].thumbnailUrl}
+              title={artist.name}
+              alt=""
+              variant="backdrop"
+              enableRecovery={false}
+              className="w-full h-full"
+              imgClassName="w-full h-full object-cover object-center scale-125 blur-2xl opacity-72 saturate-150"
+            />
+          ) : (
+            <div className="w-full h-full bg-gradient-to-br from-[#FF3B5C]/45 via-purple-600/25 to-[#09090B]" />
+          )}
+          <div
+            className="absolute inset-0"
+            style={{
+              background:
+                'linear-gradient(180deg, rgba(16, 16, 24, 0.24) 0%, rgba(12, 12, 20, 0.56) 52%, rgba(9, 9, 14, 0.86) 100%)',
+            }}
+          />
+        </div>
 
-            <div className="space-y-1 min-w-0">
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <span
-                  className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase tracking-wide ${getLanguageOrDialectBadgeClasses(
-                    artistLanguageLabel
-                  )}`}
-                >
-                  {artistLanguageLabel}
-                </span>
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md kafal-sync-pill text-[10px] font-extrabold">
-                  <ShieldCheck className="w-3 h-3" />
-                  <span>{discography.length} Tracks</span>
-                </span>
+        <div className="relative z-10 p-5 sm:p-6 space-y-5">
+          {/* Subtle Top Grabber Bar */}
+          <div className="flex justify-center">
+            <span
+              aria-hidden="true"
+              className="w-10 h-1 rounded-full bg-white/40"
+            />
+          </div>
+
+          {/* Artist Portrait + Bold Name + Circular Play/Shuffle Actions */}
+          <div className="flex items-start justify-between gap-4">
+            <div className="flex items-center gap-3.5 min-w-0">
+              <motion.div
+                style={{
+                  scale: heroAvatarScale,
+                  opacity: heroAvatarOpacity,
+                }}
+                className="origin-center w-16 h-16 sm:w-20 sm:h-20 rounded-full overflow-hidden ring-2 ring-white/25 shrink-0 will-change-transform shadow-lg"
+              >
+                <ArtistPortraitAvatar
+                  artist={artist}
+                  name={artist.name}
+                  sizeClass="w-full h-full"
+                  roundedClass="rounded-full"
+                  textClass="text-2xl"
+                  ringClass=""
+                />
+              </motion.div>
+
+              <div className="min-w-0 space-y-1">
+                <h2 className="font-display font-bold text-[26px] sm:text-[32px] tracking-tight text-white leading-[1.06] text-balance">
+                  {artist.name}
+                </h2>
+                <p className="text-[12.5px] font-medium text-white/75 truncate">
+                  {artistLanguageLabel} ·{' '}
+                  {ext?.originDistrict ||
+                    (artistLanguageGroup === 'pahadi'
+                      ? 'Uttarakhand'
+                      : 'Artist')}
+                </p>
+                {(() => {
+                  const channel = resolveArtistProfileChannelUrl(artist);
+                  return (
+                    <a
+                      href={channel.url}
+                      target="_blank"
+                      rel="noopener"
+                      referrerPolicy="strict-origin-when-cross-origin"
+                      className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-[#FF6B81] hover:underline"
+                    >
+                      <span>Visit {channel.label}</span>
+                      <ExternalLink className="w-3 h-3 shrink-0" />
+                    </a>
+                  );
+                })()}
               </div>
+            </div>
 
-              <h2 className="font-display font-black text-xl sm:text-2xl tracking-tight kafal-text-primary leading-tight">
-                {artist.name}
-              </h2>
-              <p className="text-xs font-medium kafal-text-secondary truncate">
-                {artist.roleTitle}
-              </p>
-              <p className="text-[11px] kafal-text-muted truncate">
-                {ext?.originDistrict ||
-                  (artistLanguageGroup === 'pahadi'
-                    ? `${artistLanguageLabel}, Uttarakhand`
-                    : `${artistLanguageLabel} Music`)}{' '}
-                · {followersCount.toLocaleString()} fans
-              </p>
-              {(() => {
-                const channel = resolveArtistProfileChannelUrl(artist);
-                return (
-                  <a
-                    href={channel.url}
-                    target="_blank"
-                    rel="noopener"
-                    referrerPolicy="strict-origin-when-cross-origin"
-                    className="inline-flex items-center gap-1 text-[11px] font-semibold kafal-accent-text hover:underline pt-0.5"
-                  >
-                    <span>Visit {channel.label}</span>
-                    <ExternalLink className="w-3 h-3 shrink-0" />
-                  </a>
-                );
-              })()}
+            <div className="flex items-center gap-2 shrink-0 pt-1">
+              <button
+                type="button"
+                onClick={handleShuffleAll}
+                disabled={discography.length === 0}
+                aria-label={`Shuffle ${artist.name}`}
+                title="Shuffle"
+                className="w-11 h-11 rounded-full bg-white/18 hover:bg-white/28 backdrop-blur-md border border-white/20 text-white flex items-center justify-center cursor-pointer disabled:opacity-50 transition-colors active:scale-95"
+              >
+                <Shuffle className="w-[18px] h-[18px]" />
+              </button>
+
+              <button
+                type="button"
+                onClick={handlePlayAll}
+                disabled={discography.length === 0}
+                aria-label={`Play all songs by ${artist.name}`}
+                title="Play All"
+                className="w-12 h-12 rounded-full bg-[#FF3B5C] hover:bg-[#FF526F] text-white flex items-center justify-center cursor-pointer disabled:opacity-50 transition-all active:scale-95 shadow-[0_8px_22px_-4px_rgba(255,59,92,0.65)]"
+              >
+                <Play className="w-5 h-5 fill-current ml-0.5" />
+              </button>
             </div>
           </div>
 
-          {/* Primary Play & Shuffle Buttons */}
-          <div className="flex items-center gap-2 shrink-0 flex-wrap">
-            <button
-              type="button"
-              onClick={handlePlayAll}
-              disabled={discography.length === 0}
-              className="px-4 py-2 rounded-xl kafal-btn-primary text-xs font-bold flex items-center gap-1.5 kafal-tactile cursor-pointer disabled:opacity-50"
-            >
-              <Play className="w-3.5 h-3.5 fill-current" />
-              <span>Play All</span>
-            </button>
+          {/* Artist Bio Line */}
+          {artist.bio && (
+            <p className="text-[13px] sm:text-sm text-white/80 leading-relaxed max-w-2xl">
+              {artist.bio}
+            </p>
+          )}
 
-            <button
-              type="button"
-              onClick={handleShuffleAll}
-              disabled={discography.length === 0}
-              className="px-4 py-2 rounded-xl kafal-amber-pill text-xs font-bold flex items-center gap-1.5 kafal-tactile cursor-pointer disabled:opacity-50"
-            >
-              <Shuffle className="w-3.5 h-3.5" />
-              <span>Shuffle</span>
-            </button>
+          {/* Signature 3-Column Unboxed Tabular Stats Row */}
+          <div className="grid grid-cols-3 gap-3 pt-0.5">
+            <div>
+              <p className="font-display font-bold text-2xl sm:text-[26px] text-white tabular-nums leading-none">
+                {discography.length}
+              </p>
+              <p className="text-[12px] font-medium text-white/65 mt-1">
+                Tracks
+              </p>
+            </div>
+            <div>
+              <p className="font-display font-bold text-2xl sm:text-[26px] text-white tabular-nums leading-none">
+                {followersCount.toLocaleString()}
+              </p>
+              <p className="text-[12px] font-medium text-white/65 mt-1">
+                Fans
+              </p>
+            </div>
+            <div>
+              <p className="font-display font-bold text-2xl sm:text-[26px] text-white tabular-nums leading-none">
+                {derivedArtistAlbums.length || artistAlbums.length}
+              </p>
+              <p className="text-[12px] font-medium text-white/65 mt-1">
+                Albums
+              </p>
+            </div>
           </div>
         </div>
 
-        {/* Biography, Honours & Clickable Genres Pill Section */}
-        <div className="p-4 sm:px-5 sm:py-4 space-y-3 kafal-elevated">
-          <p className="text-xs sm:text-sm kafal-text-secondary leading-relaxed">
-            {artist.bio}
-          </p>
-          {ext?.awards && ext.awards.length > 0 && (
-            <div className="text-[11px] kafal-text-muted">
-              <strong className="kafal-text-primary">Honours:</strong>{' '}
-              {ext.awards.join(' · ')}
-            </div>
-          )}
+        {/* Honours & Clickable Genres Section */}
+        {((ext?.awards && ext.awards.length > 0) || artistGenres.length > 0) && (
+          <div className="relative z-10 px-5 sm:px-6 py-4 border-t border-white/10 bg-black/25 space-y-3">
+            {ext?.awards && ext.awards.length > 0 && (
+              <div className="text-[11.5px] text-white/75">
+                <strong className="text-white font-semibold">Honours:</strong>{' '}
+                {ext.awards.join(' · ')}
+              </div>
+            )}
 
-          {/* Clickable Genres Pill Section (Filters Explore Tab on Click) */}
-          {artistGenres.length > 0 && (
-            <div className="pt-2.5 border-t border-[var(--border-hairline)] space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-wider kafal-accent-text">
-                  <Tag className="w-3 h-3 shrink-0" />
-                  <span>Genres</span>
-                </span>
-                <span className="text-[10px] font-medium kafal-text-muted">
-                  Tap a genre to explore matching songs
-                </span>
+            {/* Clickable Genres Section (Filters Explore Tab on Click) */}
+            {artistGenres.length > 0 && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#FF6B81]">
+                    <Tag className="w-3 h-3 shrink-0" />
+                    <span>Genres</span>
+                  </span>
+                  <span className="text-[10.5px] font-medium text-white/55">
+                    Tap to explore matching songs
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {artistGenres.map(({ genre, count }) => (
+                    <motion.button
+                      key={genre}
+                      type="button"
+                      whileTap={{ scale: 0.95 }}
+                      onClick={() => onSelectGenre?.(genre)}
+                      className="group px-3 py-1 rounded-full bg-white/12 hover:bg-white/20 border border-white/14 hover:border-[#FF3B5C]/60 text-[11px] font-semibold text-white inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                      title={`Filter Explore by ${genre}`}
+                    >
+                      <span>{genre}</span>
+                      <span className="text-[10px] font-medium text-white/60 tabular-nums">
+                        {count}
+                      </span>
+                      <ChevronRight className="w-3 h-3 opacity-60 group-hover:opacity-100 group-hover:translate-x-0.5 transition-all" />
+                    </motion.button>
+                  ))}
+                </div>
               </div>
-              <div className="flex items-center gap-1.5 flex-wrap">
-                {artistGenres.map(({ genre, count }) => (
-                  <motion.button
-                    key={genre}
-                    type="button"
-                    whileTap={{ scale: 0.95 }}
-                    onClick={() => onSelectGenre?.(genre)}
-                    className="group px-3 py-1 rounded-full kafal-card border border-[var(--border-hairline)] hover:border-[var(--accent-primary)]/50 text-[11px] font-bold kafal-text-primary hover:kafal-accent-text inline-flex items-center gap-1.5 cursor-pointer transition-colors"
-                    title={`Filter Explore by ${genre}`}
-                  >
-                    <span>{genre}</span>
-                    <span className="text-[9.5px] font-semibold kafal-text-muted kafal-tabular">
-                      {count}
-                    </span>
-                    <ChevronRight className="w-3 h-3 opacity-50 group-hover:opacity-100 group-hover:translate-x-0.5 transition-all" />
-                  </motion.button>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Section Filter Pills: All Songs | Popular | Albums | Live/Interviews */}

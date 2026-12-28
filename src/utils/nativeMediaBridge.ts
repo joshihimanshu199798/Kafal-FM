@@ -12,6 +12,7 @@ export interface NativeMediaPermissions {
   audioGranted: boolean;
   videoGranted: boolean;
   storageGranted: boolean;
+  permanentlyDenied?: boolean;
   platform: 'android-native' | 'web';
 }
 
@@ -22,6 +23,20 @@ export interface AudioOutputDeviceInfo {
   isDefault: boolean;
 }
 
+export interface NativeMediaStoreFile {
+  uri: string;
+  name: string;
+  mimeType: string;
+  size: number;
+  durationMs?: number;
+  width?: number;
+  height?: number;
+  artist?: string;
+  album?: string;
+  folder?: string;
+  dateAddedMs?: number;
+}
+
 interface CapacitorWindow extends Window {
   Capacitor?: {
     isNativePlatform?: () => boolean;
@@ -30,7 +45,10 @@ interface CapacitorWindow extends Window {
       KafalLocalMedia?: {
         checkPermissions?: () => Promise<NativeMediaPermissions>;
         requestPermissions?: () => Promise<NativeMediaPermissions>;
-        scanMediaStore?: () => Promise<{ files: Array<{ uri: string; name: string; mimeType: string; size: number; durationMs?: number; width?: number; height?: number; artist?: string; album?: string; folder?: string }> }>;
+        openAppSettings?: () => Promise<void>;
+        scanMediaStore?: (options?: {
+          sinceTimestamp?: number;
+        }) => Promise<{ files: NativeMediaStoreFile[] }>;
       };
     };
   };
@@ -65,6 +83,7 @@ export async function checkLocalMediaPermissions(): Promise<NativeMediaPermissio
     audioGranted: true,
     videoGranted: true,
     storageGranted: true,
+    permanentlyDenied: false,
     platform: 'web',
   };
 }
@@ -84,8 +103,24 @@ export async function requestLocalMediaPermissions(): Promise<NativeMediaPermiss
     audioGranted: true,
     videoGranted: true,
     storageGranted: true,
+    permanentlyDenied: false,
     platform: 'web',
   };
+}
+
+export async function openNativeAppSettings(): Promise<boolean> {
+  if (isNativeAndroidMediaAvailable()) {
+    try {
+      const plugin = (window as CapacitorWindow).Capacitor?.Plugins?.KafalLocalMedia;
+      if (plugin?.openAppSettings) {
+        await plugin.openAppSettings();
+        return true;
+      }
+    } catch {
+      return false;
+    }
+  }
+  return false;
 }
 
 /**

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -24,6 +24,7 @@ import {
   Search,
   Settings2,
   Sliders,
+  Sparkles,
   Trash2,
   Upload,
   X,
@@ -35,33 +36,61 @@ import { SavedCustomPlaylist } from './VaultScreen';
 import {
   CodecSupportEntry,
   ImportProgress,
+  LARGE_VIDEO_BYTES,
   LocalMediaItem,
   LocalMediaPlaylist,
+  RECENT_VIDEO_WINDOW_MS,
+  VideoMetadataFilter,
+  VideoSortOption,
   clearLocalMediaLibrary,
   deleteLocalMediaItem,
   deleteLocalPlaylist,
+  enqueueVideoThumbnail,
+  filterLocalVideos,
+  findStaleNativeItemIds,
   formatDurationClock,
   formatFileSize,
-  formatResolutionLabel,
   importLocalMediaFiles,
   loadAllLocalMediaItems,
   loadAllThumbnailsMap,
   loadLocalPlaylists,
+  matchesLocalMediaQuery,
   probeMediaCodecSupport,
+  readPinnedVideoFolders,
   registerSessionFile,
   saveLocalMediaItem,
   saveLocalPlaylist,
+  sortLocalVideos,
+  togglePinnedVideoFolder,
 } from '../utils/localMediaLibrary';
 import {
   NativeMediaPermissions,
+  NativeMediaStoreFile,
   checkLocalMediaPermissions,
   getMediaPlatformLabel,
   isNativeAndroidMediaAvailable,
+  openNativeAppSettings,
   requestLocalMediaPermissions,
 } from '../utils/nativeMediaBridge';
-import { ImmersiveVideoPlayer } from './ImmersiveVideoPlayer';
 import { LocalAudioPlayerModal } from './LocalAudioPlayerModal';
 import { TrackArtwork } from './TrackArtwork';
+import { VideoLibraryView } from './video/VideoLibraryView';
+import { VideoSection, VideoViewMode } from './video/VideoFiltersBar';
+import { MusicVideosView } from './video/MusicVideosView';
+import { MusicVideoPlayerModal } from './video/MusicVideoPlayerModal';
+import { FreeMoviesHub } from './video/movies/FreeMoviesHub';
+import type {
+  MovieCatalogItem,
+  MovieDownloadTask,
+  MovieFormatStream,
+  MovieProviderSource,
+} from '../types/movie';
+import { saveWatchProgress } from '../utils/movieCatalogService';
+import { getOfflinePlaybackUrl } from '../utils/movieDownloadManager';
+
+const LazyImmersiveVideoPlayer = React.lazy(() =>
+  import('./ImmersiveVideoPlayer').then((m) => ({ default: m.ImmersiveVideoPlayer }))
+);
 
 export interface MediaPlayerFocus {
   mode: 'music' | 'video';
@@ -88,10 +117,12 @@ interface MediaPlayerScreenProps {
   preferredFocus?: MediaPlayerFocus | null;
   streamingLibrary?: StreamingMusicLibraryProps;
   onOpenGlobalEqualizer?: () => void;
+  onPauseStreamingMusic?: () => void;
 }
 
 type PrimaryMode = 'music' | 'video';
 type MusicSource = 'local' | 'streaming';
+type VideoSubSource = 'movies' | 'online' | 'local';
 type AudioSection =
   | 'all'
   | 'albums'
@@ -101,25 +132,33 @@ type AudioSection =
   | 'most'
   | 'favorites'
   | 'playlists';
-type VideoSection =
-  | 'all'
-  | 'folders'
-  | 'recent'
-  | 'continue'
-  | 'favorites'
-  | 'downloads';
 
 const PAGE_SIZE = 40;
 const MODE_STORAGE_KEY = 'kafal_media_player_state_v2';
 
-function readPersistedPlayerMode(): { mode: PrimaryMode; musicSource: MusicSource } {
+function readPersistedPlayerMode(): {
+  mode: PrimaryMode;
+  musicSource: MusicSource;
+  videoSourceTab?: VideoSubSource;
+} {
   try {
     const raw = localStorage.getItem(MODE_STORAGE_KEY);
     if (!raw) return { mode: 'music', musicSource: 'local' };
-    const parsed = JSON.parse(raw) as Partial<{ mode: PrimaryMode; musicSource: MusicSource }>;
+    const parsed = JSON.parse(raw) as Partial<{
+      mode: PrimaryMode;
+      musicSource: MusicSource;
+      videoSourceTab: VideoSubSource;
+    }>;
+    const vst =
+      parsed.videoSourceTab === 'movies' ||
+      parsed.videoSourceTab === 'online' ||
+      parsed.videoSourceTab === 'local'
+        ? parsed.videoSourceTab
+        : undefined;
     return {
       mode: parsed.mode === 'video' ? 'video' : 'music',
       musicSource: parsed.musicSource === 'streaming' ? 'streaming' : 'local',
+      videoSourceTab: vst,
     };
   } catch {
     return { mode: 'music', musicSource: 'local' };
@@ -130,16 +169,23 @@ export const MediaPlayerScreen: React.FC<MediaPlayerScreenProps> = ({
   preferredFocus,
   streamingLibrary,
   onOpenGlobalEqualizer,
+  onPauseStreamingMusic,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
   const scanCanceledRef = useRef(false);
   const toastTimerRef = useRef<number | null>(null);
+  const userToggledVideoSourceRef = useRef(
+    Boolean(readPersistedPlayerMode().videoSourceTab)
+  );
 
   const initialModeState = useMemo(() => readPersistedPlayerMode(), []);
   const [mode, setMode] = useState<PrimaryMode>(initialModeState.mode);
   const [musicSource, setMusicSource] = useState<MusicSource>(
     initialModeState.musicSource
+  );
+  const [videoSourceTab, setVideoSourceTab] = useState<VideoSubSource>(
+    initialModeState.videoSourceTab || 'movies'
   );
   const [audioSection, setAudioSection] = useState<AudioSection>('all');
   const [videoSection, setVideoSection] = useState<VideoSection>('all');
@@ -149,7 +195,46 @@ export const MediaPlayerScreen: React.FC<MediaPlayerScreenProps> = ({
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedVideoQuery, setDebouncedVideoQuery] = useState('');
   const [visibleLimit, setVisibleLimit] = useState(PAGE_SIZE);
+  const [videoSort, setVideoSort] = useState<VideoSortOption>('recently-added');
+  const [videoMetaFilter, setVideoMetaFilter] = useState<VideoMetadataFilter>('all');
+  const [videoViewMode, setVideoViewMode] = useState<VideoViewMode>('grid');
+  const [pinnedFolders, setPinnedFolders] = useState<string[]>(() =>
+    readPinnedVideoFolders()
+  );
+
+  // Online music video modal state
+  const [activeMusicVideo, setActiveMusicVideo] = useState<{
+    track: Track;
+    queue: Track[];
+  } | null>(null);
+
+  // Free movie streaming / offline playback state (uses existing ImmersiveVideoPlayer)
+  const [freeMovieCount, setFreeMovieCount] = useState(0);
+  const [movieProgressRefreshNonce, setMovieProgressRefreshNonce] = useState(0);
+  const [activeMoviePlayback, setActiveMoviePlayback] = useState<{
+    item: LocalMediaItem;
+    streamUrl: string;
+    posterUrl?: string;
+    externalSubtitles: Array<{
+      id: string;
+      label: string;
+      language?: string;
+      format?: 'vtt' | 'srt';
+      url: string;
+    }>;
+    attributionNotice: string;
+    movieId: string;
+    providerId?: string;
+    streamId?: string;
+    isOffline: boolean;
+    downloadTaskId?: string;
+    movieSnapshot?: MovieCatalogItem;
+    title: string;
+    year?: number;
+    language: string;
+  } | null>(null);
 
   // Local media state
   const [items, setItems] = useState<LocalMediaItem[]>([]);
@@ -176,14 +261,29 @@ export const MediaPlayerScreen: React.FC<MediaPlayerScreenProps> = ({
   const codecMatrix = useMemo<CodecSupportEntry[]>(() => probeMediaCodecSupport(), []);
   const platformLabel = useMemo(() => getMediaPlatformLabel(), []);
 
-  // Persist mode & source selection
+  // Debounce video search by 200ms
+  useEffect(() => {
+    if (!searchQuery.trim()) {
+      setDebouncedVideoQuery('');
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setDebouncedVideoQuery(searchQuery);
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery]);
+
+  // Persist mode, music source & selected video category tab
   useEffect(() => {
     try {
-      localStorage.setItem(MODE_STORAGE_KEY, JSON.stringify({ mode, musicSource }));
+      localStorage.setItem(
+        MODE_STORAGE_KEY,
+        JSON.stringify({ mode, musicSource, videoSourceTab })
+      );
     } catch {
       // ignore storage quota
     }
-  }, [mode, musicSource]);
+  }, [mode, musicSource, videoSourceTab]);
 
   // Honor external focus hints (e.g. from Profile shortcuts)
   useEffect(() => {
@@ -208,6 +308,10 @@ export const MediaPlayerScreen: React.FC<MediaPlayerScreenProps> = ({
       setPlaylists(loadedPlaylists);
       setPermissions(perms);
       setLoading(false);
+      // Preserve user-selected video tab; otherwise default to Movies
+      if (!userToggledVideoSourceRef.current) {
+        setVideoSourceTab('movies');
+      }
     })();
     return () => {
       active = false;
@@ -256,6 +360,9 @@ export const MediaPlayerScreen: React.FC<MediaPlayerScreenProps> = ({
         const result = await importLocalMediaFiles(fileList, items, {
           fallbackFolder,
           onProgress: setImportProgress,
+          onBatchItems: (batch) => {
+            setItems(batch);
+          },
           shouldCancel: () => scanCanceledRef.current,
         });
         setItems(result.items);
@@ -279,6 +386,7 @@ export const MediaPlayerScreen: React.FC<MediaPlayerScreenProps> = ({
           if (result.skippedCount > 0) parts.push(`${result.skippedCount} skipped`);
           showToast(parts.join(' · '));
           if (mode === 'music' && addedAudio) setMusicSource('local');
+          else if (mode === 'video' && addedVideo) setVideoSourceTab('local');
           else if (mode === 'video' && !addedVideo && addedAudio) {
             setMode('music');
             setMusicSource('local');
@@ -308,20 +416,9 @@ export const MediaPlayerScreen: React.FC<MediaPlayerScreenProps> = ({
           Capacitor?: {
             Plugins?: {
               KafalLocalMedia?: {
-                scanMediaStore?: () => Promise<{
-                  files: Array<{
-                    uri: string;
-                    name: string;
-                    mimeType: string;
-                    size: number;
-                    durationMs?: number;
-                    width?: number;
-                    height?: number;
-                    artist?: string;
-                    album?: string;
-                    folder?: string;
-                  }>;
-                }>;
+                scanMediaStore?: (options?: {
+                  sinceTimestamp?: number;
+                }) => Promise<{ files: NativeMediaStoreFile[] }>;
               };
             };
           };
@@ -329,12 +426,24 @@ export const MediaPlayerScreen: React.FC<MediaPlayerScreenProps> = ({
       ).Capacitor?.Plugins?.KafalLocalMedia;
 
       if (plugin?.scanMediaStore) {
-        setImportProgress({ done: 0, total: 1, currentName: 'Device MediaStore...' });
+        scanCanceledRef.current = false;
+        setImportProgress({ done: 0, total: 1, currentName: 'Discovering your videos & audio...' });
         try {
           const res = await plugin.scanMediaStore();
+          const reportedFiles = res.files || [];
           const existingMap = new Map(items.map((it) => [it.id, it]));
+          const reportedUris = new Set(reportedFiles.map((f) => f.uri).filter(Boolean));
           let added = 0;
-          for (const f of res.files || []) {
+          let removed = 0;
+
+          for (let idx = 0; idx < reportedFiles.length; idx++) {
+            if (scanCanceledRef.current) break;
+            const f = reportedFiles[idx];
+            setImportProgress({
+              done: idx,
+              total: Math.max(1, reportedFiles.length),
+              currentName: f.name,
+            });
             const id = `ms_${f.name.toLowerCase().replace(/[^a-z0-9._-]+/g, '_')}_${f.size}`;
             if (existingMap.has(id)) continue;
             const ext = (f.name.split('.').pop() || '').toLowerCase();
@@ -351,13 +460,13 @@ export const MediaPlayerScreen: React.FC<MediaPlayerScreenProps> = ({
               album: f.album || f.folder || (isVideo ? 'Videos' : 'Music'),
               folder: f.folder || (isVideo ? 'Movies' : 'Music'),
               size: f.size || 0,
-              lastModified: Date.now(),
+              lastModified: f.dateAddedMs || Date.now(),
               durationSec: f.durationMs ? f.durationMs / 1000 : 0,
               width: f.width,
               height: f.height,
               playbackPosSec: 0,
               lastPlayedAt: 0,
-              addedAt: Date.now(),
+              addedAt: f.dateAddedMs || Date.now(),
               playCount: 0,
               favorite: false,
               nativeUri: f.uri,
@@ -367,12 +476,33 @@ export const MediaPlayerScreen: React.FC<MediaPlayerScreenProps> = ({
             existingMap.set(id, item);
             added++;
           }
+
+          // Reconcile stale/deleted native entries when full scan finished cleanly
+          if (!scanCanceledRef.current && reportedUris.size > 0) {
+            const staleIds = findStaleNativeItemIds(Array.from(existingMap.values()), reportedUris);
+            for (const staleId of staleIds) {
+              await deleteLocalMediaItem(staleId);
+              existingMap.delete(staleId);
+              removed++;
+            }
+          }
+
           setItems(Array.from(existingMap.values()).sort((a, b) => b.addedAt - a.addedAt));
-          showToast(added > 0 ? `Indexed ${added} new media files` : 'Library is up to date');
+          const summary: string[] = [];
+          if (added > 0) summary.push(`${added} new`);
+          if (removed > 0) summary.push(`${removed} removed`);
+          showToast(
+            scanCanceledRef.current
+              ? `Scan canceled (${added} added)`
+              : summary.length > 0
+                ? `Library updated: ${summary.join(' · ')}`
+                : 'Library is up to date'
+          );
         } catch {
           showToast('Could not complete device scan. Try Browse Folders.');
         } finally {
           setImportProgress(null);
+          scanCanceledRef.current = false;
         }
         return;
       }
@@ -552,18 +682,8 @@ export const MediaPlayerScreen: React.FC<MediaPlayerScreenProps> = ({
   const query = searchQuery.trim().toLowerCase();
 
   const matchesQuery = useCallback(
-    (it: LocalMediaItem) => {
-      if (!query) return true;
-      return (
-        it.title.toLowerCase().includes(query) ||
-        it.artist.toLowerCase().includes(query) ||
-        it.album.toLowerCase().includes(query) ||
-        it.folder.toLowerCase().includes(query) ||
-        it.codecLabel.toLowerCase().includes(query) ||
-        it.fileName.toLowerCase().includes(query)
-      );
-    },
-    [query]
+    (it: LocalMediaItem) => matchesLocalMediaQuery(it, searchQuery),
+    [searchQuery]
   );
 
   const filteredAudio = useMemo(() => {
@@ -600,8 +720,24 @@ export const MediaPlayerScreen: React.FC<MediaPlayerScreenProps> = ({
     selectedPlaylistId,
   ]);
 
+  const handleRequestVideoThumbnail = useCallback((video: LocalMediaItem) => {
+    void enqueueVideoThumbnail(video).then((dataUrl) => {
+      if (dataUrl) {
+        setThumbnails((prev) =>
+          prev[video.id] ? prev : { ...prev, [video.id]: dataUrl }
+        );
+      }
+    });
+  }, []);
+
+  const matchesVideoQuery = useCallback(
+    (it: LocalMediaItem) => matchesLocalMediaQuery(it, debouncedVideoQuery),
+    [debouncedVideoQuery]
+  );
+
   const filteredVideos = useMemo(() => {
-    let list = videoItems.filter(matchesQuery);
+    let list = videoItems.filter(matchesVideoQuery);
+    const now = Date.now();
     if (videoSection === 'continue') {
       list = list
         .filter(
@@ -623,9 +759,22 @@ export const MediaPlayerScreen: React.FC<MediaPlayerScreenProps> = ({
         const label = `${i.sourceLabel || ''} ${i.folder}`.toLowerCase();
         return label.includes('download') || label.includes('imported') || label.includes('movie');
       });
+    } else if (videoSection === 'large') {
+      list = list.filter((i) => i.size >= LARGE_VIDEO_BYTES);
+    } else if (videoSection === 'new') {
+      list = list.filter((i) => now - Math.max(i.addedAt || 0, i.lastModified || 0) <= RECENT_VIDEO_WINDOW_MS);
+    }
+
+    list = filterLocalVideos(list, videoMetaFilter, now);
+    // Preserve recency order for Continue Watching / Recently Played unless user explicitly picks another sort
+    if (
+      videoSort !== 'recently-added' ||
+      (videoSection !== 'continue' && videoSection !== 'recent')
+    ) {
+      list = sortLocalVideos(list, videoSort);
     }
     return list;
-  }, [videoItems, videoSection, matchesQuery, selectedFolder]);
+  }, [videoItems, videoSection, matchesVideoQuery, selectedFolder, videoMetaFilter, videoSort]);
 
   const continueWatching = useMemo(
     () =>
@@ -655,12 +804,36 @@ export const MediaPlayerScreen: React.FC<MediaPlayerScreenProps> = ({
   }, [audioItems, audioSection]);
 
   const videoFolders = useMemo(() => {
-    const map = new Map<string, number>();
+    const map = new Map<string, { count: number; totalBytes: number }>();
     for (const it of videoItems) {
-      map.set(it.folder, (map.get(it.folder) || 0) + 1);
+      const cur = map.get(it.folder) || { count: 0, totalBytes: 0 };
+      cur.count += 1;
+      cur.totalBytes += it.size || 0;
+      map.set(it.folder, cur);
     }
-    return Array.from(map.entries()).sort((a, b) => b[1] - a[1]);
-  }, [videoItems]);
+    const pinnedSet = new Set(pinnedFolders);
+    return Array.from(map.entries())
+      .map(([folder, info]) => ({
+        folder,
+        count: info.count,
+        totalBytes: info.totalBytes,
+      }))
+      .sort((a, b) => {
+        const aPinned = pinnedSet.has(a.folder) ? 1 : 0;
+        const bPinned = pinnedSet.has(b.folder) ? 1 : 0;
+        if (aPinned !== bPinned) return bPinned - aPinned;
+        return b.count - a.count;
+      });
+  }, [videoItems, pinnedFolders]);
+
+  const handleTogglePinFolder = useCallback(
+    (folder: string) => {
+      const next = togglePinnedVideoFolder(folder);
+      setPinnedFolders(next);
+      showToast(next.includes(folder) ? `Pinned "${folder}"` : `Unpinned "${folder}"`);
+    },
+    [showToast]
+  );
 
   const openAudioQueue = (list: LocalMediaItem[], startItem: LocalMediaItem) => {
     const idx = list.findIndex((i) => i.id === startItem.id);
@@ -680,13 +853,56 @@ export const MediaPlayerScreen: React.FC<MediaPlayerScreenProps> = ({
     [videoItems, activeVideoId]
   );
 
-  const openNextVideo = () => {
-    if (!activeVideoItem) return;
-    const idx = filteredVideos.findIndex((v) => v.id === activeVideoItem.id);
-    if (idx >= 0 && idx < filteredVideos.length - 1) {
-      setActiveVideoId(filteredVideos[idx + 1].id);
+  // Autoplay next video inside the same folder (falling back to filteredVideos if folder has 1 item)
+  const activeFolderQueue = useMemo(() => {
+    if (!activeVideoItem) return [];
+    const sameFolder = filteredVideos.filter((v) => v.folder === activeVideoItem.folder);
+    return sameFolder.length > 1 ? sameFolder : filteredVideos;
+  }, [activeVideoItem, filteredVideos]);
+
+  const activeFolderIndex = useMemo(
+    () => (activeVideoItem ? activeFolderQueue.findIndex((v) => v.id === activeVideoItem.id) : -1),
+    [activeVideoItem, activeFolderQueue]
+  );
+
+  const nextFolderVideoItem = useMemo(
+    () =>
+      activeFolderIndex >= 0 && activeFolderIndex < activeFolderQueue.length - 1
+        ? activeFolderQueue[activeFolderIndex + 1]
+        : null,
+    [activeFolderIndex, activeFolderQueue]
+  );
+
+  const prevFolderVideoItem = useMemo(
+    () => (activeFolderIndex > 0 ? activeFolderQueue[activeFolderIndex - 1] : null),
+    [activeFolderIndex, activeFolderQueue]
+  );
+
+  const openNextVideo = useCallback(() => {
+    if (nextFolderVideoItem) setActiveVideoId(nextFolderVideoItem.id);
+  }, [nextFolderVideoItem]);
+
+  const openPrevVideo = useCallback(() => {
+    if (prevFolderVideoItem) setActiveVideoId(prevFolderVideoItem.id);
+  }, [prevFolderVideoItem]);
+
+  const onlineMusicVideoCount = useMemo(() => {
+    if (!streamingLibrary?.allTracks) return 0;
+    const seen = new Set<string>();
+    for (const t of streamingLibrary.allTracks) {
+      const yt = (t.youtubeId || '').trim();
+      if (yt.length >= 6) seen.add(yt);
     }
-  };
+    return seen.size;
+  }, [streamingLibrary]);
+
+  const handleOpenLocalVideo = useCallback(
+    (videoId: string) => {
+      onPauseStreamingMusic?.();
+      setActiveVideoId(videoId);
+    },
+    [onPauseStreamingMusic]
+  );
 
   // Filtered streaming lists when in Music -> Streaming mode
   const filteredStreaming = useMemo(() => {
@@ -719,8 +935,8 @@ export const MediaPlayerScreen: React.FC<MediaPlayerScreenProps> = ({
 
   return (
     <div
-      className="min-h-full pb-44 sm:pb-36 pt-2 text-[var(--text-primary)]"
-      style={{ paddingBottom: 'max(10.5rem, calc(8rem + env(safe-area-inset-bottom, 0px)))' }}
+      className="min-h-full pb-48 sm:pb-44 pt-2 text-[var(--text-primary)]"
+      style={{ paddingBottom: 'max(11.5rem, calc(11.5rem + env(safe-area-inset-bottom, 0px)))' }}
     >
       {/* Hidden File & Folder Pickers */}
       <input
@@ -746,8 +962,8 @@ export const MediaPlayerScreen: React.FC<MediaPlayerScreenProps> = ({
         }}
       />
 
-      {/* CLEAN RESPONSIVE HEADER (zero clipping) */}
-      <header className="px-4 sm:px-6 pt-3 pb-4 space-y-4">
+      {/* CLEAN RESPONSIVE HEADER (Android safe-area aware, zero clipping) */}
+      <header className="px-4 sm:px-6 pt-[max(0.75rem,env(safe-area-inset-top))] pb-4 space-y-3.5">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0 flex-1 space-y-0.5">
             <h1 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight leading-tight text-[var(--text-primary)]">
@@ -809,13 +1025,17 @@ export const MediaPlayerScreen: React.FC<MediaPlayerScreenProps> = ({
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={
                 mode === 'video'
-                  ? 'Search videos, folders, or codecs...'
+                  ? videoSourceTab === 'movies'
+                    ? 'Search movies, actors, genres or languages...'
+                    : videoSourceTab === 'online'
+                      ? 'Search music videos by title, artist or language...'
+                      : 'Search local videos or folders...'
                   : musicSource === 'streaming'
                     ? 'Search streaming songs, albums, playlists...'
                     : 'Search songs, artists, albums, folders...'
               }
               aria-label="Search media"
-              className="w-full min-h-[42px] pl-10 pr-10 py-2 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-purple-400/60"
+              className="w-full min-h-[44px] pl-10 pr-10 py-2 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-purple-400/60"
             />
             {searchQuery && (
               <button
@@ -842,7 +1062,7 @@ export const MediaPlayerScreen: React.FC<MediaPlayerScreenProps> = ({
               role="tab"
               aria-selected={mode === 'music'}
               onClick={() => setMode('music')}
-              className={`min-h-[38px] px-5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-2 transition cursor-pointer ${
+              className={`min-h-[44px] px-5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-2 transition cursor-pointer ${
                 mode === 'music'
                   ? 'bg-gradient-to-r from-purple-600 to-pink-500 text-white shadow-md'
                   : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
@@ -856,7 +1076,7 @@ export const MediaPlayerScreen: React.FC<MediaPlayerScreenProps> = ({
               role="tab"
               aria-selected={mode === 'video'}
               onClick={() => setMode('video')}
-              className={`min-h-[38px] px-5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-2 transition cursor-pointer ${
+              className={`min-h-[44px] px-5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-2 transition cursor-pointer ${
                 mode === 'video'
                   ? 'bg-gradient-to-r from-purple-600 to-pink-500 text-white shadow-md'
                   : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
@@ -868,32 +1088,41 @@ export const MediaPlayerScreen: React.FC<MediaPlayerScreenProps> = ({
           </div>
 
           <span className="text-[11px] font-semibold text-[var(--text-muted)] tabular-nums">
-            {audioItems.length} {audioItems.length === 1 ? 'song' : 'songs'} ·{' '}
-            {videoItems.length} {videoItems.length === 1 ? 'video' : 'videos'}
+            {mode === 'video'
+              ? videoSourceTab === 'movies'
+                ? `${freeMovieCount} ${freeMovieCount === 1 ? 'title' : 'titles'}`
+                : videoSourceTab === 'online'
+                  ? `${onlineMusicVideoCount} ${onlineMusicVideoCount === 1 ? 'video' : 'videos'}`
+                  : `${videoItems.length} ${videoItems.length === 1 ? 'video' : 'videos'}`
+              : musicSource === 'streaming'
+                ? `${streamingLibrary?.allTracks.length || 0} ${(streamingLibrary?.allTracks.length || 0) === 1 ? 'song' : 'songs'}`
+                : `${audioItems.length} ${audioItems.length === 1 ? 'song' : 'songs'}`}
           </span>
         </div>
 
-        {/* Simplified Action Bar: Scan Library · Browse Folders */}
-        {(mode === 'video' || musicSource === 'local') && (
+        {/* Local Music Action Bar (Video mode manages its own sub-view actions) */}
+        {mode === 'music' && musicSource === 'local' && (
           <div className="flex items-center gap-2 flex-wrap">
+            {isNativeAndroid && (
+              <button
+                type="button"
+                disabled={Boolean(importProgress)}
+                onClick={() => void handleScanLibrary()}
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-gradient-to-r from-purple-600 to-pink-500 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm disabled:opacity-60 cursor-pointer"
+              >
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${importProgress ? 'animate-spin' : ''}`}
+                />
+                <span>Scan Library</span>
+              </button>
+            )}
             <button
               type="button"
-              disabled={Boolean(importProgress)}
-              onClick={() => void handleScanLibrary()}
-              className="min-h-[40px] px-4 py-2 rounded-xl bg-gradient-to-r from-purple-600 to-pink-500 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm disabled:opacity-60 cursor-pointer"
-            >
-              <RefreshCw
-                className={`w-3.5 h-3.5 ${importProgress ? 'animate-spin' : ''}`}
-              />
-              <span>Scan Library</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => folderInputRef.current?.click()}
-              className="min-h-[40px] px-4 py-2 rounded-xl bg-[var(--bg-card)] border border-[var(--border-hairline)] hover:border-purple-400/50 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+              onClick={() => fileInputRef.current?.click()}
+              className="min-h-[44px] px-4 py-2 rounded-xl bg-[var(--bg-card)] border border-[var(--border-hairline)] hover:border-purple-400/50 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
             >
               <FolderOpen className="w-3.5 h-3.5 text-pink-400" />
-              <span>Browse Folders</span>
+              <span>Add Audio Files</span>
             </button>
           </div>
         )}
@@ -903,24 +1132,34 @@ export const MediaPlayerScreen: React.FC<MediaPlayerScreenProps> = ({
           <div className="rounded-2xl bg-amber-500/10 border border-amber-400/35 p-4 flex items-center justify-between gap-3 flex-wrap">
             <div className="space-y-0.5 min-w-0">
               <p className="text-xs font-bold text-[var(--text-primary)]">
-                Allow media access to scan your device.
+                {permissions?.permanentlyDenied
+                  ? 'Media permission is turned off in Settings.'
+                  : 'Allow media access to scan your device.'}
               </p>
               <p className="text-[11px] text-[var(--text-muted)]">
-                Grant audio and video permission so Kafal FM can index your folders automatically.
+                {permissions?.permanentlyDenied
+                  ? 'Open app settings to enable video and audio access, or select files manually.'
+                  : 'Grant audio and video permission so Kafal FM can index your folders automatically.'}
               </p>
             </div>
             <button
               type="button"
-              onClick={() => void handleRequestPermissions()}
-              className="min-h-[36px] px-4 rounded-xl bg-amber-500 text-black text-xs font-extrabold cursor-pointer shrink-0"
+              onClick={() => {
+                if (permissions?.permanentlyDenied) {
+                  void openNativeAppSettings();
+                } else {
+                  void handleRequestPermissions();
+                }
+              }}
+              className="min-h-[44px] px-4 rounded-xl bg-amber-500 text-black text-xs font-extrabold cursor-pointer shrink-0"
             >
-              Allow Access
+              {permissions?.permanentlyDenied ? 'Open Settings' : 'Grant Permission'}
             </button>
           </div>
         )}
 
-        {/* Live Scan Progress Bar with Cancel */}
-        {importProgress && (
+        {/* Live Scan Progress Bar in Music mode (Video mode renders its own non-blocking banner inside VideoLibraryView) */}
+        {importProgress && mode === 'music' && (
           <div className="rounded-2xl bg-purple-500/10 border border-purple-400/30 p-3.5 space-y-2">
             <div className="flex items-center justify-between gap-2 text-xs font-semibold">
               <span className="truncate">
@@ -929,7 +1168,7 @@ export const MediaPlayerScreen: React.FC<MediaPlayerScreenProps> = ({
               <button
                 type="button"
                 onClick={handleCancelScan}
-                className="text-[11px] font-bold text-pink-400 hover:underline shrink-0 cursor-pointer"
+                className="min-h-[44px] px-2 text-xs font-bold text-pink-400 hover:underline shrink-0 cursor-pointer"
               >
                 Cancel
               </button>
@@ -1506,268 +1745,278 @@ export const MediaPlayerScreen: React.FC<MediaPlayerScreenProps> = ({
       {/* VIDEO MODE                                                       */}
       {/* ================================================================ */}
       {mode === 'video' && (
-        <div className="px-4 sm:px-6 space-y-5">
-          {/* Video Section Filter Chips */}
-          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
-            {([
-              { id: 'all', label: 'All Videos' },
-              { id: 'folders', label: 'Folders' },
-              { id: 'recent', label: 'Recently Played' },
-              { id: 'continue', label: 'Continue Watching' },
-              { id: 'favorites', label: 'Favorites' },
-              { id: 'downloads', label: 'Downloads' },
-            ] as const).map((sec) => (
-              <button
-                key={sec.id}
-                type="button"
-                onClick={() => {
-                  setVideoSection(sec.id);
-                  setSelectedFolder(null);
-                }}
-                className={`min-h-[34px] px-3.5 py-1.5 rounded-full text-xs font-semibold shrink-0 border transition cursor-pointer ${
-                  videoSection === sec.id
-                    ? 'bg-gradient-to-r from-purple-600/30 to-pink-500/30 border-purple-400/50 text-[var(--text-primary)]'
-                    : 'bg-[var(--bg-card)] border-[var(--border-hairline)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                {sec.label}
-              </button>
-            ))}
+        <div className="px-4 sm:px-6 space-y-4 pb-6 overflow-x-hidden">
+          {/* Equal-Width Responsive 3-Tab Segmented Switch: Movies | Music Videos | My Videos */}
+          <div
+            role="tablist"
+            aria-label="Video category switch"
+            className="grid grid-cols-3 gap-1 w-full rounded-2xl p-1 bg-[var(--bg-card)] border border-[var(--border-hairline)]"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={videoSourceTab === 'movies'}
+              onClick={() => {
+                userToggledVideoSourceRef.current = true;
+                if (videoSourceTab !== 'movies') {
+                  setSearchQuery('');
+                  setDebouncedVideoQuery('');
+                }
+                setVideoSourceTab('movies');
+              }}
+              className={`min-h-[44px] px-1.5 sm:px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 sm:gap-1.5 transition cursor-pointer min-w-0 ${
+                videoSourceTab === 'movies'
+                  ? 'bg-gradient-to-r from-purple-600 to-pink-500 text-white shadow-sm'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <Film className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">Movies</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={videoSourceTab === 'online'}
+              onClick={() => {
+                userToggledVideoSourceRef.current = true;
+                if (videoSourceTab !== 'online') {
+                  setSearchQuery('');
+                  setDebouncedVideoQuery('');
+                }
+                setVideoSourceTab('online');
+              }}
+              className={`min-h-[44px] px-1.5 sm:px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 sm:gap-1.5 transition cursor-pointer min-w-0 ${
+                videoSourceTab === 'online'
+                  ? 'bg-gradient-to-r from-purple-600 to-pink-500 text-white shadow-sm'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">
+                <span className="sm:hidden">Videos</span>
+                <span className="hidden sm:inline">Music Videos</span>
+              </span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={videoSourceTab === 'local'}
+              onClick={() => {
+                userToggledVideoSourceRef.current = true;
+                if (videoSourceTab !== 'local') {
+                  setSearchQuery('');
+                  setDebouncedVideoQuery('');
+                }
+                setVideoSourceTab('local');
+              }}
+              className={`min-h-[44px] px-1.5 sm:px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 sm:gap-1.5 transition cursor-pointer min-w-0 ${
+                videoSourceTab === 'local'
+                  ? 'bg-gradient-to-r from-purple-600 to-pink-500 text-white shadow-sm'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <HardDrive className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">My Videos</span>
+            </button>
           </div>
 
-          {/* Continue Watching Strip */}
-          {continueWatching.length > 0 && videoSection === 'all' && !query && (
-            <section className="space-y-2.5">
-              <h2 className="text-sm font-bold flex items-center gap-1.5">
-                <Clock className="w-4 h-4 text-pink-400" /> Continue Watching
-              </h2>
-              <div className="flex gap-3 overflow-x-auto no-scrollbar pb-1">
-                {continueWatching.map((vid) => {
-                  const pct =
-                    vid.durationSec > 0
-                      ? Math.min(100, (vid.playbackPosSec / vid.durationSec) * 100)
-                      : 0;
-                  const thumb = thumbnails[vid.id];
-                  const res = formatResolutionLabel(vid.width, vid.height);
-                  return (
-                    <button
-                      key={vid.id}
-                      type="button"
-                      onClick={() => setActiveVideoId(vid.id)}
-                      className="w-[210px] shrink-0 rounded-2xl overflow-hidden bg-[var(--bg-card)] border border-[var(--border-hairline)] hover:border-purple-400/50 text-left transition cursor-pointer"
-                    >
-                      <div className="relative aspect-video bg-gradient-to-br from-purple-900/50 via-zinc-900 to-pink-900/40 flex items-center justify-center">
-                        {thumb ? (
-                          <img
-                            src={thumb}
-                            alt={vid.title}
-                            loading="lazy"
-                            decoding="async"
-                            className="w-full h-full object-cover"
-                          />
-                        ) : (
-                          <Film className="w-8 h-8 text-white/35" />
-                        )}
-                        <span className="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded bg-black/75 text-[10px] font-mono text-white">
-                          {formatDurationClock(vid.durationSec)}
-                        </span>
-                        {res && (
-                          <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-purple-600/80 text-[9px] font-bold text-white">
-                            {res}
-                          </span>
-                        )}
-                        <div className="absolute bottom-0 left-0 right-0 h-1 bg-white/20">
-                          <div
-                            className="h-full bg-gradient-to-r from-purple-500 to-pink-500"
-                            style={{ width: `${pct}%` }}
-                          />
-                        </div>
-                      </div>
-                      <div className="p-2.5">
-                        <div className="text-xs font-bold truncate">{vid.title}</div>
-                        <div className="text-[10px] text-[var(--text-muted)] truncate">
-                          Resume {formatDurationClock(vid.playbackPosSec)} ·{' '}
-                          {vid.codecLabel}
-                        </div>
-                      </div>
-                    </button>
-                  );
-                })}
+          {videoSourceTab === 'movies' ? (
+            <FreeMoviesHub
+              externalSearchQuery={searchQuery}
+              onExternalSearchQueryChange={setSearchQuery}
+              progressRefreshNonce={movieProgressRefreshNonce}
+              onMovieCountChange={setFreeMovieCount}
+              onPlayMovieStream={({
+                movie,
+                provider,
+                stream,
+                resumePosSec,
+              }: {
+                movie: MovieCatalogItem;
+                provider: MovieProviderSource;
+                stream: MovieFormatStream;
+                resumePosSec?: number;
+              }) => {
+                onPauseStreamingMusic?.();
+                const ext = (stream.format || 'mp4').toLowerCase();
+                const adapted: LocalMediaItem = {
+                  id: `movie:${movie.id}`,
+                  kind: 'video',
+                  title: movie.title,
+                  fileName: `${movie.title}.${ext}`,
+                  extension: ext,
+                  mimeType: stream.mimeType || 'video/mp4',
+                  codecLabel: `${stream.quality} ${stream.format}`,
+                  artist: movie.director || provider.providerName,
+                  album: movie.year ? String(movie.year) : provider.providerName,
+                  folder: provider.providerName,
+                  size: stream.sizeBytes || 0,
+                  lastModified: movie.fetchedAt || Date.now(),
+                  durationSec: movie.runtimeSeconds || 0,
+                  width: stream.width,
+                  height: stream.height,
+                  playbackPosSec: resumePosSec || 0,
+                  lastPlayedAt: Date.now(),
+                  addedAt: Date.now(),
+                  playCount: 1,
+                  favorite: false,
+                  hasSessionFile: true,
+                  sourceLabel: provider.providerName,
+                };
+                setActiveMoviePlayback({
+                  item: adapted,
+                  streamUrl: stream.proxyUrl,
+                  posterUrl: movie.posterUrl,
+                  externalSubtitles: (provider.subtitleTracks || []).map((s) => ({
+                    id: s.id,
+                    label: s.label,
+                    language: s.language,
+                    format: s.format,
+                    url: s.proxyUrl || s.url,
+                  })),
+                  attributionNotice: `${provider.license.label} · ${provider.license.attributionText}`,
+                  movieId: movie.id,
+                  providerId: provider.providerId,
+                  streamId: stream.id,
+                  isOffline: false,
+                  movieSnapshot: movie,
+                  title: movie.title,
+                  year: movie.year,
+                  language: movie.language,
+                });
+              }}
+              onPlayOfflineDownload={async (task: MovieDownloadTask, movie?: MovieCatalogItem) => {
+                onPauseStreamingMusic?.();
+                const blobUrl = await getOfflinePlaybackUrl(task.id);
+                if (!blobUrl) {
+                  setStatusBanner('Offline video file could not be read from browser storage.');
+                  return;
+                }
+                const ext = (task.format || 'mp4').toLowerCase();
+                const adapted: LocalMediaItem = {
+                  id: `movie:${task.movieId}`,
+                  kind: 'video',
+                  title: task.title,
+                  fileName: `${task.title}.${ext}`,
+                  extension: ext,
+                  mimeType: task.mimeType || 'video/mp4',
+                  codecLabel: `${task.quality} ${task.format} · Offline`,
+                  artist: movie?.director || task.providerName,
+                  album: task.year ? String(task.year) : 'Offline Download',
+                  folder: 'Offline Movies',
+                  size: task.totalBytes || task.downloadedBytes || 0,
+                  lastModified: task.completedAt || task.updatedAt,
+                  durationSec: task.durationSec || movie?.runtimeSeconds || 0,
+                  playbackPosSec: 0,
+                  lastPlayedAt: Date.now(),
+                  addedAt: task.createdAt,
+                  playCount: 1,
+                  favorite: false,
+                  hasSessionFile: true,
+                  sourceLabel: 'Offline Download',
+                };
+                setActiveMoviePlayback({
+                  item: adapted,
+                  streamUrl: blobUrl,
+                  posterUrl: task.posterUrl || movie?.posterUrl,
+                  externalSubtitles: (task.subtitleTracks || []).map((s) => ({
+                    id: s.id,
+                    label: s.label,
+                    language: s.language,
+                    format: s.format,
+                    url: s.proxyUrl || s.url,
+                  })),
+                  attributionNotice: `${task.license.label} · ${task.license.attributionText}`,
+                  movieId: task.movieId,
+                  providerId: task.providerId,
+                  streamId: task.streamId,
+                  isOffline: true,
+                  downloadTaskId: task.id,
+                  movieSnapshot: movie,
+                  title: task.title,
+                  year: task.year,
+                  language: task.language,
+                });
+              }}
+            />
+          ) : videoSourceTab === 'online' ? (
+            <div className="space-y-4">
+              {/* Instant debounced search bar shared with header search */}
+              <div className="relative">
+                <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="search"
+                  enterKeyHint="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search music videos by title, artist or language..."
+                  aria-label="Search music videos"
+                  className="w-full min-h-[44px] pl-10 pr-11 py-2 rounded-xl bg-[var(--bg-card)] border border-[var(--border-hairline)] text-xs sm:text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-purple-400/60"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center absolute right-0 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                    aria-label="Clear music video search"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
               </div>
-            </section>
-          )}
 
-          {loading ? (
-            <div className="py-12 text-center text-xs text-[var(--text-muted)]">
-              Loading videos...
-            </div>
-          ) : videoItems.length === 0 ? (
-            <div className="rounded-3xl bg-[var(--bg-card)] border border-[var(--border-hairline)] p-7 sm:p-8 text-center space-y-4">
-              <div className="w-14 h-14 mx-auto rounded-2xl bg-gradient-to-br from-purple-600/20 to-pink-500/20 border border-pink-400/30 flex items-center justify-center">
-                <Film className="w-7 h-7 text-pink-300" />
-              </div>
-              <div className="space-y-1">
-                <h3 className="text-base font-bold">No videos found.</h3>
-                <p className="text-xs text-[var(--text-muted)] max-w-xs mx-auto leading-relaxed">
-                  Browse a video folder or scan your device to load your movies and clips.
-                </p>
-              </div>
-              <div className="flex items-center justify-center gap-2.5 flex-wrap">
-                <button
-                  type="button"
-                  onClick={() => folderInputRef.current?.click()}
-                  className="min-h-[42px] px-5 py-2 rounded-full bg-gradient-to-r from-purple-600 to-pink-500 text-white text-xs font-bold flex items-center gap-1.5 shadow-md cursor-pointer"
-                >
-                  <FolderOpen className="w-3.5 h-3.5" />
-                  <span>Browse Folders</span>
-                </button>
-              </div>
-            </div>
-          ) : videoSection === 'folders' && !selectedFolder ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              {videoFolders.map(([folder, count]) => (
-                <button
-                  key={folder}
-                  type="button"
-                  onClick={() => setSelectedFolder(folder)}
-                  className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-hairline)] hover:border-purple-400/45 p-3.5 flex items-center gap-3 text-left transition cursor-pointer"
-                >
-                  <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-purple-600/25 to-pink-500/20 flex items-center justify-center shrink-0">
-                    <Folder className="w-5 h-5 text-pink-300" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="text-sm font-bold truncate">{folder}</div>
-                    <div className="text-xs text-[var(--text-muted)]">
-                      {count} {count === 1 ? 'video' : 'videos'}
-                    </div>
-                  </div>
-                </button>
-              ))}
+              <MusicVideosView
+                allTracks={streamingLibrary?.allTracks || []}
+                recentTracks={streamingLibrary?.recentTracks || []}
+                likedTracks={streamingLibrary?.likedTracks || []}
+                searchQuery={debouncedVideoQuery}
+                onPlayVideo={(track, rowQueue) => {
+                  onPauseStreamingMusic?.();
+                  setActiveMusicVideo({ track, queue: rowQueue });
+                }}
+              />
             </div>
           ) : (
-            <div className="space-y-3">
-              {selectedFolder && (
-                <button
-                  type="button"
-                  onClick={() => setSelectedFolder(null)}
-                  className="text-xs font-bold text-purple-400 hover:underline cursor-pointer"
-                >
-                  ← Back to Folders
-                </button>
-              )}
-
-              {filteredVideos.length === 0 ? (
-                <div className="py-10 text-center text-xs text-[var(--text-muted)]">
-                  No videos match this filter.
-                </div>
-              ) : (
-                <>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                    {filteredVideos.slice(0, visibleLimit).map((vid) => {
-                      const thumb = thumbnails[vid.id];
-                      const res = formatResolutionLabel(vid.width, vid.height);
-                      const pct =
-                        vid.durationSec > 0
-                          ? Math.min(100, (vid.playbackPosSec / vid.durationSec) * 100)
-                          : 0;
-                      return (
-                        <div
-                          key={vid.id}
-                          className="rounded-2xl overflow-hidden bg-[var(--bg-card)] border border-[var(--border-hairline)] hover:border-purple-400/50 transition flex flex-col"
-                        >
-                          <button
-                            type="button"
-                            onClick={() => setActiveVideoId(vid.id)}
-                            className="relative aspect-video bg-gradient-to-br from-purple-900/50 via-zinc-900 to-pink-900/40 flex items-center justify-center w-full cursor-pointer"
-                          >
-                            {thumb ? (
-                              <img
-                                src={thumb}
-                                alt={vid.title}
-                                loading="lazy"
-                                decoding="async"
-                                className="w-full h-full object-cover"
-                              />
-                            ) : (
-                              <Film className="w-9 h-9 text-white/30" />
-                            )}
-                            <span className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-black/80 text-[10px] font-mono text-white">
-                              {formatDurationClock(vid.durationSec)}
-                            </span>
-                            {res && (
-                              <span className="absolute top-2 left-2 px-1.5 py-0.5 rounded bg-purple-600/85 text-[9px] font-bold text-white">
-                                {res}
-                              </span>
-                            )}
-                            {pct > 1 && (
-                              <div className="absolute bottom-0 left-0 right-0 h-1 bg-white/20">
-                                <div
-                                  className="h-full bg-gradient-to-r from-purple-500 to-pink-500"
-                                  style={{ width: `${pct}%` }}
-                                />
-                              </div>
-                            )}
-                          </button>
-
-                          <div className="p-3 flex items-start justify-between gap-2">
-                            <button
-                              type="button"
-                              onClick={() => setActiveVideoId(vid.id)}
-                              className="min-w-0 flex-1 text-left cursor-pointer"
-                            >
-                              <div className="text-sm font-bold truncate leading-snug">
-                                {vid.title}
-                              </div>
-                              <div className="text-[11px] text-[var(--text-muted)] truncate mt-0.5">
-                                {vid.codecLabel} · {formatFileSize(vid.size)}
-                                {!vid.hasSessionFile && !vid.nativeUri
-                                  ? ' · Re-link needed'
-                                  : ''}
-                              </div>
-                            </button>
-
-                            <div className="flex items-center gap-0.5 shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => handleToggleFavorite(vid.id)}
-                                className="p-1.5 cursor-pointer"
-                                aria-label="Favorite video"
-                              >
-                                <Heart
-                                  className={`w-4 h-4 ${
-                                    vid.favorite
-                                      ? 'fill-pink-500 text-pink-500'
-                                      : 'text-[var(--text-muted)]'
-                                  }`}
-                                />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => void handleDeleteItem(vid.id)}
-                                className="p-1.5 text-[var(--text-muted)] hover:text-pink-400 cursor-pointer"
-                                aria-label="Delete video"
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  {filteredVideos.length > visibleLimit && (
-                    <button
-                      type="button"
-                      onClick={() => setVisibleLimit((l) => l + PAGE_SIZE)}
-                      className="w-full py-2.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-hairline)] text-xs font-bold cursor-pointer"
-                    >
-                      Show more ({filteredVideos.length - visibleLimit} remaining)
-                    </button>
-                  )}
-                </>
-              )}
-            </div>
+            <VideoLibraryView
+              loading={loading}
+              isNativeAndroid={isNativeAndroid}
+              videoItems={videoItems}
+              filteredVideos={filteredVideos}
+              continueWatching={continueWatching}
+              thumbnails={thumbnails}
+              videoFolders={videoFolders}
+              pinnedFolders={pinnedFolders}
+              videoSection={videoSection}
+              onSelectVideoSection={setVideoSection}
+              selectedFolder={selectedFolder}
+              onSelectFolder={setSelectedFolder}
+              onTogglePinFolder={handleTogglePinFolder}
+              searchQuery={searchQuery}
+              debouncedQuery={debouncedVideoQuery}
+              onChangeSearchQuery={setSearchQuery}
+              videoMetaFilter={videoMetaFilter}
+              onChangeVideoMetaFilter={setVideoMetaFilter}
+              videoSort={videoSort}
+              onChangeVideoSort={setVideoSort}
+              videoViewMode={videoViewMode}
+              onChangeVideoViewMode={setVideoViewMode}
+              importProgress={importProgress}
+              onCancelScan={handleCancelScan}
+              onScanLibrary={() => void handleScanLibrary()}
+              onAddVideos={() => fileInputRef.current?.click()}
+              onPlayVideo={handleOpenLocalVideo}
+              onToggleFavorite={handleToggleFavorite}
+              onDeleteItem={(id) => void handleDeleteItem(id)}
+              onRequestThumbnail={handleRequestVideoThumbnail}
+              onResetFilters={() => {
+                setSearchQuery('');
+                setDebouncedVideoQuery('');
+                setVideoMetaFilter('all');
+                setVideoSection('all');
+                setSelectedFolder(null);
+              }}
+              activeVideoId={activeVideoId}
+            />
           )}
         </div>
       )}
@@ -1989,14 +2238,78 @@ export const MediaPlayerScreen: React.FC<MediaPlayerScreenProps> = ({
         </div>
       )}
 
-      {/* Full-Screen Immersive Video Player */}
-      {activeVideoItem && (
-        <ImmersiveVideoPlayer
-          item={activeVideoItem}
-          onClose={() => setActiveVideoId(null)}
-          onProgress={handleProgress}
-          onNext={openNextVideo}
-          onAttachMissingFile={handleAttachMissingFile}
+      {/* Full-Screen Immersive Video Player (Lazy-Loaded) */}
+      {(activeVideoItem || activeMoviePlayback) && (
+        <Suspense
+          fallback={
+            <div className="fixed inset-0 z-[1200] bg-black flex items-center justify-center">
+              <div className="w-10 h-10 rounded-full border-2 border-white/20 border-t-pink-400 animate-spin" />
+            </div>
+          }
+        >
+          {activeMoviePlayback ? (
+            <LazyImmersiveVideoPlayer
+              item={activeMoviePlayback.item}
+              thumbnailUrl={activeMoviePlayback.posterUrl}
+              streamUrlOverride={activeMoviePlayback.streamUrl}
+              externalSubtitleUrls={activeMoviePlayback.externalSubtitles}
+              attributionNotice={activeMoviePlayback.attributionNotice}
+              onClose={() => {
+                setActiveMoviePlayback(null);
+                setMovieProgressRefreshNonce((n) => n + 1);
+              }}
+              onProgress={(_itemId, posSec, durationSec) => {
+                if (durationSec <= 0) return;
+                const percent = Math.min(100, (posSec / durationSec) * 100);
+                void saveWatchProgress({
+                  movieId: activeMoviePlayback.movieId,
+                  providerId: activeMoviePlayback.providerId,
+                  streamId: activeMoviePlayback.streamId,
+                  title: activeMoviePlayback.title,
+                  posterUrl: activeMoviePlayback.posterUrl,
+                  year: activeMoviePlayback.year,
+                  language: activeMoviePlayback.language,
+                  positionSec: posSec,
+                  durationSec,
+                  percent,
+                  updatedAt: Date.now(),
+                  isOfflinePlayback: activeMoviePlayback.isOffline,
+                  downloadTaskId: activeMoviePlayback.downloadTaskId,
+                  movieSnapshot: activeMoviePlayback.movieSnapshot,
+                });
+              }}
+            />
+          ) : activeVideoItem ? (
+            <LazyImmersiveVideoPlayer
+              item={activeVideoItem}
+              thumbnailUrl={thumbnails[activeVideoItem.id]}
+              nextVideoTitle={nextFolderVideoItem?.title}
+              nextVideoFolder={nextFolderVideoItem?.folder}
+              nextVideoThumbnail={
+                nextFolderVideoItem ? thumbnails[nextFolderVideoItem.id] : undefined
+              }
+              onClose={() => setActiveVideoId(null)}
+              onProgress={handleProgress}
+              onNext={nextFolderVideoItem ? openNextVideo : undefined}
+              onPrev={prevFolderVideoItem ? openPrevVideo : undefined}
+              onAttachMissingFile={handleAttachMissingFile}
+            />
+          ) : null}
+        </Suspense>
+      )}
+
+      {/* Embedded Official YouTube IFrame Music Video Player */}
+      {activeMusicVideo && (
+        <MusicVideoPlayerModal
+          track={activeMusicVideo.track}
+          queue={activeMusicVideo.queue}
+          onSelectTrack={(nextTrack) =>
+            setActiveMusicVideo((prev) =>
+              prev ? { track: nextTrack, queue: prev.queue } : { track: nextTrack, queue: [nextTrack] }
+            )
+          }
+          onClose={() => setActiveMusicVideo(null)}
+          onPauseBackgroundMusic={onPauseStreamingMusic}
         />
       )}
 

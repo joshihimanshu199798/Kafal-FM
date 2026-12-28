@@ -367,11 +367,19 @@ function deriveCohesiveAlbumMetadata(track: Track): {
   const signature = ARTIST_SIGNATURE_ALBUMS[primaryLower];
 
   const rawAlbum = (track.album || track.albumTitle || '').trim();
+  const rawAlbumLower = rawAlbum.toLowerCase();
   const cleanTitleLower = (track.title || '').trim().toLowerCase();
+  const isExplicitNamedSingle =
+    Boolean(rawAlbum) &&
+    Boolean(cleanTitleLower) &&
+    rawAlbumLower.includes(cleanTitleLower) &&
+    /\bsingle\b/i.test(rawAlbum);
   const isGenericSingleTitle =
     !rawAlbum ||
-    rawAlbum.toLowerCase() === cleanTitleLower ||
-    /\b(single|official|audio|video|2025\s*single|2026\s*single|misfit\s*sessions)\b/i.test(rawAlbum);
+    (!isExplicitNamedSingle &&
+      (rawAlbumLower === cleanTitleLower ||
+        /\b(official|audio|video|2025\s*single|2026\s*single|misfit\s*sessions)\b/i.test(rawAlbum) ||
+        /^single$/i.test(rawAlbum)));
 
   let album = rawAlbum;
   let albumType: 'Album' | 'EP' | 'Single' = track.albumType || 'Single';
@@ -380,10 +388,13 @@ function deriveCohesiveAlbumMetadata(track: Track): {
     if (TALWIINDER_MISFIT_TITLES.has(cleanTitleLower)) {
       album = 'Misfit';
       albumType = 'Album';
-    } else if (isGenericSingleTitle || rawAlbum.toLowerCase() === 'misfit') {
+    } else if (isGenericSingleTitle || rawAlbumLower === 'misfit') {
       album = 'Late Night Sessions (Essentials)';
       albumType = 'Album';
     }
+  } else if (isExplicitNamedSingle) {
+    album = rawAlbum;
+    albumType = 'Single';
   } else if (signature && (isGenericSingleTitle || rawAlbum.length < 3)) {
     album = signature.album;
     albumType = signature.albumType;
@@ -391,7 +402,7 @@ function deriveCohesiveAlbumMetadata(track: Track): {
     album = rawAlbum;
     albumType = track.albumType || (signature ? signature.albumType : 'Album');
   } else {
-    album = rawAlbum || `${track.title} (Single)`;
+    album = rawAlbum || `${track.title} - Single`;
     albumType = track.albumType || 'Single';
   }
 

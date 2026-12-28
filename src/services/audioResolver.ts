@@ -2,6 +2,51 @@ import { Track } from '../data/tracks';
 import { getTrackLanguageLabel } from '../data/multiLanguageCatalog';
 import { parseTrackEntities } from '../utils/trackMetadataParser';
 import { resolveArchiveDirectMp3Url } from './audioSourceEngine';
+import type { AudioFailureTier } from '../utils/playbackIssuesStore';
+import {
+  decodeHtmlEntitiesSafe,
+  normalizeTrackMatchText,
+  scoreTrackCandidate,
+  verifyCachedMatch,
+} from '../utils/trackMatchScorer';
+
+export interface AudioResolutionDiagnostics {
+  trackId: string;
+  failedTiers: AudioFailureTier[];
+  reason: string;
+  updatedAt: number;
+}
+
+const resolutionDiagnosticsByTrackId = new Map<string, AudioResolutionDiagnostics>();
+
+export function recordAudioTierFailure(
+  trackId: string,
+  tier: AudioFailureTier,
+  reason?: string
+): void {
+  if (!trackId) return;
+  const existing = resolutionDiagnosticsByTrackId.get(trackId);
+  const failedTiers = Array.from(
+    new Set<AudioFailureTier>([...(existing?.failedTiers || []), tier])
+  );
+  resolutionDiagnosticsByTrackId.set(trackId, {
+    trackId,
+    failedTiers,
+    reason: reason || existing?.reason || `${tier} lookup failed`,
+    updatedAt: Date.now(),
+  });
+}
+
+export function clearAudioResolutionDiagnostics(trackId: string): void {
+  if (!trackId) return;
+  resolutionDiagnosticsByTrackId.delete(trackId);
+}
+
+export function getLastAudioResolutionDiagnostics(
+  trackId: string
+): AudioResolutionDiagnostics | null {
+  return resolutionDiagnosticsByTrackId.get(trackId) || null;
+}
 
 export type ResolvedStreamSource =
   | 'jiosaavn'
@@ -19,21 +64,39 @@ export interface ResolvedAudioStreamResult {
   title?: string;
   artist?: string;
   durationSeconds?: number;
+  matchedTitle?: string;
+  matchedArtist?: string;
+  score?: number;
+  timestamp?: number;
+  manualLock?: boolean;
 }
 
 export interface CachedStreamEntry extends ResolvedAudioStreamResult {
   cachedAt: number;
+  timestamp?: number;
+  matchedTitle?: string;
+  matchedArtist?: string;
+  score?: number;
+  manualLock?: boolean;
+}
+
+export interface VerifiedAudioCandidate extends ResolvedAudioStreamResult {
+  id: string;
+  score: number;
+  matchedTitle: string;
+  matchedArtist: string;
 }
 
 const STREAM_CACHE_KEY = 'kafal_stream_cache_v1';
 const CACHE_MAX_ENTRIES = 250;
 const JIOSAAVN_CACHE_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
 const AUDIUS_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
-const TIER1_BUDGET_MS = 3500;
+const TIER1_BUDGET_MS = 5500;
 const TIER2_TIMEOUT_MS = 4500;
 const AUDIUS_APP_NAME = 'KafalFM';
 
 const JIOSAAVN_SEARCH_MIRRORS: Array<(query: string) => string> = [
+  (q) => `/api/jiosaavn-search?query=${encodeURIComponent(q)}&limit=8`,
   (q) =>
     `https://jiosaavn-api-privatecvc2.vercel.app/search/songs?query=${encodeURIComponent(q)}&limit=10`,
   (q) =>
@@ -46,49 +109,11 @@ const inFlightResolutions = new Map<
 >();
 
 function decodeHtmlEntities(input: string): string {
-  return input
-    .replace(/&quot;/g, '"')
-    .replace(/&#039;|&apos;/g, "'")
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&#(\d+);/g, (_m, dec) => String.fromCharCode(Number(dec) || 32))
-    .trim();
+  return decodeHtmlEntitiesSafe(input);
 }
 
 function normalizeMatchText(input: string): string {
-  return decodeHtmlEntities(input || '')
-    .toLowerCase()
-    .replace(/\([^)]*\)|\[[^\]]*\]/g, ' ')
-    .replace(/[^a-z0-9\u0900-\u097f\u0a00-\u0a7f\s]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-function tokenize(input: string): string[] {
-  return normalizeMatchText(input)
-    .split(' ')
-    .filter((w) => w.length >= 2);
-}
-
-function tokenOverlapScore(a: string, b: string): number {
-  const normA = normalizeMatchText(a);
-  const normB = normalizeMatchText(b);
-  if (!normA || !normB) return 0;
-  if (normA === normB) return 1;
-  if (normA.includes(normB) || normB.includes(normA)) {
-    const ratio =
-      Math.min(normA.length, normB.length) / Math.max(normA.length, normB.length);
-    return Math.max(0.75, ratio);
-  }
-  const tokensA = tokenize(normA);
-  const tokensB = new Set(tokenize(normB));
-  if (tokensA.length === 0 || tokensB.size === 0) return 0;
-  let hits = 0;
-  for (const t of tokensA) {
-    if (tokensB.has(t)) hits += 1;
-  }
-  return hits / Math.max(tokensA.length, tokensB.size);
+  return normalizeTrackMatchText(input);
 }
 
 function toSafeHttpsUrl(value?: string | null): string {
@@ -133,7 +158,9 @@ export function supportsCorsAudioStream(streamUrl: string | null | undefined): b
       host.endsWith('.archive.org') ||
       host === 'audius.co' ||
       host.endsWith('.audius.co') ||
-      host.includes('audius')
+      host.includes('audius') ||
+      host === 'aac.saavncdn.com' ||
+      host.endsWith('.saavncdn.com')
     );
   } catch {
     return false;
@@ -187,14 +214,72 @@ function writeStreamCacheEntry(
 
 export function getCachedResolvedStream(track: Track): CachedStreamEntry | null {
   const key = buildStreamCacheKey(track);
-  const entry = readStreamCacheMap()[key];
+  const map = readStreamCacheMap();
+  const entry = map[key];
   if (!entry || !entry.streamUrl) return null;
-  const ttl =
-    entry.source === 'audius' ? AUDIUS_CACHE_TTL_MS : JIOSAAVN_CACHE_TTL_MS;
-  if (Date.now() - (entry.cachedAt || 0) > ttl) {
+
+  const savedAt = entry.timestamp || entry.cachedAt || 0;
+  const ttl = entry.manualLock
+    ? 90 * 24 * 60 * 60 * 1000
+    : entry.source === 'audius'
+      ? AUDIUS_CACHE_TTL_MS
+      : JIOSAAVN_CACHE_TTL_MS;
+
+  if (Date.now() - savedAt > ttl) {
+    invalidateCachedResolvedStream(track);
     return null;
   }
+
+  // Self-healing verification: delete stale wrong cached entries automatically
+  if (!entry.manualLock) {
+    const parsed = parseTrackEntities(track);
+    const matchedTitle = entry.matchedTitle || entry.title || '';
+    const matchedArtist = entry.matchedArtist || entry.artist || '';
+    const isStillValid = verifyCachedMatch(
+      {
+        title: parsed.cleanTitle || track.title,
+        artist: parsed.primaryArtist || track.artist,
+        durationSeconds: track.durationSeconds,
+      },
+      {
+        matchedTitle,
+        matchedArtist,
+        durationSeconds: entry.durationSeconds,
+      }
+    );
+    if (!isStillValid) {
+      invalidateCachedResolvedStream(track);
+      return null;
+    }
+  }
+
   return entry;
+}
+
+/**
+ * Locks a user-selected exact audio version into kafal_stream_cache_v1.
+ */
+export function lockManualAudioCandidate(
+  track: Track,
+  candidate: ResolvedAudioStreamResult
+): ResolvedAudioStreamResult {
+  const now = Date.now();
+  const locked: ResolvedAudioStreamResult = {
+    ...candidate,
+    matchedTitle: candidate.matchedTitle || candidate.title || track.title,
+    matchedArtist: candidate.matchedArtist || candidate.artist || track.artist,
+    score: candidate.score ?? 1,
+    timestamp: now,
+    manualLock: true,
+  };
+  const key = buildStreamCacheKey(track);
+  writeStreamCacheEntry(key, {
+    ...locked,
+    cachedAt: now,
+    timestamp: now,
+    manualLock: true,
+  });
+  return locked;
 }
 
 export function invalidateCachedResolvedStream(track: Track): void {
@@ -288,37 +373,38 @@ function scoreSaavnCandidate(
   song: RawSaavnSongResult,
   targetTitle: string,
   targetArtist: string,
-  targetLang: string
-): number {
+  targetLang: string,
+  targetDurationSeconds?: number
+): { accepted: boolean; score: number; titleScore: number; artistScore: number } {
   const candTitle = decodeHtmlEntities(song.name || song.title || '');
   const candArtist = extractSaavnArtistNames(song);
-  const titleScore = tokenOverlapScore(targetTitle, candTitle);
-  const artistScore = targetArtist
-    ? tokenOverlapScore(targetArtist, candArtist)
-    : 0.4;
+  const dur = Number(song.duration || 0);
 
-  let score = titleScore * 0.65 + artistScore * 0.35;
-
-  // Penalize covers, karaoke, slowed/reverb, instrumentals unless explicitly requested
-  const normTarget = normalizeMatchText(targetTitle);
-  const normCand = normalizeMatchText(`${song.name || ''} ${song.title || ''}`);
-  const noisyMods = [
-    'karaoke',
-    'instrumental',
-    'slowed',
-    'reverb',
-    'lofi',
-    'ringtone',
-    'cover',
-    'mashup',
-  ];
-  for (const mod of noisyMods) {
-    if (normCand.includes(mod) && !normTarget.includes(mod)) {
-      score -= 0.28;
+  const breakdown = scoreTrackCandidate(
+    {
+      title: targetTitle,
+      artist: targetArtist,
+      durationSeconds: targetDurationSeconds,
+    },
+    {
+      title: candTitle,
+      artist: candArtist,
+      durationSeconds: Number.isFinite(dur) && dur > 0 ? dur : undefined,
+      language: song.language,
     }
+  );
+
+  if (!breakdown.accepted) {
+    return {
+      accepted: false,
+      score: breakdown.score,
+      titleScore: breakdown.titleScore,
+      artistScore: breakdown.artistScore,
+    };
   }
 
-  // Slight regional language boost
+  let score = breakdown.score;
+  // Subtle regional language boost ONLY after strict title+artist+duration gates pass
   const songLang = String(song.language || '').toLowerCase();
   const targetLangLow = targetLang.toLowerCase();
   if (
@@ -329,15 +415,15 @@ function scoreSaavnCandidate(
       (/garhwali|kumaoni|jaunsari|uttarakhand/.test(targetLangLow) &&
         /garhwali|kumaoni|pahadi|hindi/.test(songLang)))
   ) {
-    score += 0.1;
+    score = Math.min(1, Number((score + 0.04).toFixed(3)));
   }
 
-  const dur = Number(song.duration || 0);
-  if (dur > 0 && dur < 45) {
-    score -= 0.25;
-  }
-
-  return score;
+  return {
+    accepted: true,
+    score,
+    titleScore: breakdown.titleScore,
+    artistScore: breakdown.artistScore,
+  };
 }
 
 async function fetchJsonWithTimeout<T>(
@@ -357,13 +443,15 @@ async function fetchJsonWithTimeout<T>(
   }
 }
 
-async function resolveFromJioSaavnTier1(
+async function searchSaavnCandidates(
   cleanTitle: string,
   primaryArtist: string,
   langLabel: string,
   preferredQuality: '96kbps' | '192kbps' | '320kbps',
-  forceQueryTitle?: string
-): Promise<ResolvedAudioStreamResult | null> {
+  targetDurationSeconds?: number,
+  forceQueryTitle?: string,
+  limit = 5
+): Promise<VerifiedAudioCandidate[]> {
   const startedAt = Date.now();
   const primaryQuery = forceQueryTitle
     ? forceQueryTitle
@@ -374,17 +462,20 @@ async function resolveFromJioSaavnTier1(
       ? [primaryQuery, titleOnlyQuery]
       : [primaryQuery || titleOnlyQuery];
 
+  const collected: VerifiedAudioCandidate[] = [];
+  const seenUrls = new Set<string>();
+
   for (const query of queries) {
     if (!query) continue;
     for (const buildUrl of JIOSAAVN_SEARCH_MIRRORS) {
       const elapsed = Date.now() - startedAt;
       const remainingBudget = TIER1_BUDGET_MS - elapsed;
-      if (remainingBudget <= 250) return null;
+      if (remainingBudget <= 250) break;
 
       const json = await fetchJsonWithTimeout<{
         data?: { results?: RawSaavnSongResult[] };
         results?: RawSaavnSongResult[];
-      }>(buildUrl(query), Math.min(2600, remainingBudget));
+      }>(buildUrl(query), Math.min(4800, remainingBudget));
 
       const results = Array.isArray(json?.data?.results)
         ? json.data.results
@@ -392,57 +483,73 @@ async function resolveFromJioSaavnTier1(
           ? json.results
           : null;
 
-      if (!results) {
-        // Mirror unreachable/failed -> try next mirror
-        continue;
-      }
-
-      if (results.length === 0) {
-        // Working mirror returned 0 songs for this query -> break to fallback query or Tier 2
-        break;
-      }
-
-      let bestResult: RawSaavnSongResult | null = null;
-      let bestScore = -1;
+      if (!results) continue;
+      if (results.length === 0) break;
 
       for (const item of results) {
         const dl = pickBestSaavnDownloadUrl(item.downloadUrl, preferredQuality);
-        if (!dl) continue;
-        const s = scoreSaavnCandidate(item, cleanTitle, primaryArtist, langLabel);
-        if (s > bestScore) {
-          bestScore = s;
-          bestResult = item;
-        }
+        if (!dl || seenUrls.has(dl.url)) continue;
+        const evalRes = scoreSaavnCandidate(
+          item,
+          cleanTitle,
+          primaryArtist,
+          langLabel,
+          targetDurationSeconds
+        );
+        if (!evalRes.accepted) continue;
+        seenUrls.add(dl.url);
+        const artworkUrl = pickBestSaavnArtwork(item.image);
+        const durationNum = Number(item.duration || 0);
+        const matchedTitle = decodeHtmlEntities(item.name || item.title || cleanTitle);
+        const matchedArtist = extractSaavnArtistNames(item) || primaryArtist;
+        collected.push({
+          id: `saavn:${item.id || dl.url}`,
+          streamUrl: dl.url,
+          source: 'jiosaavn',
+          quality: dl.quality || preferredQuality,
+          artworkUrl: artworkUrl || undefined,
+          title: matchedTitle,
+          artist: matchedArtist,
+          matchedTitle,
+          matchedArtist,
+          score: evalRes.score,
+          timestamp: Date.now(),
+          durationSeconds:
+            Number.isFinite(durationNum) && durationNum > 0
+              ? Math.round(durationNum)
+              : undefined,
+        });
       }
 
-      // Require decent confidence so unrelated hits don't masquerade as the song
-      const minThreshold = query === titleOnlyQuery && primaryArtist ? 0.42 : 0.28;
-      if (bestResult && bestScore >= minThreshold) {
-        const dl = pickBestSaavnDownloadUrl(bestResult.downloadUrl, preferredQuality);
-        if (dl) {
-          const artworkUrl = pickBestSaavnArtwork(bestResult.image);
-          const durationNum = Number(bestResult.duration || 0);
-          return {
-            streamUrl: dl.url,
-            source: 'jiosaavn',
-            quality: dl.quality || preferredQuality,
-            artworkUrl: artworkUrl || undefined,
-            title: decodeHtmlEntities(bestResult.name || bestResult.title || cleanTitle),
-            artist: extractSaavnArtistNames(bestResult) || primaryArtist,
-            durationSeconds:
-              Number.isFinite(durationNum) && durationNum > 0
-                ? Math.round(durationNum)
-                : undefined,
-          };
-        }
-      }
-
-      // Mirror responded cleanly; no need to hammer remaining mirrors for the same query
+      // Mirror responded cleanly; stop trying redundant mirrors for this query
+      break;
+    }
+    if (collected.length > 0 && collected[0].score >= 0.85) {
       break;
     }
   }
 
-  return null;
+  return collected.sort((a, b) => b.score - a.score).slice(0, limit);
+}
+
+async function resolveFromJioSaavnTier1(
+  cleanTitle: string,
+  primaryArtist: string,
+  langLabel: string,
+  preferredQuality: '96kbps' | '192kbps' | '320kbps',
+  targetDurationSeconds?: number,
+  forceQueryTitle?: string
+): Promise<ResolvedAudioStreamResult | null> {
+  const matches = await searchSaavnCandidates(
+    cleanTitle,
+    primaryArtist,
+    langLabel,
+    preferredQuality,
+    targetDurationSeconds,
+    forceQueryTitle,
+    1
+  );
+  return matches[0] || null;
 }
 
 interface RawAudiusTrack {
@@ -460,11 +567,13 @@ interface RawAudiusTrack {
   };
 }
 
-async function resolveFromAudiusTier2(
+async function searchAudiusCandidates(
   cleanTitle: string,
   primaryArtist: string,
-  forceQueryTitle?: string
-): Promise<ResolvedAudioStreamResult | null> {
+  targetDurationSeconds?: number,
+  forceQueryTitle?: string,
+  limit = 5
+): Promise<VerifiedAudioCandidate[]> {
   const primaryQuery = forceQueryTitle
     ? forceQueryTitle
     : [cleanTitle, primaryArtist].filter(Boolean).join(' ').trim();
@@ -473,6 +582,9 @@ async function resolveFromAudiusTier2(
     primaryQuery && titleOnlyQuery && primaryQuery !== titleOnlyQuery
       ? [primaryQuery, titleOnlyQuery]
       : [primaryQuery || titleOnlyQuery];
+
+  const collected: VerifiedAudioCandidate[] = [];
+  const seenIds = new Set<string>();
 
   for (const q of queries) {
     if (!q) continue;
@@ -484,46 +596,118 @@ async function resolveFromAudiusTier2(
     const tracks = Array.isArray(json?.data) ? json.data : [];
     if (tracks.length === 0) continue;
 
-    let best: RawAudiusTrack | null = null;
-    let bestScore = -1;
-
     for (const item of tracks) {
-      if (!item?.id || !item?.title) continue;
-      if (typeof item.duration === 'number' && item.duration > 0 && item.duration < 30) {
-        continue;
-      }
+      if (!item?.id || !item?.title || seenIds.has(item.id)) continue;
       const candArtist = item.user?.name || item.user?.handle || '';
-      const tScore = tokenOverlapScore(cleanTitle, item.title);
-      const aScore = primaryArtist ? tokenOverlapScore(primaryArtist, candArtist) : 0.35;
-      const combined = tScore * 0.7 + aScore * 0.3;
-      if (combined > bestScore) {
-        bestScore = combined;
-        best = item;
-      }
-    }
-
-    if (best?.id && bestScore >= 0.35) {
-      const artworkUrl = toSafeHttpsUrl(
-        best.artwork?.['480x480'] ||
-          best.artwork?.['1000x1000'] ||
-          best.artwork?.['150x150']
+      const breakdown = scoreTrackCandidate(
+        {
+          title: cleanTitle,
+          artist: primaryArtist,
+          durationSeconds: targetDurationSeconds,
+        },
+        {
+          title: item.title,
+          artist: candArtist,
+          durationSeconds:
+            typeof item.duration === 'number' && item.duration > 0
+              ? item.duration
+              : undefined,
+        }
       );
-      return {
-        streamUrl: `https://api.audius.co/v1/tracks/${encodeURIComponent(best.id)}/stream?app_name=${AUDIUS_APP_NAME}`,
+      if (!breakdown.accepted) continue;
+      seenIds.add(item.id);
+      const artworkUrl = toSafeHttpsUrl(
+        item.artwork?.['480x480'] ||
+          item.artwork?.['1000x1000'] ||
+          item.artwork?.['150x150']
+      );
+      collected.push({
+        id: `audius:${item.id}`,
+        streamUrl: `https://api.audius.co/v1/tracks/${encodeURIComponent(item.id)}/stream?app_name=${AUDIUS_APP_NAME}`,
         source: 'audius',
         quality: 'stream',
         artworkUrl: artworkUrl || undefined,
-        title: best.title,
-        artist: best.user?.name || best.user?.handle || primaryArtist,
+        title: item.title,
+        artist: candArtist || primaryArtist,
+        matchedTitle: item.title,
+        matchedArtist: candArtist || primaryArtist,
+        score: breakdown.score,
+        timestamp: Date.now(),
         durationSeconds:
-          typeof best.duration === 'number' && best.duration > 0
-            ? Math.round(best.duration)
+          typeof item.duration === 'number' && item.duration > 0
+            ? Math.round(item.duration)
             : undefined,
-      };
+      });
     }
+
+    if (collected.length > 0 && collected[0].score >= 0.85) break;
   }
 
-  return null;
+  return collected.sort((a, b) => b.score - a.score).slice(0, limit);
+}
+
+async function resolveFromAudiusTier2(
+  cleanTitle: string,
+  primaryArtist: string,
+  targetDurationSeconds?: number,
+  forceQueryTitle?: string
+): Promise<ResolvedAudioStreamResult | null> {
+  const matches = await searchAudiusCandidates(
+    cleanTitle,
+    primaryArtist,
+    targetDurationSeconds,
+    forceQueryTitle,
+    1
+  );
+  return matches[0] || null;
+}
+
+/**
+ * Searches verified HTML5 <audio> candidates across JioSaavn and Audius
+ * for the "Wrong Song? Pick Version" sheet. Zero unverified results returned.
+ */
+export async function searchVerifiedAudioCandidates(
+  track: Track,
+  preferredQuality: '96kbps' | '192kbps' | '320kbps' = '320kbps',
+  limit = 5
+): Promise<VerifiedAudioCandidate[]> {
+  const parsed = parseTrackEntities(track);
+  const cleanTitle = decodeHtmlEntities(parsed.cleanTitle || track.title);
+  const primaryArtist = decodeHtmlEntities(parsed.primaryArtist || track.artist || '');
+  const langLabel = getTrackLanguageLabel(track) || track.language || '';
+
+  const [saavnRes, audiusRes] = await Promise.allSettled([
+    searchSaavnCandidates(
+      cleanTitle,
+      primaryArtist,
+      langLabel,
+      preferredQuality,
+      track.durationSeconds,
+      undefined,
+      limit
+    ),
+    searchAudiusCandidates(
+      cleanTitle,
+      primaryArtist,
+      track.durationSeconds,
+      undefined,
+      limit
+    ),
+  ]);
+
+  const combined = [
+    ...(saavnRes.status === 'fulfilled' ? saavnRes.value : []),
+    ...(audiusRes.status === 'fulfilled' ? audiusRes.value : []),
+  ];
+
+  return combined
+    .sort((a, b) => {
+      // Slight preference for JioSaavn HTML5 audio when scores are nearly tied
+      const bonusA = a.source === 'jiosaavn' ? 0.03 : 0;
+      const bonusB = b.source === 'jiosaavn' ? 0.03 : 0;
+      return b.score + bonusB - (a.score + bonusA);
+    })
+    .slice(0, limit);
 }
 
 /**
@@ -618,35 +802,55 @@ export async function resolveTrackAudioStream(
     );
     const langLabel = getTrackLanguageLabel(track) || track.language || '';
 
-    // Tier 1: Keyless JioSaavn Mirrors (Indian & Regional full tracks + fallback within 3.5s)
+    clearAudioResolutionDiagnostics(track.id);
+
+    // Tier 1: Keyless JioSaavn Mirrors (Indian & Regional full tracks + strict multi-signal verification)
     const tier1 = await resolveFromJioSaavnTier1(
       cleanTitle,
       primaryArtist,
       langLabel,
       preferredQuality,
+      track.durationSeconds,
       options?.forceQueryTitle
     );
     if (tier1) {
+      clearAudioResolutionDiagnostics(track.id);
+      const now = Date.now();
       writeStreamCacheEntry(cacheKey, {
         ...tier1,
-        cachedAt: Date.now(),
+        cachedAt: now,
+        timestamp: now,
       });
       return tier1;
     }
+    recordAudioTierFailure(
+      track.id,
+      'jiosaavn',
+      `JioSaavn returned no strict verified match for "${cleanTitle}" by "${primaryArtist}"`
+    );
 
-    // Tier 2: Keyless Audius REST API (Global / Indie full tracks)
+    // Tier 2: Keyless Audius REST API (strict title + artist + duration match required)
     const tier2 = await resolveFromAudiusTier2(
       cleanTitle,
       primaryArtist,
+      track.durationSeconds,
       options?.forceQueryTitle
     );
     if (tier2) {
+      clearAudioResolutionDiagnostics(track.id);
+      const now = Date.now();
       writeStreamCacheEntry(cacheKey, {
         ...tier2,
-        cachedAt: Date.now(),
+        cachedAt: now,
+        timestamp: now,
       });
       return tier2;
     }
+    recordAudioTierFailure(
+      track.id,
+      'audius',
+      `Audius returned no strict verified match for "${cleanTitle}" by "${primaryArtist}"`
+    );
 
     // Last-resort preview URL if both full-track endpoints returned no match
     const previewSafe = toSafeHttpsUrl(track.previewUrl);
@@ -661,6 +865,11 @@ export async function resolveTrackAudioStream(
         durationSeconds: track.durationSeconds,
       };
     }
+    recordAudioTierFailure(
+      track.id,
+      'preview',
+      'No previewUrl fallback available on track'
+    );
 
     return null;
   })().finally(() => {

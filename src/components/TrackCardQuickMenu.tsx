@@ -1,11 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ListEnd, ListPlus, MoreVertical, Radio } from 'lucide-react';
+import { ListEnd, ListPlus, MoreVertical, Radio, Sparkles } from 'lucide-react';
 
 interface TrackCardQuickMenuProps {
   trackTitle: string;
   onPlayNext?: (e: React.MouseEvent) => void;
   onAddToQueue?: (e: React.MouseEvent) => void;
   onStartArtistRadio?: (e: React.MouseEvent) => void;
+  onMoreLikeSong?: (e: React.MouseEvent) => void;
+  onPickVersion?: (e: React.MouseEvent) => void;
 }
 
 export const TrackCardQuickMenu: React.FC<TrackCardQuickMenuProps> = ({
@@ -13,6 +15,8 @@ export const TrackCardQuickMenu: React.FC<TrackCardQuickMenuProps> = ({
   onPlayNext,
   onAddToQueue,
   onStartArtistRadio,
+  onMoreLikeSong,
+  onPickVersion,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -38,7 +42,7 @@ export const TrackCardQuickMenu: React.FC<TrackCardQuickMenuProps> = ({
     };
   }, [isOpen]);
 
-  if (!onPlayNext && !onAddToQueue && !onStartArtistRadio) {
+  if (!onPlayNext && !onAddToQueue && !onStartArtistRadio && !onMoreLikeSong && !onPickVersion) {
     return null;
   }
 
@@ -98,6 +102,21 @@ export const TrackCardQuickMenu: React.FC<TrackCardQuickMenuProps> = ({
               <span>Add to Queue</span>
             </button>
           )}
+          {onMoreLikeSong && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={(e) => {
+                e.stopPropagation();
+                onMoreLikeSong(e);
+                setIsOpen(false);
+              }}
+              className="w-full px-2.5 py-2 rounded-lg text-left text-[11.5px] font-semibold kafal-text-primary hover:bg-[var(--bg-elevated)] flex items-center gap-2 cursor-pointer"
+            >
+              <Sparkles className="w-3.5 h-3.5 kafal-accent-text shrink-0" />
+              <span className="truncate">More like this song</span>
+            </button>
+          )}
           {onStartArtistRadio && (
             <button
               type="button"
@@ -111,6 +130,21 @@ export const TrackCardQuickMenu: React.FC<TrackCardQuickMenuProps> = ({
             >
               <Radio className="w-3.5 h-3.5 shrink-0" />
               <span>Start Artist Radio</span>
+            </button>
+          )}
+          {onPickVersion && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={(e) => {
+                e.stopPropagation();
+                onPickVersion(e);
+                setIsOpen(false);
+              }}
+              className="w-full px-2.5 py-2 rounded-lg text-left text-[11.5px] font-semibold text-[#FF3B5C] hover:bg-[#FF3B5C]/12 flex items-center gap-2 cursor-pointer"
+            >
+              <Sparkles className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">Wrong Song? Pick Version</span>
             </button>
           )}
         </div>

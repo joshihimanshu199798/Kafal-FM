@@ -159,7 +159,7 @@ function pickMixTracks(
   const picked: Track[] = [];
   const localKeys = new Set<string>();
 
-  // Pass 1: Strictly unused tracks across Explore
+  // Pass 1: Strictly unused tracks across ALL playlists — never recycle songs from another playlist
   for (const t of dedupedCandidates) {
     if (picked.length >= targetCount) break;
     if (isTrackUsed(t, usedTrackKeys) || isTrackUsed(t, localKeys)) continue;
@@ -167,19 +167,13 @@ function pickMixTracks(
     markTrackUsed(t, localKeys);
   }
 
-  // Pass 2: Only if this mix has fewer than `minCount` tracks AND more language-locked
-  // candidates exist in the same strict pool, top up within the same language pool.
+  // Do NOT spawn redundant/duplicate playlists if fewer than minCount unused songs remain
   if (picked.length < minCount) {
-    for (const t of dedupedCandidates) {
-      if (picked.length >= Math.min(targetCount, Math.max(minCount, 6))) break;
-      if (isTrackUsed(t, localKeys)) continue;
-      picked.push(t);
-      markTrackUsed(t, localKeys);
-    }
+    return [];
   }
 
-  // Mark the leading tracks as used so adjacent mix cards never open with identical songs
-  for (const t of picked.slice(0, 4)) {
+  // Mark EVERY picked song as used so no song appears inside multiple generated playlists
+  for (const t of picked) {
     markTrackUsed(t, usedTrackKeys);
   }
 

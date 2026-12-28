@@ -19,7 +19,9 @@ import {
 } from './musicDnaEnricher';
 import { parseTrackEntities } from './trackMetadataParser';
 import { sanitizeImageUrl } from './artworkFallback';
+import { getInstantArtwork } from './instantArtworkResolver';
 import { canUseSameOriginApi } from './capacitorRuntime';
+import { verifyStrictAlbumCandidate } from './albumMatchVerification';
 import {
   isCompilationOrBannerRelease,
   upgradeToHighResSquareUrl,
@@ -27,9 +29,9 @@ import {
 
 export const SAVED_ALBUMS_STORAGE_KEY = 'kafal_saved_album_ids_v1';
 export const CUSTOM_ALBUMS_STORAGE_KEY = 'kafal_custom_albums_v1';
-export const ITUNES_ALBUM_CACHE_KEY = 'kafal_itunes_album_meta_v2';
-export const ITUNES_ALBUM_TRACKS_CACHE_KEY = 'kafal_itunes_album_tracks_v10';
-const ITUNES_CACHE_TTL_MS = 14 * 24 * 60 * 60 * 1000;
+export const ITUNES_ALBUM_CACHE_KEY = 'kafal_itunes_album_meta_v3';
+export const ITUNES_ALBUM_TRACKS_CACHE_KEY = 'kafal_itunes_album_tracks_v11';
+const ITUNES_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 export interface CatalogAlbum {
   id: string;
@@ -124,6 +126,14 @@ function normalizeMatchText(raw: string): string {
     .replace(/\b(feat\.?|ft\.?|official|audio|video|remix|version|deluxe|essentials)\b/g, ' ')
     .replace(/[^a-z0-9]+/g, ' ')
     .trim();
+}
+
+function normalizeAlbumBaseTitle(raw: string): string {
+  return normalizeMatchText(
+    (raw || '')
+      .replace(/\s*[-–—]\s*(single|ep|mini[\s-]?album|deluxe|extended|edition|remastered|soundtrack|ost)\b.*$/i, '')
+      .replace(/\b(single|ep|original motion picture soundtrack|motion picture soundtrack|soundtrack|ost|edition|remastered)\b/gi, ' ')
+  );
 }
 
 function getPrimaryArtistDisplay(track: Track): string {
@@ -479,7 +489,7 @@ function materializeCanonicalAlbum(
       label: seed.label,
       moods: item.moods || seed.defaultMoods,
       energy: item.energy || 'medium',
-      thumbnailUrl: cachedHighResCover || sanitizeImageUrl(donor?.thumbnailUrl) || sanitizeImageUrl(bestArtistTrack?.thumbnailUrl),
+      thumbnailUrl: cachedHighResCover || undefined,
       youtubeId: seed.coverYoutubeId || donor?.youtubeId || bestArtistTrack?.youtubeId || '',
       audioUrl: donor?.audioUrl,
       culturalNote: seed.description,
@@ -505,7 +515,16 @@ function materializeCanonicalAlbum(
     languageId: seed.languageId,
     albumType: seed.albumType,
     releaseYear: seed.releaseYear,
-    coverUrl: cachedHighResCover || sanitizeImageUrl(leadWithCover?.thumbnailUrl),
+    coverUrl:
+      cachedHighResCover ||
+      getInstantArtwork(
+        leadWithCover || {
+          id: seed.id,
+          title: seed.title,
+          artist: seed.artist,
+          coverYoutubeId: seed.coverYoutubeId,
+        }
+      ),
     coverYoutubeId: seed.coverYoutubeId || leadWithCover?.youtubeId,
     tracks: resolvedTracks,
     totalDurationSeconds,
@@ -646,15 +665,27 @@ export function buildGroupedAlbumsFromTracks(params: {
   // 0. Materialize canonical 10–15 track albums strictly for selectedLanguages
   const canonicalAlbums: CatalogAlbum[] = [];
   const canonicalKeySet = new Set<string>();
+  const canonicalTrackKeySet = new Set<string>();
   const artistAlbumsMap = new Map<string, CatalogAlbum[]>();
 
   for (const seed of CANONICAL_FULL_ALBUMS) {
     if (!matchesSelectedLanguageId(seed.languageId, activeLangSet)) continue;
     const materialized = materializeCanonicalAlbum(seed, strictTracks, cachedItunesCovers);
     canonicalAlbums.push(materialized);
-    canonicalKeySet.add(
-      `${normalizeMatchText(seed.title)}::${normalizeMatchText(seed.artist)}`
-    );
+    const seedArtistNorm = normalizeMatchText(seed.artist);
+    const seedTitleNorm = normalizeAlbumBaseTitle(seed.title);
+    canonicalKeySet.add(`${seedTitleNorm}::${seedArtistNorm}`);
+    // Record every track inside this full album so it never spawns a duplicate 1-track "- Single" stub
+    for (const ct of materialized.tracks) {
+      const ctTitle = normalizeMatchText(ct.title);
+      if (ctTitle) {
+        canonicalTrackKeySet.add(`${ctTitle}::${seedArtistNorm}`);
+        const ctArtist = normalizeMatchText(getPrimaryArtistDisplay(ct));
+        if (ctArtist) canonicalTrackKeySet.add(`${ctTitle}::${ctArtist}`);
+      }
+      if (ct.id) canonicalTrackKeySet.add(`id:${ct.id.toLowerCase()}`);
+      if (ct.youtubeId) canonicalTrackKeySet.add(`yt:${ct.youtubeId.trim().toLowerCase()}`);
+    }
 
     const artistKey = seed.artist.trim().toLowerCase();
     const existingList = artistAlbumsMap.get(artistKey) || [];
@@ -662,7 +693,7 @@ export function buildGroupedAlbumsFromTracks(params: {
     artistAlbumsMap.set(artistKey, existingList);
   }
 
-  // 1. Group remaining catalog tracks by normalized (album + primary artist),
+  // 1. Group remaining catalog tracks by normalized (base album title + primary artist),
   //    skipping duplicates already superseded by a full 10–15 track canonical album
   const groupedMap = new Map<
     string,
@@ -677,20 +708,45 @@ export function buildGroupedAlbumsFromTracks(params: {
   >();
 
   for (const track of strictTracks) {
-    const albumName = (track.album || track.albumTitle || track.title).trim();
+    const rawAlbumName = (track.album || track.albumTitle || track.title).trim();
+    const baseAlbumTitle = normalizeAlbumBaseTitle(rawAlbumName) || normalizeMatchText(rawAlbumName);
     const artistName = getPrimaryArtistDisplay(track);
-    const normPair = `${normalizeMatchText(albumName)}::${normalizeMatchText(artistName)}`;
-    if (canonicalKeySet.has(normPair)) {
-      // Already represented by a full 10–15 song canonical album
+    const artistNorm = normalizeMatchText(artistName);
+    const trackTitleNorm = normalizeMatchText(track.title);
+
+    // Skip if album matches a canonical full album (including "Title - Single" variants)
+    if (baseAlbumTitle && canonicalKeySet.has(`${baseAlbumTitle}::${artistNorm}`)) {
       continue;
     }
-    const key = `${albumName.toLowerCase()}::${artistName.toLowerCase()}`;
+    // Skip if this exact song already belongs to a canonical full album (prevents "Russian Bandana - Single" + "Russian Bandana")
+    if (
+      (trackTitleNorm && canonicalTrackKeySet.has(`${trackTitleNorm}::${artistNorm}`)) ||
+      (track.id && canonicalTrackKeySet.has(`id:${track.id.toLowerCase()}`)) ||
+      (track.youtubeId && canonicalTrackKeySet.has(`yt:${track.youtubeId.trim().toLowerCase()}`))
+    ) {
+      continue;
+    }
+
+    const key = `${baseAlbumTitle || rawAlbumName.toLowerCase()}::${artistNorm || artistName.toLowerCase()}`;
     const existing = groupedMap.get(key);
     if (existing) {
-      existing.tracks.push(track);
+      // Avoid duplicating identical song entries inside the same grouped album
+      const alreadyInGroup = existing.tracks.some(
+        (t) =>
+          t.id === track.id ||
+          (track.youtubeId && t.youtubeId === track.youtubeId) ||
+          normalizeMatchText(t.title) === trackTitleNorm
+      );
+      if (!alreadyInGroup) {
+        existing.tracks.push(track);
+      }
+      // Prefer the cleaner album title without "- Single" if one track has a better name
+      if (/\s*[-–—]\s*(single|ep)\b/i.test(existing.albumTitle) && !/\s*[-–—]\s*(single|ep)\b/i.test(rawAlbumName)) {
+        existing.albumTitle = rawAlbumName;
+      }
     } else {
       groupedMap.set(key, {
-        albumTitle: albumName,
+        albumTitle: rawAlbumName,
         artist: artistName,
         artistId: track.artistId,
         language: getTrackLanguageLabel(track) || String(track.language || 'Music'),
@@ -780,8 +836,10 @@ export function buildGroupedAlbumsFromTracks(params: {
     artistAlbumsMap.set(k, list);
   }
 
-  // 2. Build Curated 10–12 Track Language/Mood Concept Albums strictly for active languages
+  // 2. Build Curated Language/Mood Concept Albums strictly for active languages
+  //    with strict cross-concept-album track uniqueness (zero duplicate songs across concept albums)
   const conceptAlbums: CatalogAlbum[] = [];
+  const usedConceptTrackKeys = new Set<string>();
 
   for (const tpl of CONCEPT_ALBUM_TEMPLATES) {
     if (!matchesSelectedLanguageId(tpl.langKey, activeLangSet)) continue;
@@ -800,14 +858,38 @@ export function buildGroupedAlbumsFromTracks(params: {
       return tLang.includes(tpl.langKey);
     });
 
-    const moodFiltered = langTracks.filter((t) => trackHasDiscoveryMood(t, tpl.mood));
-    // Fill up to 12 tracks (mood-matched first, topped up with same-language tracks)
-    const combinedPool = deduplicateTrackList([...moodFiltered, ...langTracks]);
+    const isUnusedInConcept = (t: Track): boolean => {
+      const normTitle = normalizeMatchText(t.title);
+      const normArtist = normalizeMatchText(getPrimaryArtistDisplay(t));
+      if (usedConceptTrackKeys.has(`id:${t.id.toLowerCase()}`)) return false;
+      if (t.youtubeId && usedConceptTrackKeys.has(`yt:${t.youtubeId.trim().toLowerCase()}`)) {
+        return false;
+      }
+      if (normTitle && usedConceptTrackKeys.has(`ta:${normTitle}::${normArtist}`)) {
+        return false;
+      }
+      return true;
+    };
+
+    const moodFiltered = langTracks.filter(
+      (t) => trackHasDiscoveryMood(t, tpl.mood) && isUnusedInConcept(t)
+    );
+    const remainingUnused = langTracks.filter((t) => isUnusedInConcept(t));
+    // Fill up to 12 strictly unused tracks (mood-matched first, topped up with unused same-language tracks)
+    const combinedPool = deduplicateTrackList([...moodFiltered, ...remainingUnused]);
     const chosen = combinedPool.slice(0, 12).map((t, idx) => ({
       ...t,
       trackNumber: idx + 1,
     }));
-    if (chosen.length < 4) continue;
+    if (chosen.length < 5) continue;
+
+    for (const t of chosen) {
+      usedConceptTrackKeys.add(`id:${t.id.toLowerCase()}`);
+      if (t.youtubeId) usedConceptTrackKeys.add(`yt:${t.youtubeId.trim().toLowerCase()}`);
+      const normTitle = normalizeMatchText(t.title);
+      const normArtist = normalizeMatchText(getPrimaryArtistDisplay(t));
+      if (normTitle) usedConceptTrackKeys.add(`ta:${normTitle}::${normArtist}`);
+    }
 
     const totalDurationSeconds = chosen.reduce(
       (sum, t) => sum + (t.durationSeconds || 210),
@@ -1190,31 +1272,17 @@ export async function hydrateAlbumFromItunes(
             !isCompilationOrBannerRelease(r.collectionName, r.artistName, album.title)
         );
 
-        const targetAlbumNorm = normalizeMatchText(album.title);
-        const targetArtistNorm = normalizeMatchText(album.artist);
-        const targetAlbumTokens = targetAlbumNorm
-          .split(' ')
-          .filter((tok) => tok.length >= 3);
-
-        // Filter to songs that belong to this album + artist
+        // Filter to songs whose BOTH album title AND artist achieve >= 0.8 similarity
         const matchingSongs = rawSongs.filter((s) => {
-          const colNorm = normalizeMatchText(s.collectionName || '');
-          const artNorm = normalizeMatchText(s.artistName || '');
-          const artistMatches =
-            artNorm.includes(targetArtistNorm) ||
-            targetArtistNorm.includes(artNorm) ||
-            targetArtistNorm
-              .split(' ')
-              .some((part) => part.length >= 4 && artNorm.includes(part));
-          if (!artistMatches) return false;
-
-          const albumMatches =
-            colNorm === targetAlbumNorm ||
-            colNorm.includes(targetAlbumNorm) ||
-            targetAlbumNorm.includes(colNorm) ||
-            (targetAlbumTokens.length > 0 &&
-              targetAlbumTokens.every((tok) => colNorm.includes(tok)));
-          return albumMatches;
+          const verdict = verifyStrictAlbumCandidate({
+            source: 'itunes-tracks',
+            albumTitle: album.title,
+            artist: album.artist,
+            candidateAlbum: s.collectionName,
+            candidateArtist: s.artistName,
+            candidateUrl: upgradeToHighResSquareUrl(s.artworkUrl100) || undefined,
+          });
+          return verdict.accepted;
         });
 
         // Pick the single strongest collectionName group so we don't mix Deluxe/Standard duplicates
@@ -1268,28 +1336,25 @@ export async function hydrateAlbumFromItunes(
             });
           });
 
-        const topHit = normalizedRecords[0] || rawSongs[0];
-        const topArtwork =
-          normalizedRecords[0]?.artworkUrl600 ||
-          (topHit && 'artworkUrl100' in topHit && topHit.artworkUrl100
-            ? upgradeToHighResSquareUrl(topHit.artworkUrl100) || undefined
-            : undefined);
+        // Only accept & cache verified matches (>= 0.8 artist and album title match)
+        if (normalizedRecords.length > 0) {
+          const topArtwork = normalizedRecords[0].artworkUrl600;
+          entry = {
+            fetchedAt: Date.now(),
+            collectionName: normalizedRecords[0].collectionName || album.title,
+            artistName: normalizedRecords[0].artistName || album.artist,
+            artworkUrl600: topArtwork,
+            releaseYear: normalizedRecords[0].releaseYear,
+            primaryGenreName: normalizedRecords[0].primaryGenreName,
+            tracks: normalizedRecords.slice(0, 20),
+          };
 
-        entry = {
-          fetchedAt: Date.now(),
-          collectionName: normalizedRecords[0]?.collectionName || album.title,
-          artistName: normalizedRecords[0]?.artistName || album.artist,
-          artworkUrl600: topArtwork,
-          releaseYear: normalizedRecords[0]?.releaseYear,
-          primaryGenreName: normalizedRecords[0]?.primaryGenreName,
-          tracks: normalizedRecords.slice(0, 20),
-        };
-
-        const trimmedEntries = Object.entries({ ...cacheMap, [cacheKey]: entry }).slice(-40);
-        window.localStorage.setItem(
-          ITUNES_ALBUM_TRACKS_CACHE_KEY,
-          JSON.stringify(Object.fromEntries(trimmedEntries))
-        );
+          const trimmedEntries = Object.entries({ ...cacheMap, [cacheKey]: entry }).slice(-40);
+          window.localStorage.setItem(
+            ITUNES_ALBUM_TRACKS_CACHE_KEY,
+            JSON.stringify(Object.fromEntries(trimmedEntries))
+          );
+        }
       }
     }
   } catch {
@@ -1475,11 +1540,33 @@ export async function fetchItunesAlbumMetadata(
         primaryGenreName?: string;
       }>;
     };
-    const cleanResults = (payload.results || []).filter(
-      (r) =>
-        !isCompilationOrBannerRelease(r.collectionName, r.artistName, albumTitle)
-    );
-    const top = cleanResults[0];
+    const verifiedMatches = (payload.results || [])
+      .filter(
+        (r) =>
+          !isCompilationOrBannerRelease(r.collectionName, r.artistName, albumTitle)
+      )
+      .map((r) => {
+        const candidateUrl =
+          upgradeToHighResSquareUrl(r.artworkUrl100) || undefined;
+        const verdict = verifyStrictAlbumCandidate({
+          source: 'itunes-album',
+          albumTitle,
+          artist: artistName,
+          candidateAlbum: r.collectionName,
+          candidateArtist: r.artistName,
+          candidateUrl,
+        });
+        return { item: r, verdict };
+      })
+      .filter((entry) => entry.verdict.accepted)
+      .sort(
+        (a, b) =>
+          b.verdict.titleSimilarity +
+          b.verdict.artistSimilarity -
+          (a.verdict.titleSimilarity + a.verdict.artistSimilarity)
+      );
+
+    const top = verifiedMatches[0]?.item;
     if (!top) return null;
 
     const result: ItunesAlbumLookupResult = {

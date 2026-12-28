@@ -42,8 +42,8 @@ export const QuickPicksGrid: React.FC<QuickPicksGridProps> = memo(({
               aria-label={`Open ${item.title}`}
               className={`group min-h-[54px] rounded-xl p-1.5 pr-3 overflow-hidden flex items-center gap-2.5 text-left transition-all cursor-pointer kafal-press focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FF3B5C] ${
                 isActive
-                  ? 'bg-[#FFF1F3] dark:bg-[#1C1C22] ring-1 ring-[#FF3B5C]/55 shadow-sm'
-                  : 'bg-[#F7F7F8] dark:bg-[#141417] hover:bg-[#EFEFF1] dark:hover:bg-[#1C1C22] border border-black/[0.08] dark:border-white/[0.06]'
+                  ? 'kafal-card-active'
+                  : 'kafal-glass-tile hover:border-[#FF3B5C]/40'
               }`}
             >
               {/* Square 40x40 rounded-lg cover art */}
@@ -74,6 +74,7 @@ export const QuickPicksGrid: React.FC<QuickPicksGridProps> = memo(({
                     }))}
                     artworkKind={item.kind === 'mix' ? 'mix' : 'track'}
                     loading="eager"
+                    fetchPriority="high"
                     alt={item.title}
                     variant="tile"
                     className="w-10 h-10 aspect-square rounded-lg"

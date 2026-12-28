@@ -24,6 +24,7 @@ import {
   getRelatedAlbumsForModal,
   hydrateAlbumFromItunes,
 } from '../utils/albumGroupingEngine';
+import { fetchEnrichedItunesAlbum } from '../utils/freeRecoEnrichment';
 import { TasteDnaProfile } from '../utils/playlistTasteAnalyzer';
 import { SafeCoverImage } from './SafeCoverImage';
 import { AnimatedEqualizerIcon } from './AnimatedEqualizerIcon';
@@ -107,32 +108,55 @@ export const AlbumDetailModal: React.FC<AlbumDetailModalProps> = ({
       Promise.all([
         hydrateAlbumFromItunes(album, allCatalogTracks).catch(() => null),
         fetchItunesAlbumMetadata(album.title, album.artist).catch(() => null),
-      ]).then(([hydrationRes, metaRes]) => {
+        fetchEnrichedItunesAlbum(album.title, album.artist).catch(() => null),
+      ]).then(([hydrationRes, metaRes, enrichedItunesRes]) => {
         if (cancelled) return;
         setIsHydratingLive(false);
 
+        const fallbackCover = enrichedItunesRes?.album?.coverUrl;
+        const fallbackYear = enrichedItunesRes?.album?.releaseYear;
+        const fallbackGenre = enrichedItunesRes?.album?.genre;
+
         if (metaRes) {
           setItunesMeta(metaRes);
+        } else if (enrichedItunesRes?.album) {
+          setItunesMeta({
+            collectionName: enrichedItunesRes.album.title,
+            artistName: enrichedItunesRes.album.artist,
+            artworkUrl600: fallbackCover,
+            releaseYear: fallbackYear,
+            primaryGenreName: fallbackGenre,
+            fetchedAt: enrichedItunesRes.fetchedAt,
+          });
         }
 
         if (hydrationRes?.album) {
           const mergedCover =
-            hydrationRes.album.coverUrl || metaRes?.artworkUrl600 || album.coverUrl;
+            hydrationRes.album.coverUrl ||
+            metaRes?.artworkUrl600 ||
+            fallbackCover ||
+            album.coverUrl;
           setHydratedAlbum({
             ...hydrationRes.album,
             coverUrl: mergedCover,
             releaseYear:
-              hydrationRes.album.releaseYear || metaRes?.releaseYear || album.releaseYear,
+              hydrationRes.album.releaseYear ||
+              metaRes?.releaseYear ||
+              fallbackYear ||
+              album.releaseYear,
           });
-          if (hydrationRes.primaryGenreName) {
-            setLiveGenre(hydrationRes.primaryGenreName);
+          if (hydrationRes.primaryGenreName || fallbackGenre) {
+            setLiveGenre(hydrationRes.primaryGenreName || fallbackGenre);
           }
-        } else if (metaRes?.artworkUrl600) {
+        } else if (metaRes?.artworkUrl600 || fallbackCover) {
           setHydratedAlbum({
             ...album,
-            coverUrl: metaRes.artworkUrl600,
-            releaseYear: metaRes.releaseYear || album.releaseYear,
+            coverUrl: metaRes?.artworkUrl600 || fallbackCover,
+            releaseYear: metaRes?.releaseYear || fallbackYear || album.releaseYear,
           });
+          if (metaRes?.primaryGenreName || fallbackGenre) {
+            setLiveGenre(metaRes?.primaryGenreName || fallbackGenre);
+          }
         }
       });
     } else {
@@ -535,7 +559,7 @@ export const AlbumDetailModal: React.FC<AlbumDetailModalProps> = ({
               <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0">
                   <h3 className="font-display text-base font-extrabold tracking-tight kafal-text-primary truncate">
-                    More by {displayAlbum.artist}
+                    More from {displayAlbum.artist}
                   </h3>
                   <p className="text-[11px] kafal-text-muted">
                     Full releases & collections in your selected languages
@@ -613,7 +637,7 @@ export const AlbumDetailModal: React.FC<AlbumDetailModalProps> = ({
             >
               <div className="min-w-0">
                 <h3 className="font-display text-base font-extrabold tracking-tight kafal-text-primary">
-                  Fans Also Listen To
+                  Fans also like
                 </h3>
                 <p className="text-[11px] kafal-text-muted">
                   Similar {displayAlbum.language} &amp; peer-artist albums

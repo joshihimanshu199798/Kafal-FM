@@ -8,13 +8,19 @@ import {
 import {
   filterTracksBySelectedLanguagesStrict,
   getLanguageEntry,
+  getTrackLanguageId,
+  getTrackLanguageLabel,
 } from '../data/multiLanguageCatalog';
 import {
   AutoMixCard,
   hasTrackCoverCollision,
   markTrackCoverUsed,
 } from './autoMixGenerator';
-import { deduplicateTrackList } from './exploreDeduplication';
+import {
+  deduplicateTrackList,
+  isTrackUsed,
+  markTrackUsed,
+} from './exploreDeduplication';
 import {
   ALL_DISCOVERY_MOODS,
   deriveDiscoveryMoods,
@@ -357,9 +363,7 @@ export function generateDailyArtistClusterMixes(params: {
       const isSelected = selectedNamesLower.has(key);
       const taste = params.tasteProfile.artistScores[key] || 0;
       const dailyJitter = (deterministicHash(`${daySeed}:${key}`) % 100) / 50;
-      const langId = normalizeText(
-        bucket.tracks[0]?.languageId || bucket.tracks[0]?.language || 'music'
-      );
+      const langId = normalizeText(getTrackLanguageId(bucket.tracks[0]));
       return {
         key,
         langId,
@@ -398,7 +402,7 @@ export function generateDailyArtistClusterMixes(params: {
 
   const mixes: DailyClusterMixCard[] = [];
   const usedAnchorKeys = new Set<string>();
-  const usedCollageTrackIds = new Set<string>();
+  const usedClusterTrackKeys = new Set<string>();
 
   for (const anchor of anchorCandidates) {
     if (mixes.length >= maxMixes) break;
@@ -416,14 +420,16 @@ export function generateDailyArtistClusterMixes(params: {
       }
     }
 
-    // Familiar favorites (~70%): anchor artist + user's other selected/high-affinity artists in same language
-    const anchorLang = normalizeText(
-      anchor.tracks[0]?.languageId || anchor.tracks[0]?.language || ''
-    );
+    // Strict same-language pool for this mix
+    const anchorLang = normalizeText(getTrackLanguageId(anchor.tracks[0]));
+    if (!anchorLang) continue;
     const sameLangPool = strictPool.filter((t) => {
-      const tLang = normalizeText(t.languageId || t.language || '');
-      return !anchorLang || !tLang || tLang === anchorLang;
+      if (isTrackUsed(t, usedClusterTrackKeys)) return false;
+      const tLang = normalizeText(getTrackLanguageId(t));
+      return Boolean(tLang) && tLang === anchorLang;
     });
+
+    if (sameLangPool.length < 6) continue;
 
     const familiarCandidates = sameLangPool
       .filter((t) => {
@@ -464,67 +470,58 @@ export function generateDailyArtistClusterMixes(params: {
           })
       );
 
-    // Target 10-track cluster: 7 familiar (~70%) + 3 fresh adjacent (~30%)
-    // Strongly prefer tracks whose collage tiles weren't already led in an earlier Daily Mix
+    // Target 10-track cluster with zero cross-mix duplicates
     const picked: Track[] = [];
-    const pickedIds = new Set<string>();
-    const addTrack = (t: Track, allowUsedCollage = false) => {
-      if (pickedIds.has(t.id)) return false;
-      if (!allowUsedCollage && (usedCollageTrackIds.has(t.id) || hasTrackCoverCollision(t, usedCovers))) {
+    const localSeen = new Set<string>();
+    const addTrack = (t: Track) => {
+      if (isTrackUsed(t, localSeen) || isTrackUsed(t, usedClusterTrackKeys)) {
         return false;
       }
-      pickedIds.add(t.id);
+      markTrackUsed(t, localSeen);
       picked.push(t);
       return true;
     };
 
-    // Lead with up to 3 unused anchor tracks + up to 4 familiar favorites (total 7 familiar)
     for (const t of anchor.tracks) {
       if (picked.length >= 3) break;
-      addTrack(t, false);
+      addTrack(t);
     }
     for (const t of familiarCandidates) {
       if (picked.length >= 7) break;
-      addTrack(t, false);
+      addTrack(t);
     }
 
-    // Weave 3 fresh adjacent discoveries from similarArtists
     let discoveryAdded = 0;
     for (const t of discoveryCandidates) {
       if (discoveryAdded >= 3 || picked.length >= 10) break;
-      if (addTrack(t, false)) discoveryAdded += 1;
+      if (addTrack(t)) discoveryAdded += 1;
     }
 
-    // Fallback within same-language pool (first unused collage tracks, then full pool if compact)
     if (picked.length < 6) {
       for (const t of sameLangPool) {
         if (picked.length >= 8) break;
-        addTrack(t, false);
-      }
-    }
-    if (picked.length < 4) {
-      for (const t of [...anchor.tracks, ...familiarCandidates, ...discoveryCandidates, ...sameLangPool]) {
-        if (picked.length >= 6) break;
-        addTrack(t, true);
+        addTrack(t);
       }
     }
 
     const sequenced = spaceOutArtistsWithAntiRepeat(picked);
-    if (sequenced.length < 3) continue;
+    if (sequenced.length < 6) continue;
 
-    // Guarantee unique cover art + reserve first 4 collage tiles so adjacent Daily Mixes stay distinct
+    // Guarantee unique tracks and cover art across every Daily Mix card
+    for (const t of sequenced) {
+      markTrackUsed(t, usedClusterTrackKeys);
+    }
     const coverTrack =
       sequenced.find((t) => !hasTrackCoverCollision(t, usedCovers)) || sequenced[0];
     markTrackCoverUsed(coverTrack, usedCovers);
-    usedCollageTrackIds.add(coverTrack.id);
-    for (const tileTrack of sequenced.slice(0, 4)) {
-      usedCollageTrackIds.add(tileTrack.id);
-      markTrackCoverUsed(tileTrack, usedCovers);
-    }
     usedAnchorKeys.add(anchor.key);
 
     const clusterNumber = mixes.length + 1;
-    const roster = summarizeRoster(sequenced, 4);
+    const roster = summarizeRoster(sequenced, 3);
+    const domLangLabel =
+      getLanguageEntry(anchorLang as LanguageId)?.name ||
+      getTrackLanguageLabel(sequenced[0]) ||
+      'Music';
     const activePeers = peerNamesOrdered
       .filter((p) =>
         sequenced.some((t) => getPrimaryArtistLower(t) === normalizeText(p))
@@ -535,10 +532,7 @@ export function generateDailyArtistClusterMixes(params: {
       id: `daily-cluster-${clusterNumber}-${anchor.key.replace(/[^a-z0-9]+/g, '-')}-${daySeed}`,
       clusterNumber,
       title: `Daily Mix ${clusterNumber}`,
-      subtitle:
-        roster.length > 0
-          ? `${roster.slice(0, 3).join(', ')} & peers`
-          : `${anchor.displayName} & similar artists`,
+      subtitle: `${domLangLabel} mix · ${anchor.displayName}`,
       eyebrow: 'Daily Artist Cluster',
       accentHex: DAILY_CLUSTER_ACCENTS[(clusterNumber - 1) % DAILY_CLUSTER_ACCENTS.length],
       kind: 'artist-mix',
@@ -772,6 +766,7 @@ export function generateSearchPlaylists(params: {
   const queryLower = cleanQuery.toLowerCase();
   const playlists: SearchGeneratedPlaylist[] = [];
   const usedCovers = new Set<string>();
+  const usedPlaylistTrackKeys = new Set<string>();
 
   const pickCover = (tracks: Track[]): Track => {
     const distinct = tracks.find((t) => !hasTrackCoverCollision(t, usedCovers));
@@ -801,11 +796,23 @@ export function generateSearchPlaylists(params: {
     seedSubgenres.add(normalizeText(deriveTrackSubgenre(t)));
   }
 
-  // 1. "[Query] Radio" — direct matches + same-language similarArtists & subgenre matches
-  const radioPool = [...strictMatched];
-  const radioIds = new Set(radioPool.map((t) => t.id));
+  // 1. "[Query] Radio" — direct matches + strictly matching same-language similarArtists & subgenre matches
+  const radioPool: Track[] = [];
+  for (const t of strictMatched) {
+    if (radioPool.length >= 12) break;
+    if (!isTrackUsed(t, usedPlaylistTrackKeys)) {
+      radioPool.push(t);
+      markTrackUsed(t, usedPlaylistTrackKeys);
+    }
+  }
   const radioSupplement = strictPool
-    .filter((t) => !radioIds.has(t.id))
+    .filter((t) => {
+      if (isTrackUsed(t, usedPlaylistTrackKeys)) return false;
+      return (
+        seedPeers.has(getPrimaryArtistLower(t)) ||
+        seedSubgenres.has(normalizeText(deriveTrackSubgenre(t)))
+      );
+    })
     .map((t) => {
       let score = scoreTrackWithTasteProfile(t, params.tasteProfile);
       if (seedPeers.has(getPrimaryArtistLower(t))) score += 10;
@@ -817,10 +824,13 @@ export function generateSearchPlaylists(params: {
 
   for (const t of radioSupplement) {
     if (radioPool.length >= 12) break;
-    radioPool.push(t);
+    if (!isTrackUsed(t, usedPlaylistTrackKeys)) {
+      radioPool.push(t);
+      markTrackUsed(t, usedPlaylistTrackKeys);
+    }
   }
   const radioTracks = spaceOutArtistsWithAntiRepeat(radioPool).slice(0, 12);
-  if (radioTracks.length >= 2) {
+  if (radioTracks.length >= 3) {
     const formattedQuery =
       cleanQuery.charAt(0).toUpperCase() + cleanQuery.slice(1);
     const roster = summarizeRoster(radioTracks, 3);
@@ -838,19 +848,24 @@ export function generateSearchPlaylists(params: {
     });
   }
 
-  // 2. "More Like [Artist]" — artist hits blended with same-language similarArtists
+  // 2. "More Like [Artist]" — ONLY unused songs not already placed in Radio
   if (topArtistName && topArtistLower) {
     const artistTracks = strictPool.filter(
-      (t) => getPrimaryArtistLower(t) === topArtistLower
+      (t) =>
+        getPrimaryArtistLower(t) === topArtistLower &&
+        !isTrackUsed(t, usedPlaylistTrackKeys)
     );
     const artistPeerSet = new Set<string>(seedPeers);
-    for (const t of artistTracks) {
-      for (const p of resolveSimilarArtistsForTrack(t)) {
-        artistPeerSet.add(normalizeText(p));
+    for (const t of strictPool) {
+      if (getPrimaryArtistLower(t) === topArtistLower) {
+        for (const p of resolveSimilarArtistsForTrack(t)) {
+          artistPeerSet.add(normalizeText(p));
+        }
       }
     }
     const peerTracks = strictPool
       .filter((t) => {
+        if (isTrackUsed(t, usedPlaylistTrackKeys)) return false;
         const aKey = getPrimaryArtistLower(t);
         return aKey !== topArtistLower && artistPeerSet.has(aKey);
       })
@@ -864,7 +879,10 @@ export function generateSearchPlaylists(params: {
       deduplicateTrackList([...artistTracks.slice(0, 6), ...peerTracks.slice(0, 6)])
     ).slice(0, 12);
 
-    if (moreLikeCombined.length >= 2) {
+    if (moreLikeCombined.length >= 3) {
+      for (const t of moreLikeCombined) {
+        markTrackUsed(t, usedPlaylistTrackKeys);
+      }
       const roster = summarizeRoster(moreLikeCombined, 3);
       playlists.push({
         id: `search-more-like-${topArtistLower.replace(/[^a-z0-9]+/g, '-')}`,
@@ -881,11 +899,15 @@ export function generateSearchPlaylists(params: {
     }
   }
 
-  // 3. "[Mood] Mix" — matching mood keyword or dominant mood of search results
+  // 3. "[Mood] Mix" — ONLY unused songs matching the detected mood
   const detectedMood = detectMoodFromQuery(cleanQuery, strictMatched);
   if (detectedMood) {
     const moodMatches = strictPool
-      .filter((t) => trackHasDiscoveryMood(t, detectedMood))
+      .filter(
+        (t) =>
+          !isTrackUsed(t, usedPlaylistTrackKeys) &&
+          trackHasDiscoveryMood(t, detectedMood)
+      )
       .sort(
         (a, b) =>
           scoreTrackWithTasteProfile(b, params.tasteProfile, {
@@ -896,7 +918,10 @@ export function generateSearchPlaylists(params: {
           })
       );
     const moodTracks = spaceOutArtistsWithAntiRepeat(moodMatches).slice(0, 12);
-    if (moodTracks.length >= 2) {
+    if (moodTracks.length >= 3) {
+      for (const t of moodTracks) {
+        markTrackUsed(t, usedPlaylistTrackKeys);
+      }
       const roster = summarizeRoster(moodTracks, 3);
       playlists.push({
         id: `search-mood-${detectedMood.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,

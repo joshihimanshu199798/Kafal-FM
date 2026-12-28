@@ -32,6 +32,7 @@ interface EqualizerModalProps {
   eqPreset: EqualizerPreset;
   eqBands: number[];
   isWebAudioEqActive: boolean;
+  isYouTubeFallbackActive?: boolean;
   currentTrackTitle?: string;
   onSelectPreset: (preset: Exclude<EqualizerPreset, 'Custom'>) => void;
   onChangeBand: (bandIndex: number, gainDb: number) => void;
@@ -44,6 +45,7 @@ export const EqualizerModal: React.FC<EqualizerModalProps> = ({
   eqPreset,
   eqBands,
   isWebAudioEqActive,
+  isYouTubeFallbackActive = false,
   currentTrackTitle,
   onSelectPreset,
   onChangeBand,
@@ -87,7 +89,10 @@ export const EqualizerModal: React.FC<EqualizerModalProps> = ({
   if (!isOpen) return null;
 
   const isCorsFallback = Boolean(dspStatus.corsFallbackActive);
-  const isDspLive = Boolean(dspStatus.isDspActive || isWebAudioEqActive) && !isCorsFallback;
+  const isDspLive =
+    Boolean(dspStatus.isDspActive || isWebAudioEqActive) &&
+    !isCorsFallback &&
+    !isYouTubeFallbackActive;
 
   const formatDb = (db: number) => {
     const rounded = Math.round(db * 10) / 10;
@@ -212,8 +217,17 @@ export const EqualizerModal: React.FC<EqualizerModalProps> = ({
 
         {/* Scrollable Sheet Body */}
         <div className="px-5 py-4 space-y-4 overflow-y-auto">
+          {isYouTubeFallbackActive && (
+            <div className="rounded-2xl px-3.5 py-2 bg-[#FF3B5C]/10 border border-[#FF3B5C]/25 flex items-center gap-2 text-xs">
+              <ShieldAlert className="w-3.5 h-3.5 text-[#FF3B5C] shrink-0" />
+              <p className="font-semibold text-[#FF3B5C] whitespace-nowrap">
+                EQ paused on YouTube stream
+              </p>
+            </div>
+          )}
+
           {/* Subtle CORS Fallback Notice (Only when active on a CORS-restricted stream) */}
-          {isCorsFallback && (
+          {!isYouTubeFallbackActive && isCorsFallback && (
             <div className="rounded-2xl px-3.5 py-2.5 bg-amber-500/10 border border-amber-500/25 flex items-start gap-2.5 text-xs">
               <ShieldAlert className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
               <p className="kafal-text-secondary leading-snug">

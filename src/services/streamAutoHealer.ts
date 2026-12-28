@@ -2,9 +2,28 @@ import { Track } from '../data/tracks';
 import {
   ResolvedAudioStreamResult,
   invalidateCachedResolvedStream,
+  recordAudioTierFailure,
   resolveTrackAudioStream,
+  searchVerifiedAudioCandidates,
 } from './audioResolver';
+import {
+  YouTubeFallbackResult,
+  searchVerifiedYouTubeCandidates,
+} from './youtubeFallback';
 import { parseTrackEntities } from '../utils/trackMetadataParser';
+
+export interface UnifiedVersionCandidate {
+  id: string;
+  kind: 'audio' | 'youtube';
+  sourceLabel: 'JioSaavn' | 'Audius' | 'YouTube';
+  title: string;
+  artist: string;
+  durationSeconds?: number;
+  thumbnailUrl?: string;
+  score: number;
+  audioResult?: ResolvedAudioStreamResult;
+  youtubeResult?: YouTubeFallbackResult;
+}
 
 export interface HealedAudioStreamResult extends ResolvedAudioStreamResult {
   healed: boolean;
@@ -185,6 +204,11 @@ export async function resolveWithAutoHeal(
     }
   }
 
+  recordAudioTierFailure(
+    track.id,
+    'alternates',
+    `All ${alternateQueries.length} alternate queries failed strict title+artist+duration verification`
+  );
   return null;
 }
 
@@ -217,4 +241,63 @@ export async function healBrokenTrackStream(
       ...(failedUrl ? [failedUrl] : []),
     ],
   });
+}
+
+/**
+ * Fetches top 3–5 strictly verified candidate versions across JioSaavn, Audius,
+ * and YouTube for the "Wrong Song? Pick Version" sheet.
+ */
+export async function findUnifiedVersionCandidates(
+  track: Track,
+  preferredQuality: '96kbps' | '192kbps' | '320kbps' = '320kbps',
+  limit = 5
+): Promise<UnifiedVersionCandidate[]> {
+  if (!track) return [];
+  const [audioRes, ytRes] = await Promise.allSettled([
+    searchVerifiedAudioCandidates(track, preferredQuality, limit),
+    searchVerifiedYouTubeCandidates(track, limit),
+  ]);
+
+  const items: UnifiedVersionCandidate[] = [];
+
+  if (audioRes.status === 'fulfilled') {
+    for (const a of audioRes.value) {
+      items.push({
+        id: a.id,
+        kind: 'audio',
+        sourceLabel: a.source === 'audius' ? 'Audius' : 'JioSaavn',
+        title: a.matchedTitle || a.title || track.title,
+        artist: a.matchedArtist || a.artist || track.artist,
+        durationSeconds: a.durationSeconds,
+        thumbnailUrl: a.artworkUrl,
+        score: a.score,
+        audioResult: a,
+      });
+    }
+  }
+
+  if (ytRes.status === 'fulfilled') {
+    for (const y of ytRes.value) {
+      items.push({
+        id: `yt:${y.videoId}`,
+        kind: 'youtube',
+        sourceLabel: 'YouTube',
+        title: y.title,
+        artist: y.channel,
+        durationSeconds: y.durationSeconds,
+        thumbnailUrl: y.thumbnailUrl,
+        score: y.score ?? y.confidence,
+        youtubeResult: y,
+      });
+    }
+  }
+
+  return items
+    .sort((a, b) => {
+      // Slight preference for direct HTML5 audio sources when match confidence is tied
+      const audioBonusA = a.sourceLabel === 'JioSaavn' ? 0.03 : a.sourceLabel === 'Audius' ? 0.01 : 0;
+      const audioBonusB = b.sourceLabel === 'JioSaavn' ? 0.03 : b.sourceLabel === 'Audius' ? 0.01 : 0;
+      return b.score + audioBonusB - (a.score + audioBonusA);
+    })
+    .slice(0, limit);
 }

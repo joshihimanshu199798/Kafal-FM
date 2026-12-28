@@ -1,6 +1,8 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  ArrowLeft,
+  ArrowRight,
   Check,
   Copy,
   Download,
@@ -25,6 +27,7 @@ import { parseTrackEntities } from '../utils/trackMetadataParser';
 import { readListeningSignals } from '../utils/personalizationEngine';
 import { ArtistPortraitAvatar } from './ArtistPortraitAvatar';
 import { LanguageMultiSelectPicker } from './LanguageMultiSelectPicker';
+import { SafeCoverImage } from './SafeCoverImage';
 import { SpotifySyncPanel } from './SpotifySyncPanel';
 
 export interface ValidatedBackupPreview {
@@ -131,6 +134,7 @@ export const ProfileHubSection: React.FC<ProfileHubSectionProps> = ({
   }, [allArtists, selectedArtists]);
 
   const backupInputRef = useRef<HTMLInputElement | null>(null);
+  const recentStripRef = useRef<HTMLDivElement | null>(null);
   const [pendingImport, setPendingImport] = useState<{
     fileName: string;
     preview: ValidatedBackupPreview;
@@ -390,8 +394,236 @@ export const ProfileHubSection: React.FC<ProfileHubSectionProps> = ({
     }
   };
 
+  const heroBackdropTrack =
+    snapshot.topTrack?.track || recentlyPlayedTracks[0] || allTracks[0] || null;
+  const heroRecentStripTracks = useMemo(() => {
+    const base =
+      recentlyPlayedTracks.length > 0
+        ? recentlyPlayedTracks
+        : snapshot.topTracks.length > 0
+          ? snapshot.topTracks.map((r) => r.track)
+          : allTracks.slice(0, 10);
+    const seen = new Set<string>();
+    const unique: Track[] = [];
+    for (const t of base) {
+      if (!seen.has(t.id)) {
+        seen.add(t.id);
+        unique.push(t);
+      }
+      if (unique.length >= 12) break;
+    }
+    return unique;
+  }, [recentlyPlayedTracks, snapshot.topTracks, allTracks]);
+
+  const scrollRecentStrip = (direction: -1 | 1) => {
+    const el = recentStripRef.current;
+    if (!el) return;
+    el.scrollBy({ left: direction * 220, behavior: 'smooth' });
+  };
+
   return (
     <div className="space-y-5">
+      {/* ================================================================ */}
+      {/* 0. GLASSMORPHIC PROFILE HERO CARD (REFERENCE SHEET STYLE)        */}
+      {/* ================================================================ */}
+      <section
+        aria-label="Kafal FM Profile Summary"
+        className="relative w-full rounded-[32px] overflow-hidden bg-[#141417] text-white border border-black/[0.08] dark:border-white/[0.1] shadow-[0_22px_52px_-18px_rgba(9,9,11,0.34)] dark:shadow-[0_26px_60px_-16px_rgba(0,0,0,0.82)]"
+      >
+        {/* Soft Blurred Album Artwork Backdrop */}
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 overflow-hidden pointer-events-none select-none"
+        >
+          {heroBackdropTrack ? (
+            <SafeCoverImage
+              trackId={heroBackdropTrack.id}
+              videoId={heroBackdropTrack.youtubeId}
+              src={heroBackdropTrack.thumbnailUrl}
+              title={heroBackdropTrack.title}
+              alt=""
+              variant="backdrop"
+              enableRecovery={false}
+              className="w-full h-full"
+              imgClassName="w-full h-full object-cover object-center scale-125 blur-2xl opacity-55"
+            />
+          ) : (
+            <div className="w-full h-full bg-gradient-to-br from-[#FF3B5C]/35 via-[#18181D] to-[#09090B]" />
+          )}
+          <div
+            className="absolute inset-0"
+            style={{
+              background:
+                'linear-gradient(180deg, rgba(16, 16, 20, 0.36) 0%, rgba(12, 12, 16, 0.72) 52%, rgba(9, 9, 11, 0.94) 100%)',
+            }}
+          />
+        </div>
+
+        <div className="relative z-10 p-5 sm:p-6 space-y-5">
+          {/* Subtle Sheet Grabber Handle */}
+          <div className="flex justify-center">
+            <span
+              aria-hidden="true"
+              className="w-10 h-1 rounded-full bg-white/40"
+            />
+          </div>
+
+          {/* Display Title + Right Circular Action Controls */}
+          <div className="flex items-start justify-between gap-4">
+            <div className="min-w-0 space-y-1.5">
+              <h1 className="font-display font-bold text-[30px] sm:text-[34px] tracking-tight text-white leading-[1.05]">
+                Your Studio
+              </h1>
+              <p className="text-[12.5px] font-medium text-white/75 truncate">
+                Kafal FM · {activeLanguageChips.length}{' '}
+                {activeLanguageChips.length === 1 ? 'language' : 'languages'}
+                {snapshot.topArtist && snapshot.topArtist !== '—'
+                  ? ` · Top: ${snapshot.topArtist}`
+                  : ''}
+              </p>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {snapshot.hasHistory && (
+                <button
+                  type="button"
+                  onClick={() => void handleShareOrCopyRecap()}
+                  aria-label="Share monthly recap"
+                  title="Share Recap"
+                  className="w-11 h-11 rounded-full bg-white/18 hover:bg-white/28 backdrop-blur-md border border-white/20 text-white flex items-center justify-center transition-colors cursor-pointer active:scale-95"
+                >
+                  {recapCopied ? (
+                    <Check className="w-[18px] h-[18px] text-[#FF6B81]" />
+                  ) : (
+                    <Share2 className="w-[18px] h-[18px]" />
+                  )}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setLanguagesModifiedWhileOpen(false);
+                  setIsLanguagePickerOpen(true);
+                  setLanguageGuardWarning(null);
+                }}
+                aria-label="Add or edit listening languages"
+                title="Edit Languages"
+                className="w-11 h-11 rounded-full bg-white text-[#09090B] hover:bg-white/90 flex items-center justify-center transition-colors cursor-pointer active:scale-95 shadow-md"
+              >
+                <Globe2 className="w-[18px] h-[18px]" />
+              </button>
+            </div>
+          </div>
+
+          {/* Signature 3-Column Unboxed Tabular Stats Row */}
+          <div className="grid grid-cols-3 gap-3 pt-1">
+            <div>
+              <p className="font-display font-bold text-2xl sm:text-[26px] text-white tabular-nums leading-none">
+                {snapshot.likedSongs}
+              </p>
+              <p className="text-[12px] font-medium text-white/65 mt-1">
+                Likes
+              </p>
+            </div>
+            <div>
+              <p className="font-display font-bold text-2xl sm:text-[26px] text-white tabular-nums leading-none">
+                {snapshot.followedCount}
+              </p>
+              <p className="text-[12px] font-medium text-white/65 mt-1">
+                Following
+              </p>
+            </div>
+            <div>
+              <p className="font-display font-bold text-2xl sm:text-[26px] text-white tabular-nums leading-none">
+                {snapshot.totalPlays}
+              </p>
+              <p className="text-[12px] font-medium text-white/65 mt-1">
+                Plays
+              </p>
+            </div>
+          </div>
+
+          {/* Compact Active Language Tags */}
+          {activeLanguageChips.length > 0 && (
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {activeLanguageChips.slice(0, 5).map((chip) => (
+                <span
+                  key={chip.id}
+                  className="px-2.5 py-1 rounded-full bg-white/12 backdrop-blur-md border border-white/12 text-[11px] font-semibold text-white/90 whitespace-nowrap"
+                >
+                  {chip.label}
+                </span>
+              ))}
+              {activeLanguageChips.length > 5 && (
+                <span className="text-[11px] font-medium text-white/65 pl-1">
+                  +{activeLanguageChips.length - 5} more
+                </span>
+              )}
+            </div>
+          )}
+
+          {/* Horizontal Mini Rounded-Square Artwork Strip + Circular Arrows */}
+          {heroRecentStripTracks.length > 0 && (
+            <div className="space-y-3 pt-1">
+              <div
+                ref={recentStripRef}
+                className="flex items-center gap-2.5 overflow-x-auto no-scrollbar -mx-1 px-1"
+              >
+                {heroRecentStripTracks.map((t) => {
+                  const parsed = parseTrackEntities(t);
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => onPlayTrack(t, heroRecentStripTracks)}
+                      aria-label={`Play ${parsed.cleanTitle || t.title}`}
+                      className="group relative w-[68px] h-[68px] sm:w-[76px] sm:h-[76px] rounded-[18px] overflow-hidden shrink-0 ring-1 ring-white/15 cursor-pointer transition-transform duration-150 hover:scale-[1.04] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF3B5C]"
+                    >
+                      <SafeCoverImage
+                        trackId={t.id}
+                        videoId={t.youtubeId}
+                        src={t.thumbnailUrl}
+                        title={parsed.cleanTitle || t.title}
+                        artist={parsed.primaryArtist}
+                        alt={parsed.cleanTitle || t.title}
+                        variant="tile"
+                        className="w-full h-full"
+                        imgClassName="w-full h-full object-cover object-center"
+                      />
+                      <span
+                        aria-hidden="true"
+                        className="absolute inset-0 bg-black/0 group-hover:bg-black/35 flex items-center justify-center transition-colors"
+                      >
+                        <Play className="w-5 h-5 text-white fill-current opacity-0 group-hover:opacity-100 transition-opacity" />
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex items-center justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => scrollRecentStrip(-1)}
+                  aria-label="Scroll recent tracks left"
+                  className="w-9 h-9 rounded-full bg-white/16 hover:bg-white/26 text-white flex items-center justify-center transition-colors cursor-pointer active:scale-95"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => scrollRecentStrip(1)}
+                  aria-label="Scroll recent tracks right"
+                  className="w-9 h-9 rounded-full bg-white/16 hover:bg-white/26 text-white flex items-center justify-center transition-colors cursor-pointer active:scale-95"
+                >
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </section>
+
       {/* ================================================================ */}
       {/* 1. MY LANGUAGES MANAGER                                          */}
       {/* ================================================================ */}

@@ -28,6 +28,7 @@ import {
   EQ_PRESET_OPTIONS,
   EqualizerPreset,
 } from '../utils/audioEqualizer';
+import { getInstantArtwork } from '../utils/instantArtworkResolver';
 
 export type { EqualizerPreset };
 export type SleepTimerMode = 'off' | number | 'end-of-song';
@@ -72,6 +73,8 @@ interface PlayerOptionsSheetProps {
   dynamicAccentSolid?: string;
   dynamicAccentOnSolid?: string;
   dynamicAccentText?: string;
+  moreLikeTracks?: Track[];
+  onPlaySimilarTrack?: (track: Track, queue: Track[]) => void;
 }
 
 type SheetSubView = 'main' | 'playlists' | 'share' | 'credits';
@@ -116,6 +119,8 @@ export const PlayerOptionsSheet: React.FC<PlayerOptionsSheetProps> = ({
   dynamicAccentSolid,
   dynamicAccentOnSolid,
   dynamicAccentText,
+  moreLikeTracks = [],
+  onPlaySimilarTrack,
 }) => {
   const [subView, setSubView] = useState<SheetSubView>('main');
   const [newPlaylistName, setNewPlaylistName] = useState('');
@@ -757,9 +762,46 @@ export const PlayerOptionsSheet: React.FC<PlayerOptionsSheetProps> = ({
                     >
                       <Radio className="w-[18px] h-[18px] shrink-0 text-[var(--accent-secondary)]" />
                       <span className={`text-[13px] font-semibold flex-1 ${t.primaryText}`}>
-                        Start Track Radio
+                        More like {track.title} · Song Radio
                       </span>
                     </button>
+
+                    {moreLikeTracks.length > 0 && onPlaySimilarTrack && (
+                      <div className="px-4 py-3 space-y-2">
+                        <p className={`text-[11px] font-bold uppercase tracking-wider ${t.secondaryText}`}>
+                          More like {track.title}
+                        </p>
+                        <div className="flex gap-2.5 overflow-x-auto no-scrollbar pb-0.5">
+                          {moreLikeTracks.slice(0, 6).map((sim) => (
+                            <button
+                              key={`sheet-sim-${sim.id}`}
+                              type="button"
+                              onClick={() => {
+                                onPlaySimilarTrack(sim, [track, ...moreLikeTracks]);
+                                onClose();
+                              }}
+                              className="w-[92px] shrink-0 text-left cursor-pointer group"
+                            >
+                              <div className="aspect-square w-full rounded-xl overflow-hidden bg-black/15">
+                                <img
+                                  src={getInstantArtwork(sim)}
+                                  alt={sim.title}
+                                  loading="lazy"
+                                  decoding="async"
+                                  className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                                />
+                              </div>
+                              <p className={`text-[11px] font-semibold truncate mt-1 ${t.primaryText}`}>
+                                {sim.title}
+                              </p>
+                              <p className={`text-[10px] truncate ${t.secondaryText}`}>
+                                {sim.artist}
+                              </p>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
 
                     <button
                       type="button"

@@ -1,11 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ExternalLink,
   Loader2,
   Play,
   RefreshCw,
   SkipForward,
   WifiOff,
+  Youtube,
 } from 'lucide-react';
 import { Track } from '../data/tracks';
 import { canSaveTrackOffline } from '../utils/trackLicensing';
@@ -13,9 +15,11 @@ import { getTrackLanguageLabel } from '../data/multiLanguageCatalog';
 import { OfflineCachedTrackEntry } from '../utils/offlineCache';
 import {
   buildProxiedImageUrl,
+  extractCleanYouTubeId,
   getRegionalFallbackArtwork,
   sanitizeImageUrl,
 } from '../utils/artworkFallback';
+import { getInstantArtwork } from '../utils/instantArtworkResolver';
 import { parseTrackEntities } from '../utils/trackMetadataParser';
 import {
   registerPlaybackServiceWorker,
@@ -30,6 +34,9 @@ import {
 } from '../services/mediaSessionService';
 import {
   ResolvedAudioStreamResult,
+  ResolvedStreamSource,
+  clearAudioResolutionDiagnostics,
+  getLastAudioResolutionDiagnostics,
   invalidateCachedResolvedStream,
 } from '../services/audioResolver';
 import {
@@ -37,16 +44,26 @@ import {
   markStreamUrlFailed,
   resolveWithAutoHeal,
 } from '../services/streamAutoHealer';
+import type { AudioFailureTier } from '../utils/playbackIssuesStore';
 import {
   AudioDspSettings,
   readAudioDspSettings,
   sharedAudioDspEngine,
   subscribeAudioDspSettings,
 } from '../services/audioDspEngine';
-import { updatePlaybackProgress } from '../utils/playbackProgressStore';
+import {
+  resetPlaybackProgress,
+  updatePlaybackProgress,
+} from '../utils/playbackProgressStore';
 import { EqualizerPreset } from '../utils/audioEqualizer';
+import {
+  YouTubeFallbackResult,
+  buildYouTubeMusicSearchUrl,
+  resolveYouTubeFallback,
+} from '../services/youtubeFallback';
+import { YouTubeFallbackEmbed } from './YouTubeFallbackEmbed';
 
-export type PlaybackMode = 'direct-audio';
+export type PlaybackMode = 'direct-audio' | 'youtube-fallback';
 
 function isAutoplayBlockedError(err: unknown): boolean {
   if (!err || typeof err !== 'object') return false;
@@ -80,6 +97,9 @@ export interface YouTubePlayerEngineProps {
   onTimeUpdate: (currentTime: number, duration: number) => void;
   onTrackEnded: () => void;
   onSkipNext?: () => void;
+  onAutoSkipNext?: () => void;
+  onPlayMusicVideo?: (track: Track) => void;
+  playbackTrigger?: 'user-tap' | 'natural-end' | 'auto-skip';
   playbackMode: PlaybackMode;
   onPlaybackModeChange: (mode: PlaybackMode) => void;
   onResolvedPlayableVideoId?: (trackId: string, newVideoId: string) => void;
@@ -104,6 +124,26 @@ export interface YouTubePlayerEngineProps {
   eqBands?: number[];
   onWebAudioEqActiveChange?: (active: boolean) => void;
   onStreamToast?: (message: string) => void;
+  forceYouTubeFallback?: { trackId: string; nonce: number } | null;
+  onFallbackStateChange?: (
+    active: boolean,
+    info?: YouTubeFallbackResult | null
+  ) => void;
+  onExpandFullPlayer?: () => void;
+  onResolvedAudioSourceChange?: (info: {
+    source: ResolvedStreamSource | 'youtube-fallback' | null;
+    label: string | null;
+  }) => void;
+  manualVersionOverride?: {
+    trackId: string;
+    kind: 'audio' | 'youtube';
+    audio?: ResolvedAudioStreamResult;
+    youtube?: YouTubeFallbackResult;
+    nonce: number;
+  } | null;
+  onOpenVersionPicker?: (track: Track) => void;
+  showYouTubeVideoDrawer?: boolean;
+  onHideYouTubeVideoDrawer?: () => void;
 }
 
 export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
@@ -118,6 +158,9 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
   onTimeUpdate,
   onTrackEnded,
   onSkipNext,
+  onAutoSkipNext,
+  onPlayMusicVideo,
+  playbackTrigger = 'user-tap',
   isOffline = false,
   cachedTrackEntry = null,
   isCurrentTrackCached = false,
@@ -134,6 +177,14 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
   audioQuality = '320kbps',
   onWebAudioEqActiveChange,
   onStreamToast,
+  forceYouTubeFallback = null,
+  onFallbackStateChange,
+  onExpandFullPlayer,
+  onResolvedAudioSourceChange,
+  manualVersionOverride = null,
+  onOpenVersionPicker,
+  showYouTubeVideoDrawer = false,
+  onHideYouTubeVideoDrawer,
 }) => {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [boundAudioEl, setBoundAudioEl] = useState<HTMLAudioElement | null>(null);
@@ -142,16 +193,24 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
     useState<ResolvedAudioStreamResult | null>(null);
   const [isResolvingStream, setIsResolvingStream] = useState(false);
   const [streamError, setStreamError] = useState(false);
+  const handledManualOverrideNonceRef = useRef<number>(0);
   const [autoplayBlocked, setAutoplayBlocked] = useState(false);
   const [backgroundInterrupted, setBackgroundInterrupted] = useState(false);
   const [retryNonce, setRetryNonce] = useState(0);
   const [fallbackStatusNotice, setFallbackStatusNotice] = useState<string | null>(
     null
   );
+  const [ytFallbackResult, setYtFallbackResult] =
+    useState<YouTubeFallbackResult | null>(null);
+  const [isResolvingYtFallback, setIsResolvingYtFallback] = useState(false);
   const [autoAdvanceOnFail, setAutoAdvanceOnFail] = useState(true);
   const [dspSettings, setDspSettings] = useState<AudioDspSettings>(() =>
     readAudioDspSettings()
   );
+  const attemptedYtFallbackForTransitionRef = useRef<number>(-1);
+  const ytFallbackActiveRef = useRef<boolean>(false);
+  ytFallbackActiveRef.current = Boolean(ytFallbackResult);
+  const handledForceYtNonceRef = useRef<number>(0);
 
   const trackTransitionIdRef = useRef<number>(0);
   const loadedStreamUrlRef = useRef<string>('');
@@ -212,25 +271,41 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
     onSetPlaying,
     onPreviousTrack,
     onSkipNext,
+    onAutoSkipNext,
+    onPlayMusicVideo,
     onTrackEnded,
     onSeek,
     onTimeUpdate,
     onStreamToast,
     onPlayerError,
     onWebAudioEqActiveChange,
+    onFallbackStateChange,
   });
   latestHandlersRef.current = {
     onPlayPauseToggle,
     onSetPlaying,
     onPreviousTrack,
     onSkipNext,
+    onAutoSkipNext,
+    onPlayMusicVideo,
     onTrackEnded,
     onSeek,
     onTimeUpdate,
     onStreamToast,
     onPlayerError,
     onWebAudioEqActiveChange,
+    onFallbackStateChange,
   };
+  const playbackTriggerRef = useRef<'user-tap' | 'natural-end' | 'auto-skip'>(
+    playbackTrigger
+  );
+  playbackTriggerRef.current = playbackTrigger;
+
+  useEffect(() => {
+    if (playbackTrigger === 'user-tap') {
+      consecutiveAutoSkipCountRef.current = 0;
+    }
+  }, [playbackTrigger, currentTrack.id]);
 
   useEffect(() => {
     const unsubSettings = subscribeAudioDspSettings((next) => {
@@ -326,41 +401,141 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
   }, []);
 
   const triggerFailureOrAutoSkip = useCallback(
-    (reason: 'stalled' | 'unavailable', transitionId: number) => {
+    (
+      reason: 'stalled' | 'unavailable',
+      transitionId: number,
+      extraTiers: AudioFailureTier[] = []
+    ) => {
       if (transitionId !== trackTransitionIdRef.current) return;
       clearTimers();
+      setIsResolvingStream(false);
       setStreamError(true);
 
-      const canAutoSkip =
-        autoAdvanceOnFailRef.current &&
-        typeof latestHandlersRef.current.onSkipNext === 'function' &&
-        consecutiveAutoSkipCountRef.current < 3;
+      const activeTrack = currentTrackRef.current;
+      const diag = getLastAudioResolutionDiagnostics(activeTrack.id);
+      const failedTiers = Array.from(
+        new Set<AudioFailureTier>([...(diag?.failedTiers || []), ...extraTiers])
+      );
+      const detailedReason =
+        diag?.reason ||
+        (reason === 'stalled'
+          ? 'Audio stream stalled during playback'
+          : 'Audio stream unavailable across all tiers');
 
-      if (canAutoSkip) {
-        consecutiveAutoSkipCountRef.current += 1;
-        const msg =
-          reason === 'stalled'
-            ? 'Stream stalled — skipping to next playable track'
-            : 'Audio stream unavailable — skipping to next track';
-        showStatusNotice(msg);
-        latestHandlersRef.current.onStreamToast?.(msg);
-        autoAdvanceTimerRef.current = window.setTimeout(() => {
-          autoAdvanceTimerRef.current = null;
-          if (transitionId === trackTransitionIdRef.current) {
-            latestHandlersRef.current.onSkipNext?.();
+      latestHandlersRef.current.onPlayerError?.(
+        reason === 'stalled' ? 'stream_stalled' : 'stream_unavailable',
+        {
+          trackId: activeTrack.id,
+          title: activeTrack.title,
+          artist: activeTrack.artist,
+          reason: detailedReason,
+          failedTiers,
+          youtubeId: activeTrack.youtubeId,
+          playbackTrigger: playbackTriggerRef.current,
+        }
+      );
+
+      const finishWithoutFallback = (extraFailTiers: AudioFailureTier[] = []) => {
+        if (transitionId !== trackTransitionIdRef.current) return;
+        setIsResolvingYtFallback(false);
+        setYtFallbackResult(null);
+        latestHandlersRef.current.onFallbackStateChange?.(false, null);
+        setStreamError(true);
+
+        if (extraFailTiers.length > 0) {
+          latestHandlersRef.current.onPlayerError?.('youtube_fallback_unavailable', {
+            trackId: activeTrack.id,
+            title: activeTrack.title,
+            artist: activeTrack.artist,
+            reason: `${detailedReason}; YouTube fallback returned no playable match`,
+            failedTiers: Array.from(new Set<AudioFailureTier>([...failedTiers, ...extraFailTiers])),
+            youtubeId: activeTrack.youtubeId,
+            playbackTrigger: playbackTriggerRef.current,
+          });
+        }
+
+        // Only auto-skip during continuous playback (after a natural track end / ongoing auto-skip chain),
+        // max 3 in a row. Never auto-skip when the user tapped this track directly.
+        const isContinuousPlayback =
+          playbackTriggerRef.current === 'natural-end' ||
+          playbackTriggerRef.current === 'auto-skip';
+        const skipCallback =
+          latestHandlersRef.current.onAutoSkipNext ||
+          latestHandlersRef.current.onSkipNext;
+        const canAutoSkip =
+          isContinuousPlayback &&
+          autoAdvanceOnFailRef.current &&
+          typeof skipCallback === 'function' &&
+          consecutiveAutoSkipCountRef.current < 3;
+
+        if (canAutoSkip) {
+          consecutiveAutoSkipCountRef.current += 1;
+          const msg =
+            reason === 'stalled'
+              ? 'Stream stalled — skipping to next playable track'
+              : 'Audio stream unavailable — skipping to next track';
+          showStatusNotice(msg);
+          latestHandlersRef.current.onStreamToast?.(msg);
+          autoAdvanceTimerRef.current = window.setTimeout(() => {
+            autoAdvanceTimerRef.current = null;
+            if (transitionId === trackTransitionIdRef.current) {
+              skipCallback();
+            }
+          }, 650);
+        } else {
+          latestHandlersRef.current.onSetPlaying?.(false);
+          const stopMsg =
+            isContinuousPlayback && consecutiveAutoSkipCountRef.current >= 3
+              ? 'Multiple streams unavailable — tap Retry or choose another song'
+              : 'Exact match not found';
+          showStatusNotice(stopMsg);
+          if (extraFailTiers.includes('youtube_fallback')) {
+            latestHandlersRef.current.onStreamToast?.('Exact match not found');
           }
-        }, 650);
-      } else {
-        latestHandlersRef.current.onSetPlaying?.(false);
-        const stopMsg =
-          consecutiveAutoSkipCountRef.current >= 3
-            ? 'Multiple streams unavailable — tap Retry or choose another song'
-            : 'Audio stream unavailable right now';
-        showStatusNotice(stopMsg);
-        latestHandlersRef.current.onStreamToast?.(stopMsg);
+        }
+      };
+
+      // Priority 2: Automatically try YouTube Music search fallback when online
+      if (
+        !isOffline &&
+        attemptedYtFallbackForTransitionRef.current !== transitionId
+      ) {
+        attemptedYtFallbackForTransitionRef.current = transitionId;
+        setIsResolvingYtFallback(true);
+        setStreamError(false);
+        showStatusNotice('Trying YouTube Music fallback...');
+
+        void resolveYouTubeFallback(activeTrack)
+          .then((ytMatch) => {
+            if (transitionId !== trackTransitionIdRef.current) return;
+            setIsResolvingYtFallback(false);
+            if (ytMatch) {
+              stopAllDecksCleanly();
+              isTearingDownRef.current = false;
+              hasEndedForSessionRef.current = false;
+              trackLoadedAtRef.current = Date.now();
+              latestHandlersRef.current.onWebAudioEqActiveChange?.(false);
+              setStreamError(false);
+              setYtFallbackResult(ytMatch);
+              latestHandlersRef.current.onFallbackStateChange?.(true, ytMatch);
+              latestHandlersRef.current.onSetPlaying?.(true);
+              showStatusNotice('Playing via YouTube Fallback');
+              latestHandlersRef.current.onStreamToast?.(
+                `Switched "${activeTrack.title}" to YouTube Fallback`
+              );
+              return;
+            }
+            finishWithoutFallback(['youtube_fallback']);
+          })
+          .catch(() => {
+            finishWithoutFallback(['youtube_fallback']);
+          });
+        return;
       }
+
+      finishWithoutFallback();
     },
-    [clearTimers, showStatusNotice]
+    [clearTimers, isOffline, showStatusNotice, stopAllDecksCleanly]
   );
 
   const attemptSilentHealAndRecover = useCallback(
@@ -378,7 +553,11 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
         failedUrl.startsWith('data:audio/wav') ||
         isOffline
       ) {
-        triggerFailureOrAutoSkip(reason, transitionId);
+        triggerFailureOrAutoSkip(
+          reason,
+          transitionId,
+          isOffline ? ['offline'] : ['html5_audio']
+        );
         return;
       }
 
@@ -410,7 +589,7 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
       }
 
       if (transitionId === trackTransitionIdRef.current) {
-        triggerFailureOrAutoSkip(reason, transitionId);
+        triggerFailureOrAutoSkip(reason, transitionId, ['html5_audio', 'alternates']);
       }
     },
     [audioQuality, isOffline, triggerFailureOrAutoSkip]
@@ -477,6 +656,11 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
         setResolvedResult(preloadedMeta);
         setIsResolvingStream(false);
         setStreamError(false);
+        updatePlaybackProgress(
+          adoptedEl.currentTime || 0,
+          durationRef.current || currentTrack.durationSeconds || 240,
+          currentTrack.id
+        );
         return;
       }
     }
@@ -499,8 +683,14 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
     setAutoplayBlocked(false);
     setBackgroundInterrupted(false);
     setFallbackStatusNotice(null);
+    setYtFallbackResult(null);
+    setIsResolvingYtFallback(false);
+    latestHandlersRef.current.onFallbackStateChange?.(false, null);
 
-    updatePlaybackProgress(0, currentTrack.durationSeconds || 240);
+    resetPlaybackProgress(
+      currentTrack.durationSeconds || 240,
+      currentTrack.id
+    );
     latestHandlersRef.current.onTimeUpdate(0, currentTrack.durationSeconds || 240);
 
     Promise.resolve().then(() => {
@@ -532,6 +722,15 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
       setResolvedResult(null);
       setIsResolvingStream(false);
       setStreamError(true);
+      latestHandlersRef.current.onSetPlaying?.(false);
+      latestHandlersRef.current.onPlayerError?.('offline_unavailable', {
+        trackId: currentTrack.id,
+        title: currentTrack.title,
+        artist: currentTrack.artist,
+        reason: 'Track not cached for offline playback',
+        failedTiers: ['offline'],
+        youtubeId: currentTrack.youtubeId,
+      });
       return;
     }
 
@@ -545,6 +744,97 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
       setResolvedResult(preloaded);
       setIsResolvingStream(false);
       return;
+    }
+
+    // Manual One-Tap "Try YouTube": jump directly to Priority 2 for this track
+    if (
+      forceYouTubeFallback &&
+      forceYouTubeFallback.trackId === currentTrack.id &&
+      forceYouTubeFallback.nonce !== handledForceYtNonceRef.current
+    ) {
+      handledForceYtNonceRef.current = forceYouTubeFallback.nonce;
+      attemptedYtFallbackForTransitionRef.current = transitionId;
+      setResolvedResult(null);
+      setIsResolvingStream(false);
+      setIsResolvingYtFallback(true);
+      showStatusNotice('Searching YouTube Music fallback...');
+
+      resolveYouTubeFallback(currentTrack)
+        .then((ytMatch) => {
+          if (cancelled || transitionId !== trackTransitionIdRef.current) return;
+          setIsResolvingYtFallback(false);
+          if (ytMatch) {
+            isTearingDownRef.current = false;
+            latestHandlersRef.current.onWebAudioEqActiveChange?.(false);
+            setStreamError(false);
+            setYtFallbackResult(ytMatch);
+            latestHandlersRef.current.onFallbackStateChange?.(true, ytMatch);
+            latestHandlersRef.current.onSetPlaying?.(true);
+            showStatusNotice('Playing via YouTube Fallback');
+          } else {
+            setStreamError(true);
+            latestHandlersRef.current.onSetPlaying?.(false);
+            showStatusNotice('No YouTube Music match found');
+          }
+        })
+        .catch(() => {
+          if (!cancelled && transitionId === trackTransitionIdRef.current) {
+            setIsResolvingYtFallback(false);
+            setStreamError(true);
+            latestHandlersRef.current.onSetPlaying?.(false);
+          }
+        });
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    // Manual "Wrong Song? Pick Version" override for this track
+    if (
+      manualVersionOverride &&
+      manualVersionOverride.trackId === currentTrack.id &&
+      manualVersionOverride.nonce !== handledManualOverrideNonceRef.current
+    ) {
+      handledManualOverrideNonceRef.current = manualVersionOverride.nonce;
+      clearTimers();
+      stopAllDecksCleanly();
+      isTearingDownRef.current = false;
+      hasEndedForSessionRef.current = false;
+      trackLoadedAtRef.current = Date.now();
+      setStreamError(false);
+      setIsResolvingStream(false);
+      setIsResolvingYtFallback(false);
+
+      if (manualVersionOverride.kind === 'youtube' && manualVersionOverride.youtube) {
+        attemptedYtFallbackForTransitionRef.current = transitionId;
+        setResolvedResult(null);
+        setYtFallbackResult(manualVersionOverride.youtube);
+        latestHandlersRef.current.onWebAudioEqActiveChange?.(false);
+        latestHandlersRef.current.onFallbackStateChange?.(
+          true,
+          manualVersionOverride.youtube
+        );
+        latestHandlersRef.current.onSetPlaying?.(true);
+        showStatusNotice('Playing selected YouTube version');
+        return () => {
+          cancelled = true;
+        };
+      }
+
+      if (manualVersionOverride.kind === 'audio' && manualVersionOverride.audio) {
+        setYtFallbackResult(null);
+        latestHandlersRef.current.onFallbackStateChange?.(false, null);
+        setResolvedResult(manualVersionOverride.audio);
+        latestHandlersRef.current.onSetPlaying?.(true);
+        showStatusNotice(
+          `Playing selected ${
+            manualVersionOverride.audio.source === 'audius' ? 'Audius' : 'JioSaavn'
+          } version`
+        );
+        return () => {
+          cancelled = true;
+        };
+      }
     }
 
     setResolvedResult(null);
@@ -590,6 +880,8 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
     currentTrack.artist,
     currentTrack.durationSeconds,
     currentTrack.thumbnailUrl,
+    manualVersionOverride?.nonce,
+    manualVersionOverride?.trackId,
     isOffline,
     cachedTrackEntry?.audioDataUri,
     audioQuality,
@@ -598,6 +890,9 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
     activeMediaOverride?.searchQuery,
     stopAllDecksCleanly,
     triggerFailureOrAutoSkip,
+    forceYouTubeFallback?.trackId,
+    forceYouTubeFallback?.nonce,
+    showStatusNotice,
   ]);
 
   const effectiveAudioStream = resolvedResult?.streamUrl || null;
@@ -611,7 +906,7 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
     let cancelled = false;
     const transitionId = trackTransitionIdRef.current;
 
-    if (!effectiveAudioStream || streamError) {
+    if (!effectiveAudioStream || streamError || ytFallbackResult) {
       if (loadedStreamUrlRef.current) {
         loadedStreamUrlRef.current = '';
         sharedAudioDspEngine.stopAllDecks();
@@ -731,6 +1026,7 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
   }, [
     effectiveAudioStream,
     streamError,
+    ytFallbackResult,
     isPlaying,
     currentTrack.id,
     attemptSilentHealAndRecover,
@@ -800,7 +1096,7 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
       const nextTime = currentTimeRef.current + delta;
       if (nextTime < totalDur) {
         currentTimeRef.current = nextTime;
-        updatePlaybackProgress(nextTime, totalDur);
+        updatePlaybackProgress(nextTime, totalDur, currentTrackRef.current.id);
         latestHandlersRef.current.onTimeUpdate(nextTime, totalDur);
         syncMediaSessionPosition(nextTime, totalDur);
       } else {
@@ -879,6 +1175,8 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
     if (!el) return;
 
     const handleLoadedMetadata = () => {
+      if (isTearingDownRef.current) return;
+      if (sharedAudioDspEngine.getActiveAudioElement() !== el) return;
       const stream = effectiveAudioStreamRef.current;
       if (!stream) return;
 
@@ -907,9 +1205,13 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
         const isPreview =
           resolvedResultRef.current?.source === 'preview' ||
           (el.duration <= 35 && fullTrackDur >= 45);
-        const resolvedDur = isPreview ? fullTrackDur : el.duration;
+        const resolvedDur = Math.max(
+          isPreview ? fullTrackDur || el.duration : el.duration,
+          el.currentTime || 0,
+          1
+        );
         durationRef.current = resolvedDur;
-        updatePlaybackProgress(el.currentTime, resolvedDur);
+        updatePlaybackProgress(el.currentTime, resolvedDur, track.id);
         latestHandlersRef.current.onTimeUpdate(el.currentTime, resolvedDur);
         syncMediaSessionPosition(el.currentTime, resolvedDur, true);
       }
@@ -967,6 +1269,8 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
     };
 
     const handleTimeUpdate = () => {
+      if (isTearingDownRef.current) return;
+      if (sharedAudioDspEngine.getActiveAudioElement() !== el) return;
       const stream = effectiveAudioStreamRef.current;
       if (!stream || stream.startsWith('data:audio/wav')) return;
       if (Date.now() - lastSeekTimestampRef.current < 250) return;
@@ -985,14 +1289,18 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
       const isPreview =
         resolvedResultRef.current?.source === 'preview' ||
         (el.duration > 0 && el.duration <= 35 && fullTrackDur >= 45);
-      const dur = isPreview
-        ? fullTrackDur
-        : el.duration && Number.isFinite(el.duration)
-          ? el.duration
-          : durationRef.current || track.durationSeconds || 240;
+      const dur = Math.max(
+        isPreview
+          ? fullTrackDur || el.duration || 240
+          : el.duration && Number.isFinite(el.duration)
+            ? el.duration
+            : durationRef.current || track.durationSeconds || 240,
+        el.currentTime || 0,
+        1
+      );
       durationRef.current = dur;
 
-      updatePlaybackProgress(el.currentTime, dur);
+      updatePlaybackProgress(el.currentTime, dur, track.id);
       latestHandlersRef.current.onTimeUpdate(el.currentTime, dur);
       syncMediaSessionPosition(el.currentTime, dur);
       triggerNextTrackPreloadIfReady(el.currentTime, dur);
@@ -1090,7 +1398,7 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
 
   const resolvedArtworkUrl =
     sanitizeImageUrl(resolvedResult?.artworkUrl) ||
-    sanitizeImageUrl(currentTrack.thumbnailUrl) ||
+    getInstantArtwork(currentTrack) ||
     '';
 
   useEffect(() => {
@@ -1107,15 +1415,16 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
 
     const artworkEntries: MediaImage[] = [];
     if (rawArt) {
-      artworkEntries.push({
-        src: rawArt,
-        sizes: '500x500',
-        type: 'image/jpeg',
-      });
+      const absRaw = toAbs(rawArt);
+      artworkEntries.push(
+        { src: absRaw, sizes: '96x96', type: 'image/jpeg' },
+        { src: absRaw, sizes: '256x256', type: 'image/jpeg' },
+        { src: absRaw, sizes: '512x512', type: 'image/jpeg' }
+      );
     }
     if (!isNativeApp && proxiedArt) {
       artworkEntries.push(
-        { src: proxiedArt, sizes: '192x192', type: 'image/jpeg' },
+        { src: proxiedArt, sizes: '256x256', type: 'image/jpeg' },
         { src: proxiedArt, sizes: '512x512', type: 'image/jpeg' }
       );
     }
@@ -1433,6 +1742,7 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
     consecutiveAutoSkipCountRef.current = 0;
     healAttemptsUsedRef.current = 0;
     isHealingRef.current = false;
+    clearAudioResolutionDiagnostics(currentTrack.id);
     invalidateCachedResolvedStream(currentTrack);
     setStreamError(false);
     setAutoplayBlocked(false);
@@ -1442,16 +1752,138 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
     showStatusNotice('Retrying direct audio stream...');
   }, [currentTrack, showStatusNotice]);
 
+  const handleTryYouTubeManually = useCallback(() => {
+    const transitionId = trackTransitionIdRef.current;
+    attemptedYtFallbackForTransitionRef.current = transitionId;
+    clearTimers();
+    stopAllDecksCleanly();
+    isTearingDownRef.current = false;
+    setStreamError(false);
+    setIsResolvingStream(false);
+    setIsResolvingYtFallback(true);
+    showStatusNotice('Searching YouTube Music fallback...');
+
+    void resolveYouTubeFallback(currentTrackRef.current)
+      .then((ytMatch) => {
+        if (transitionId !== trackTransitionIdRef.current) return;
+        setIsResolvingYtFallback(false);
+        if (ytMatch) {
+          hasEndedForSessionRef.current = false;
+          trackLoadedAtRef.current = Date.now();
+          latestHandlersRef.current.onWebAudioEqActiveChange?.(false);
+          setYtFallbackResult(ytMatch);
+          latestHandlersRef.current.onFallbackStateChange?.(true, ytMatch);
+          latestHandlersRef.current.onSetPlaying?.(true);
+          showStatusNotice('Playing via YouTube Fallback');
+        } else {
+          setStreamError(true);
+          latestHandlersRef.current.onSetPlaying?.(false);
+          showStatusNotice('No YouTube match found — try opening YouTube Music');
+        }
+      })
+      .catch(() => {
+        if (transitionId === trackTransitionIdRef.current) {
+          setIsResolvingYtFallback(false);
+          setStreamError(true);
+          latestHandlersRef.current.onSetPlaying?.(false);
+        }
+      });
+  }, [clearTimers, showStatusNotice, stopAllDecksCleanly]);
+
+  useEffect(() => {
+    if (!onResolvedAudioSourceChange) return;
+    if (ytFallbackResult) {
+      onResolvedAudioSourceChange({
+        source: 'youtube-fallback',
+        label: 'YT Audio',
+      });
+      return;
+    }
+    if (resolvedResult?.source) {
+      const labelMap: Record<ResolvedStreamSource, string> = {
+        jiosaavn: 'Audio',
+        audius: 'Audio',
+        archive: 'Audio',
+        direct: 'Audio',
+        offline: 'Offline',
+        preview: 'Preview',
+      };
+      onResolvedAudioSourceChange({
+        source: resolvedResult.source,
+        label: labelMap[resolvedResult.source] || 'Audio',
+      });
+      return;
+    }
+    onResolvedAudioSourceChange({ source: null, label: null });
+  }, [ytFallbackResult, resolvedResult?.source, onResolvedAudioSourceChange]);
+
+  const ytMusicSearchUrl = useMemo(
+    () => buildYouTubeMusicSearchUrl(currentTrack),
+    [currentTrack.title, currentTrack.artist]
+  );
+
   return (
     <div>
+      {/* Persistent Hybrid YouTube IFrame Fallback Player (>= 200x200 CSS px, never hidden off-screen) */}
+      {ytFallbackResult && (
+        <YouTubeFallbackEmbed
+          videoId={ytFallbackResult.videoId}
+          trackTitle={currentTrack.title}
+          channelName={ytFallbackResult.channel || currentTrack.artist}
+          isPlaying={isPlaying}
+          isSheetOpen={isSheetOpen}
+          showVideoDrawer={showYouTubeVideoDrawer}
+          volume={volume}
+          isMuted={isMuted}
+          playbackRate={playbackRate}
+          seekRequest={seekRequest}
+          onTimeUpdate={(cur, dur) => {
+            currentTimeRef.current = cur;
+            durationRef.current = dur;
+            updatePlaybackProgress(cur, dur, currentTrackRef.current.id);
+            latestHandlersRef.current.onTimeUpdate(cur, dur);
+            syncMediaSessionPosition(cur, dur);
+          }}
+          onPlayingStateChange={(playing) => {
+            if (playing) {
+              hasStartedPlaybackRef.current = true;
+              consecutiveAutoSkipCountRef.current = 0;
+              void mediaSessionService.setPlaybackState({ playbackState: 'playing' });
+            } else {
+              void mediaSessionService.setPlaybackState({ playbackState: 'paused' });
+            }
+            latestHandlersRef.current.onSetPlaying?.(playing);
+          }}
+          onEnded={() => {
+            fireTrackEndedOnce();
+          }}
+          onError={() => {
+            showStatusNotice('YouTube embed restricted — open on YouTube Music');
+          }}
+          onRetryDirectAudio={handleManualRetry}
+          onHideVideoDrawer={() => onHideYouTubeVideoDrawer?.()}
+          onExpandFullPlayer={onExpandFullPlayer}
+          onDismiss={() => {
+            onHideYouTubeVideoDrawer?.();
+            setYtFallbackResult(null);
+            latestHandlersRef.current.onFallbackStateChange?.(false, null);
+            latestHandlersRef.current.onSetPlaying?.(false);
+          }}
+        />
+      )}
+
       {/* Subtle Loading Indicator when resolving stream inside Now Playing */}
-      {isResolvingStream && isSheetOpen && !streamError && (
+      {(isResolvingStream || isResolvingYtFallback) && isSheetOpen && !streamError && !ytFallbackResult && (
         <div
           role="status"
           className="fixed top-[max(4.5rem,calc(env(safe-area-inset-top,0px)+4rem))] left-1/2 -translate-x-1/2 z-[58] px-3.5 py-1.5 rounded-full kafal-card border border-[var(--border-hairline)] text-[11px] font-semibold kafal-text-primary flex items-center gap-2 shadow-lg"
         >
           <Loader2 className="w-3.5 h-3.5 animate-spin text-[#FF3B5C]" />
-          <span>Connecting audio stream...</span>
+          <span>
+            {isResolvingYtFallback
+              ? 'Finding YouTube Music fallback...'
+              : 'Connecting audio stream...'}
+          </span>
         </div>
       )}
 
@@ -1499,14 +1931,17 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
         </div>
       )}
 
-      {/* Clean Audio Error Recovery Card (Zero YouTube links) */}
-      {streamError && isSheetOpen && (
-        <div className="fixed top-[max(5rem,calc(env(safe-area-inset-top,0px)+4.5rem))] left-1/2 -translate-x-1/2 w-[min(92vw,34rem)] z-[58] rounded-2xl overflow-hidden kafal-card border border-[var(--border-hairline)] p-4 flex flex-col justify-between gap-2.5 shadow-xl kafal-text-primary">
+      {/* Clean Audio Error Recovery Card */}
+      {streamError && (
+        <div
+          role="alert"
+          className="fixed top-[max(5rem,calc(env(safe-area-inset-top,0px)+4.5rem))] left-1/2 -translate-x-1/2 w-[min(92vw,34rem)] z-[58] rounded-2xl overflow-hidden kafal-card border border-[var(--border-hairline)] p-4 flex flex-col justify-between gap-3 shadow-xl kafal-text-primary"
+        >
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md kafal-highlight-bg text-[10px] font-extrabold uppercase tracking-wider">
                 <AlertTriangle className="w-3 h-3" />
-                <span>Audio Stream Unavailable</span>
+                <span>Exact match not found</span>
               </span>
               <h4 className="font-display font-extrabold text-sm truncate mt-1">
                 {currentTrack.title}
@@ -1515,15 +1950,14 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
                 {currentTrack.artist} · {getTrackLanguageLabel(currentTrack)}
               </p>
             </div>
-            <label className="flex items-center gap-1.5 text-[10px] font-bold cursor-pointer shrink-0 select-none">
-              <input
-                type="checkbox"
-                checked={autoAdvanceOnFail}
-                onChange={(e) => setAutoAdvanceOnFail(e.target.checked)}
-                className="kafal-scrubber w-3.5 h-3.5"
-              />
-              <span>Auto-Skip</span>
-            </label>
+            <button
+              type="button"
+              onClick={() => setStreamError(false)}
+              aria-label="Dismiss error"
+              className="px-2 py-1 rounded-lg text-[11px] font-bold kafal-text-secondary hover:kafal-text-primary cursor-pointer shrink-0"
+            >
+              ✕
+            </button>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -1536,6 +1970,49 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
               <span>Retry</span>
             </button>
 
+            {onOpenVersionPicker && (
+              <button
+                type="button"
+                onClick={() => {
+                  setStreamError(false);
+                  onOpenVersionPicker(currentTrack);
+                }}
+                className="px-3 py-1.5 rounded-lg bg-white/10 border border-white/18 hover:bg-white/16 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+              >
+                <span>Pick Version</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={handleTryYouTubeManually}
+              className="px-3 py-1.5 rounded-lg bg-[#FF3B5C]/15 text-[#FF3B5C] border border-[#FF3B5C]/30 hover:bg-[#FF3B5C]/25 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+            >
+              <Youtube className="w-3.5 h-3.5" />
+              <span>Try YouTube</span>
+            </button>
+
+            <a
+              href={ytMusicSearchUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="px-3 py-1.5 rounded-lg bg-white/8 border border-white/15 hover:bg-white/14 text-[11px] font-bold flex items-center gap-1"
+            >
+              <ExternalLink className="w-3 h-3" />
+              <span>Search on YouTube Music</span>
+            </a>
+
+            {onPlayMusicVideo && extractCleanYouTubeId(currentTrack.youtubeId) && (
+              <button
+                type="button"
+                onClick={() => onPlayMusicVideo(currentTrack)}
+                className="px-3 py-1.5 rounded-lg bg-[#FF3B5C]/10 text-[#FF3B5C] border border-[#FF3B5C]/25 hover:bg-[#FF3B5C]/20 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+              >
+                <Play className="w-3 h-3 fill-current" />
+                <span>Play music video</span>
+              </button>
+            )}
+
             {onSkipNext && (
               <button
                 type="button"
@@ -1543,7 +2020,7 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
                 className="px-3 py-1.5 rounded-lg kafal-highlight-bg text-[11px] font-bold flex items-center gap-1 cursor-pointer"
               >
                 <SkipForward className="w-3 h-3 fill-current" />
-                <span>Next Track</span>
+                <span>Next</span>
               </button>
             )}
           </div>

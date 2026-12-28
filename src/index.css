@@ -32,12 +32,26 @@ html,
   --card-shadow: 0 10px 28px -12px rgba(9, 9, 11, 0.10);
   --pill-shadow: 0 8px 22px -6px rgba(255, 59, 92, 0.34);
   --capsule-shadow: 0 18px 40px -12px rgba(9, 9, 11, 0.14), 0 0 0 1px rgba(9, 9, 11, 0.08);
-  --glass-bg: rgba(255, 255, 255, 0.86);
-  --nav-pill-bg: rgba(255, 255, 255, 0.88);
+  --glass-bg: rgba(255, 255, 255, 0.56);
+  --glass-card-bg: rgba(255, 255, 255, 0.46);
+  --glass-tile-bg: rgba(255, 255, 255, 0.50);
+  --glass-mini-bg: rgba(255, 255, 255, 0.58);
+  --glass-sheet-bg: rgba(255, 255, 255, 0.72);
+  --glass-row-bg: rgba(255, 255, 255, 0.34);
+  --glass-row-hover: rgba(255, 255, 255, 0.56);
+  --glass-card-border: rgba(255, 255, 255, 0.85);
+  --glass-card-stroke: rgba(255, 255, 255, 0.72);
+  --glass-card-outer-stroke: rgba(9, 9, 11, 0.08);
+  --glass-card-highlight: inset 0 1px 1px rgba(255, 255, 255, 0.96), inset 0 -1px 0 rgba(255, 255, 255, 0.45), 0 16px 38px -14px rgba(9, 9, 11, 0.14), 0 0 0 1px rgba(9, 9, 11, 0.05);
+  --glass-mini-shadow: inset 0 1.5px 1px rgba(255, 255, 255, 0.98), inset 0 -1px 0 rgba(255, 255, 255, 0.5), 0 20px 44px -14px rgba(9, 9, 11, 0.22), 0 0 0 1px rgba(9, 9, 11, 0.06);
+  --nav-pill-bg: rgba(255, 255, 255, 0.56);
+  --ambient-orb-1: rgba(255, 59, 92, 0.28);
+  --ambient-orb-2: rgba(168, 85, 247, 0.24);
+  --ambient-orb-3: rgba(56, 189, 248, 0.22);
   --scrubber-track: rgba(9, 9, 11, 0.14);
-  --feature-pill-bg: rgba(9, 9, 11, 0.05);
-  --feature-pill-border: rgba(9, 9, 11, 0.08);
-  --radius-card: 20px;
+  --feature-pill-bg: rgba(255, 255, 255, 0.52);
+  --feature-pill-border: rgba(255, 255, 255, 0.75);
+  --radius-card: 22px;
   --pad-card: 16px;
   --font-body: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-display: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
@@ -71,11 +85,25 @@ html,
   --card-shadow: 0 12px 32px -12px rgba(0, 0, 0, 0.65);
   --pill-shadow: 0 8px 22px -6px rgba(255, 59, 92, 0.36);
   --capsule-shadow: 0 20px 44px -12px rgba(0, 0, 0, 0.8), 0 0 0 1px rgba(255, 255, 255, 0.06);
-  --glass-bg: rgba(9, 9, 11, 0.82);
-  --nav-pill-bg: rgba(9, 9, 11, 0.80);
+  --glass-bg: rgba(16, 16, 22, 0.48);
+  --glass-card-bg: rgba(26, 26, 36, 0.42);
+  --glass-tile-bg: rgba(28, 28, 38, 0.44);
+  --glass-mini-bg: rgba(22, 22, 32, 0.52);
+  --glass-sheet-bg: rgba(18, 18, 26, 0.74);
+  --glass-row-bg: rgba(255, 255, 255, 0.04);
+  --glass-row-hover: rgba(255, 255, 255, 0.10);
+  --glass-card-border: rgba(255, 255, 255, 0.18);
+  --glass-card-stroke: rgba(255, 255, 255, 0.14);
+  --glass-card-outer-stroke: rgba(255, 255, 255, 0.10);
+  --glass-card-highlight: inset 0 1px 0.5px rgba(255, 255, 255, 0.22), inset 0 -1px 0 rgba(255, 255, 255, 0.04), 0 18px 44px -16px rgba(0, 0, 0, 0.78), 0 0 0 1px rgba(255, 255, 255, 0.06);
+  --glass-mini-shadow: inset 0 1.5px 1px rgba(255, 255, 255, 0.26), inset 0 -1px 0 rgba(255, 255, 255, 0.05), 0 24px 52px -12px rgba(0, 0, 0, 0.88), 0 0 0 1px rgba(255, 255, 255, 0.08);
+  --nav-pill-bg: rgba(18, 18, 26, 0.54);
+  --ambient-orb-1: rgba(255, 59, 92, 0.34);
+  --ambient-orb-2: rgba(139, 92, 246, 0.28);
+  --ambient-orb-3: rgba(14, 165, 233, 0.22);
   --scrubber-track: rgba(255, 255, 255, 0.16);
-  --feature-pill-bg: rgba(255, 255, 255, 0.06);
-  --feature-pill-border: rgba(255, 255, 255, 0.08);
+  --feature-pill-bg: rgba(255, 255, 255, 0.09);
+  --feature-pill-border: rgba(255, 255, 255, 0.16);
 }
 
 /* ==========================================================================
@@ -118,38 +146,180 @@ body {
 }
 
 .kafal-card {
-  background-color: var(--bg-card);
-  border: 1px solid var(--border-hairline);
-  transition: background-color var(--motion-snap) ease, border-color var(--motion-snap) ease;
+  background-color: var(--glass-card-bg);
+  border: 1px solid var(--glass-card-stroke);
+  box-shadow: var(--glass-card-highlight);
+  backdrop-filter: blur(28px) saturate(190%);
+  -webkit-backdrop-filter: blur(28px) saturate(190%);
+  transition: background-color var(--motion-snap) ease, border-color var(--motion-snap) ease, box-shadow var(--motion-snap) ease, transform var(--motion-snap) ease;
 }
 
 .kafal-card-active {
-  background-color: var(--bg-active-card);
-  border: 1px solid rgba(255, 59, 92, 0.45);
+  background: linear-gradient(135deg, rgba(255, 59, 92, 0.16) 0%, var(--glass-card-bg) 100%);
+  border: 1px solid rgba(255, 59, 92, 0.52);
+  box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.34), 0 16px 38px -12px rgba(255, 59, 92, 0.36);
+  backdrop-filter: blur(28px) saturate(195%);
+  -webkit-backdrop-filter: blur(28px) saturate(195%);
 }
 
 .kafal-elevated {
-  background-color: var(--bg-elevated);
+  background-color: var(--glass-tile-bg);
+  backdrop-filter: blur(18px) saturate(165%);
+  -webkit-backdrop-filter: blur(18px) saturate(165%);
 }
 
 .bg-surface,
 .kafal-surface {
-  background-color: var(--bg-surface);
+  background-color: var(--glass-sheet-bg);
+  backdrop-filter: blur(32px) saturate(190%);
+  -webkit-backdrop-filter: blur(32px) saturate(190%);
 }
 
-/* Frosted Glass Bar Surface */
+/* Soft Frosted Glass Surface System */
 .kafal-glass {
   background-color: var(--glass-bg);
-  backdrop-filter: blur(24px) saturate(160%);
-  -webkit-backdrop-filter: blur(24px) saturate(160%);
+  backdrop-filter: blur(32px) saturate(195%);
+  -webkit-backdrop-filter: blur(32px) saturate(195%);
+}
+
+.kafal-soft-glass {
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.16) 0%, transparent 55%), var(--glass-card-bg);
+  border: 1px solid var(--glass-card-stroke);
+  box-shadow: var(--glass-card-highlight);
+  backdrop-filter: blur(30px) saturate(200%);
+  -webkit-backdrop-filter: blur(30px) saturate(200%);
+}
+
+.kafal-soft-glass-header {
+  background-color: var(--glass-bg);
+  border-bottom: 1px solid var(--glass-card-stroke);
+  box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.08), 0 8px 28px -18px rgba(9, 9, 11, 0.28);
+  backdrop-filter: blur(34px) saturate(205%);
+  -webkit-backdrop-filter: blur(34px) saturate(205%);
+}
+
+/* Liquid Glass Mini Player */
+.kafal-glass-mini {
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0.04) 55%), var(--glass-mini-bg);
+  border: 1px solid var(--glass-card-border);
+  box-shadow: var(--glass-mini-shadow);
+  backdrop-filter: blur(38px) saturate(220%);
+  -webkit-backdrop-filter: blur(38px) saturate(220%);
+}
+
+/* Frosted Glass Tile (Quick Picks, Filters, Chips, Cards) */
+.kafal-glass-tile {
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.16) 0%, transparent 65%), var(--glass-tile-bg);
+  border: 1px solid var(--glass-card-stroke);
+  box-shadow: var(--glass-card-highlight);
+  backdrop-filter: blur(26px) saturate(185%);
+  -webkit-backdrop-filter: blur(26px) saturate(185%);
+  transition: background-color var(--motion-snap) ease, border-color var(--motion-snap) ease, box-shadow var(--motion-snap) ease, transform var(--motion-snap) ease;
+}
+
+/* Frosted Glass Track Row */
+.kafal-glass-track-row {
+  background-color: var(--glass-row-bg);
+  border: 1px solid var(--glass-card-stroke);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  backdrop-filter: blur(22px) saturate(175%);
+  -webkit-backdrop-filter: blur(22px) saturate(175%);
+  transition: background-color var(--motion-snap) ease, border-color var(--motion-snap) ease, box-shadow var(--motion-snap) ease, transform var(--motion-snap) ease;
+}
+
+.kafal-glass-track-row:hover {
+  background-color: var(--glass-row-hover);
+  border-color: var(--glass-card-border);
+}
+
+.kafal-glass-track-row-active {
+  background: linear-gradient(110deg, rgba(255, 59, 92, 0.16) 0%, var(--glass-tile-bg) 100%);
+  border: 1px solid rgba(255, 59, 92, 0.45);
+  box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.24), 0 12px 26px -14px rgba(255, 59, 92, 0.34);
+  backdrop-filter: blur(24px) saturate(190%);
+  -webkit-backdrop-filter: blur(24px) saturate(190%);
+}
+
+/* Frosted Glass Artist Portrait Card */
+.kafal-glass-artist {
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.18) 0%, transparent 60%), var(--glass-tile-bg);
+  border: 1px solid var(--glass-card-stroke);
+  box-shadow: var(--glass-card-highlight);
+  backdrop-filter: blur(26px) saturate(190%);
+  -webkit-backdrop-filter: blur(26px) saturate(190%);
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1), border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.kafal-glass-artist:hover {
+  border-color: rgba(255, 59, 92, 0.48);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.35), 0 16px 34px -14px rgba(255, 59, 92, 0.28);
+}
+
+/* Frosted Glass Popover / Context Menu / Sheet */
+.kafal-glass-sheet {
+  background-color: var(--glass-sheet-bg);
+  border: 1px solid var(--glass-card-border);
+  box-shadow: var(--glass-mini-shadow);
+  backdrop-filter: blur(36px) saturate(210%);
+  -webkit-backdrop-filter: blur(36px) saturate(210%);
+}
+
+/* Full-viewport Reactive Ambient Light Stage (GPU-composited only) */
+.kafal-ambient-stage {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.kafal-ambient-aurora {
+  position: absolute;
+  inset: -25%;
+  filter: blur(92px);
+  -webkit-filter: blur(92px);
+  will-change: transform, opacity;
+  animation: kafalAuroraSpin 38s linear infinite;
+}
+
+.kafal-ambient-blob {
+  position: absolute;
+  border-radius: 9999px;
+  filter: blur(84px);
+  -webkit-filter: blur(84px);
+  will-change: transform, opacity;
+  transition: background 900ms ease;
+}
+
+.kafal-ambient-horizon-top {
+  position: absolute;
+  top: -12%;
+  left: -10%;
+  right: -10%;
+  height: 46vh;
+  filter: blur(56px);
+  -webkit-filter: blur(56px);
+  transition: background 900ms ease;
+}
+
+.kafal-ambient-horizon-bottom {
+  position: absolute;
+  bottom: -14%;
+  left: -10%;
+  right: -10%;
+  height: 42vh;
+  filter: blur(60px);
+  -webkit-filter: blur(60px);
+  transition: background 900ms ease;
 }
 
 .kafal-island-capsule,
 .kafal-nav-pill {
   background-color: var(--nav-pill-bg);
-  border: 1px solid var(--border-hairline);
-  backdrop-filter: blur(24px) saturate(160%);
-  -webkit-backdrop-filter: blur(24px) saturate(160%);
+  border: 1px solid var(--glass-card-stroke);
+  box-shadow: var(--glass-card-highlight);
+  backdrop-filter: blur(30px) saturate(195%);
+  -webkit-backdrop-filter: blur(30px) saturate(195%);
 }
 
 .kafal-safe-header {
@@ -165,7 +335,7 @@ body {
 }
 
 .kafal-main-clearance {
-  padding-bottom: calc(9.5rem + env(safe-area-inset-bottom, 0px));
+  padding-bottom: calc(11.5rem + env(safe-area-inset-bottom, 0px));
 }
 
 .kafal-hairline {
@@ -463,18 +633,54 @@ input[type="range"].kafal-range::-webkit-slider-thumb {
   to { transform: rotate(360deg) scale(1.02); }
 }
 
-.kafal-ambient-orb-a { animation: kafalAmbientDriftA calc(15s * var(--ambient-tempo, 1)) ease-in-out infinite; will-change: transform, opacity; }
-.kafal-ambient-orb-b { animation: kafalAmbientDriftB calc(19s * var(--ambient-tempo, 1)) ease-in-out infinite; will-change: transform, opacity; }
-.kafal-ambient-orb-c { animation: kafalAmbientDriftC calc(23s * var(--ambient-tempo, 1)) ease-in-out infinite; will-change: transform, opacity; }
+@keyframes kafalAmbientDriftD {
+  0%, 100% { transform: translate3d(-4%, 2%, 0) scale(0.95); opacity: 0.65; }
+  45% { transform: translate3d(8%, -7%, 0) scale(1.16); opacity: 0.96; }
+  78% { transform: translate3d(-6%, -3%, 0) scale(1.02); opacity: 0.78; }
+}
+@keyframes kafalAmbientDriftE {
+  0%, 100% { transform: translate3d(5%, -3%, 0) scale(1); opacity: 0.72; }
+  35% { transform: translate3d(-8%, 6%, 0) scale(1.12); opacity: 0.95; }
+  70% { transform: translate3d(4%, 8%, 0) scale(0.94); opacity: 0.76; }
+}
+@keyframes kafalAuroraSpin {
+  from { transform: rotate(0deg) scale(1.04); }
+  to { transform: rotate(360deg) scale(1.04); }
+}
+
+.kafal-ambient-orb-a { animation: kafalAmbientDriftA calc(14s * var(--ambient-tempo, 1)) ease-in-out infinite; will-change: transform, opacity; }
+.kafal-ambient-orb-b { animation: kafalAmbientDriftB calc(18s * var(--ambient-tempo, 1)) ease-in-out infinite; will-change: transform, opacity; }
+.kafal-ambient-orb-c { animation: kafalAmbientDriftC calc(22s * var(--ambient-tempo, 1)) ease-in-out infinite; will-change: transform, opacity; }
+.kafal-ambient-orb-d { animation: kafalAmbientDriftD calc(16s * var(--ambient-tempo, 1)) ease-in-out infinite; will-change: transform, opacity; }
+.kafal-ambient-orb-e { animation: kafalAmbientDriftE calc(20s * var(--ambient-tempo, 1)) ease-in-out infinite; will-change: transform, opacity; }
 .kafal-cover-halo-pulse { animation: kafalCoverHaloPulse calc(5.2s * var(--ambient-tempo, 1)) ease-in-out infinite; will-change: transform, opacity; }
 .kafal-ambient-ring-spin { animation: kafalAmbientRingSpin calc(22s * var(--ambient-tempo, 1)) linear infinite; will-change: transform; }
 
 .kafal-ambient-paused .kafal-ambient-orb-a,
 .kafal-ambient-paused .kafal-ambient-orb-b,
 .kafal-ambient-paused .kafal-ambient-orb-c,
+.kafal-ambient-paused .kafal-ambient-orb-d,
+.kafal-ambient-paused .kafal-ambient-orb-e,
+.kafal-ambient-paused .kafal-ambient-aurora,
 .kafal-ambient-paused .kafal-cover-halo-pulse,
 .kafal-ambient-paused .kafal-ambient-ring-spin {
   animation-play-state: paused !important;
+}
+
+@keyframes kafalMarquee {
+  0%, 18% {
+    transform: translate3d(0, 0, 0);
+  }
+  82%, 100% {
+    transform: translate3d(var(--marquee-offset, 0px), 0, 0);
+  }
+}
+
+.kafal-marquee-animate {
+  display: inline-block;
+  white-space: nowrap;
+  will-change: transform;
+  animation: kafalMarquee var(--marquee-duration, 9s) linear infinite alternate;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -492,8 +698,12 @@ input[type="range"].kafal-range::-webkit-slider-thumb {
   .kafal-ambient-orb-a,
   .kafal-ambient-orb-b,
   .kafal-ambient-orb-c,
+  .kafal-ambient-orb-d,
+  .kafal-ambient-orb-e,
+  .kafal-ambient-aurora,
   .kafal-cover-halo-pulse,
-  .kafal-ambient-ring-spin {
+  .kafal-ambient-ring-spin,
+  .kafal-marquee-animate {
     animation: none !important;
   }
 }

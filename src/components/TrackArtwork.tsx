@@ -17,6 +17,7 @@ interface TrackArtworkProps {
   fallbackCandidates?: ArtworkFallbackCandidate[];
   artworkKind?: SquareArtworkKind;
   loading?: 'lazy' | 'eager';
+  fetchPriority?: 'high' | 'low' | 'auto';
   variant?: SafeCoverVariant;
   className?: string;
   imgClassName?: string;
@@ -36,6 +37,7 @@ export const TrackArtwork: React.FC<TrackArtworkProps> = React.memo(({
   fallbackCandidates,
   artworkKind = 'track',
   loading,
+  fetchPriority,
   variant = 'card',
   className = '',
   imgClassName = 'w-full h-full object-cover object-center',
@@ -65,6 +67,7 @@ export const TrackArtwork: React.FC<TrackArtworkProps> = React.memo(({
       fallbackCandidates={fallbackCandidates}
       artworkKind={artworkKind}
       loading={loading}
+      fetchPriority={fetchPriority}
       alt={alt}
       variant={variant}
       className={className}

@@ -7,6 +7,7 @@ import {
   ListStart,
   MoreHorizontal,
   Radio,
+  Youtube,
 } from 'lucide-react';
 import { Track } from '../data/tracks';
 import { getDynamicDisplayYear, isVerified2026Track } from '../utils/freshnessEngine';
@@ -30,6 +31,9 @@ interface EditorialTrackRowProps {
   onPlayNext?: (e: React.MouseEvent) => void;
   onAddToQueue?: (e: React.MouseEvent) => void;
   onStartArtistRadio?: (e: React.MouseEvent) => void;
+  hasPlaybackIssue?: boolean;
+  onTryYouTube?: (e: React.MouseEvent) => void;
+  onPickVersion?: (e: React.MouseEvent) => void;
 }
 
 function formatTrackDuration(secs: number): string {
@@ -53,6 +57,9 @@ export const EditorialTrackRow: React.FC<EditorialTrackRowProps> = ({
   onPlayNext,
   onAddToQueue,
   onStartArtistRadio,
+  hasPlaybackIssue = false,
+  onTryYouTube,
+  onPickVersion,
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -95,12 +102,12 @@ export const EditorialTrackRow: React.FC<EditorialTrackRowProps> = ({
       animate="visible"
       whileTap={prefersReducedMotion ? undefined : { scale: 0.992 }}
       onClick={onPlay}
-      className={`relative py-3 px-1.5 flex items-center justify-between gap-3 cursor-pointer group transition-colors rounded-xl ${
+      className={`relative py-2.5 px-2.5 flex items-center justify-between gap-3 cursor-pointer group transition-all rounded-2xl mb-1.5 ${
         menuOpen ? 'z-20' : ''
       } ${
         isCurrent
-          ? 'bg-[var(--accent-primary)]/[0.08]'
-          : 'hover:bg-[var(--bg-elevated)]/65'
+          ? 'kafal-glass-track-row-active'
+          : 'kafal-glass-track-row'
       }`}
     >
       <div className="flex items-center gap-3.5 min-w-0 flex-1">
@@ -155,8 +162,22 @@ export const EditorialTrackRow: React.FC<EditorialTrackRowProps> = ({
         </div>
       </div>
 
-      {/* Right: Non-truncating Duration + Heart + ••• Overflow Menu */}
+      {/* Right: Optional Try YouTube fallback + Duration + Heart + ••• Overflow Menu */}
       <div className="flex items-center gap-1 shrink-0" ref={menuRef}>
+        {hasPlaybackIssue && onTryYouTube && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onTryYouTube(e);
+            }}
+            className="min-h-[28px] px-2.5 py-1 rounded-full bg-[#FF3B5C]/15 border border-[#FF3B5C]/35 hover:bg-[#FF3B5C]/25 text-[#FF3B5C] text-[10px] font-bold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer transition-colors shrink-0 mr-1"
+            title="Play this song using YouTube Music fallback"
+          >
+            <Youtube className="w-3 h-3 shrink-0" />
+            <span>Try YouTube</span>
+          </button>
+        )}
         <span className="text-[11px] font-mono tabular-nums kafal-text-muted shrink-0 pr-0.5">
           {durationLabel}
         </span>
@@ -199,7 +220,7 @@ export const EditorialTrackRow: React.FC<EditorialTrackRowProps> = ({
           {menuOpen && (
             <div
               onClick={(e) => e.stopPropagation()}
-              className="absolute right-0 top-10 z-30 w-48 rounded-2xl kafal-card bg-[var(--bg-card)] shadow-xl p-1.5 space-y-0.5 animate-fade-in-up"
+              className="absolute right-0 top-10 z-30 w-48 rounded-2xl kafal-glass-sheet p-1.5 space-y-0.5 animate-fade-in-up"
             >
               {onPlayNext && (
                 <button
@@ -228,6 +249,36 @@ export const EditorialTrackRow: React.FC<EditorialTrackRowProps> = ({
                 >
                   <ListPlus className="w-3.5 h-3.5 kafal-accent-text shrink-0" />
                   <span>Add to Queue</span>
+                </button>
+              )}
+
+              {onTryYouTube && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onTryYouTube(e);
+                    setMenuOpen(false);
+                  }}
+                  className="w-full px-3 py-2 rounded-xl text-left text-xs font-semibold text-[#FF3B5C] hover:bg-[#FF3B5C]/12 flex items-center gap-2.5 cursor-pointer transition-colors"
+                >
+                  <Youtube className="w-3.5 h-3.5 shrink-0" />
+                  <span>Try YouTube Fallback</span>
+                </button>
+              )}
+
+              {onPickVersion && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onPickVersion(e);
+                    setMenuOpen(false);
+                  }}
+                  className="w-full px-3 py-2 rounded-xl text-left text-xs font-semibold kafal-text-primary hover:bg-[var(--bg-elevated)] flex items-center gap-2.5 cursor-pointer transition-colors"
+                >
+                  <ListStart className="w-3.5 h-3.5 kafal-accent-text shrink-0" />
+                  <span>Wrong Song? Pick Version</span>
                 </button>
               )}
 

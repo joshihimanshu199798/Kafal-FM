@@ -355,16 +355,22 @@ interface ExtractedMeta {
 function extractMediaMetadata(
   url: string,
   kind: LocalMediaKind,
-  needThumbnail: boolean
+  needThumbnail: boolean,
+  seekFraction = 0.1
 ): Promise<ExtractedMeta> {
   return new Promise((resolve) => {
-    const timeoutMs = kind === 'video' ? 5500 : 3500;
+    const timeoutMs = kind === 'video' ? (needThumbnail ? 5500 : 2800) : 2500;
     let settled = false;
 
     const finish = (meta: ExtractedMeta) => {
       if (settled) return;
       settled = true;
       window.clearTimeout(timer);
+      el.onloadedmetadata = null;
+      el.onerror = null;
+      if (kind === 'video') {
+        (el as HTMLVideoElement).onseeked = null;
+      }
       el.removeAttribute('src');
       el.load();
       resolve(meta);
@@ -399,10 +405,14 @@ function extractMediaMetadata(
         return;
       }
 
-      const targetTime = durationSec > 4 ? Math.min(durationSec * 0.12, 18) : Math.min(durationSec * 0.4, 1);
+      const targetTime =
+        durationSec > 0
+          ? Math.max(0.05, Math.min(durationSec * seekFraction, Math.max(0.5, durationSec - 0.1)))
+          : 0.2;
+
       const captureFrame = () => {
         try {
-          const maxW = 320;
+          const maxW = 360;
           const scale = width > maxW ? maxW / width : 1;
           const cw = Math.max(1, Math.round(width * scale));
           const ch = Math.max(1, Math.round(height * scale));
@@ -424,13 +434,117 @@ function extractMediaMetadata(
 
       v.onseeked = captureFrame;
       try {
-        v.currentTime = Math.max(0.05, targetTime);
+        v.currentTime = targetTime;
       } catch {
         captureFrame();
       }
     };
 
     el.src = url;
+  });
+}
+
+// ── Concurrency-2 Background Thumbnail Queue (10% Duration) ──────────────────
+
+const MAX_CONCURRENT_THUMBS = 2;
+interface ThumbQueueTask {
+  item: LocalMediaItem;
+  resolve: (url: string | null) => void;
+}
+const thumbQueue: ThumbQueueTask[] = [];
+const activeThumbIds = new Set<string>();
+const queuedThumbWaiters = new Map<string, Array<(url: string | null) => void>>();
+const failedThumbIds = new Set<string>();
+let activeThumbWorkers = 0;
+
+function drainThumbQueue(): void {
+  while (activeThumbWorkers < MAX_CONCURRENT_THUMBS && thumbQueue.length > 0) {
+    const task = thumbQueue.shift();
+    if (!task) break;
+    const { item } = task;
+    activeThumbWorkers += 1;
+    activeThumbIds.add(item.id);
+
+    const playbackUrl = getSessionPlaybackUrl(item);
+    if (!playbackUrl) {
+      activeThumbWorkers -= 1;
+      activeThumbIds.delete(item.id);
+      const waiters = queuedThumbWaiters.get(item.id) || [];
+      queuedThumbWaiters.delete(item.id);
+      waiters.forEach((w) => w(null));
+      continue;
+    }
+
+    void extractMediaMetadata(playbackUrl, 'video', true, 0.1)
+      .then(async (meta) => {
+        const dataUrl = meta.thumbnailDataUrl || null;
+        if (dataUrl) {
+          await saveThumbnailDataUrl(item.id, dataUrl);
+          if (
+            (!item.durationSec && meta.durationSec > 0) ||
+            (!item.width && meta.width)
+          ) {
+            await saveLocalMediaItem({
+              ...item,
+              durationSec: item.durationSec || meta.durationSec,
+              width: item.width || meta.width,
+              height: item.height || meta.height,
+            });
+          }
+        } else {
+          failedThumbIds.add(item.id);
+        }
+        return dataUrl;
+      })
+      .catch(() => {
+        failedThumbIds.add(item.id);
+        return null;
+      })
+      .then((dataUrl) => {
+        const waiters = queuedThumbWaiters.get(item.id) || [];
+        queuedThumbWaiters.delete(item.id);
+        waiters.forEach((w) => w(dataUrl));
+      })
+      .finally(() => {
+        activeThumbWorkers -= 1;
+        activeThumbIds.delete(item.id);
+        drainThumbQueue();
+      });
+  }
+}
+
+export function getCachedMemoryThumbnail(id: string): string | null {
+  return memoryThumbCache.get(id) || null;
+}
+
+/**
+ * Generates a video frame thumbnail at 10% of duration using a concurrency-2
+ * background queue and caches it in IndexedDB (`kafal_local_media_v1`).
+ */
+export function enqueueVideoThumbnail(
+  item: LocalMediaItem,
+  options?: { priority?: boolean }
+): Promise<string | null> {
+  if (item.kind !== 'video') return Promise.resolve(null);
+  const cached = memoryThumbCache.get(item.id);
+  if (cached) return Promise.resolve(cached);
+  if (failedThumbIds.has(item.id)) return Promise.resolve(null);
+  if (!hasActiveSessionFile(item)) return Promise.resolve(null);
+
+  return new Promise((resolve) => {
+    const existingWaiters = queuedThumbWaiters.get(item.id);
+    if (existingWaiters) {
+      existingWaiters.push(resolve);
+      return;
+    }
+    queuedThumbWaiters.set(item.id, [resolve]);
+    const task: ThumbQueueTask = { item, resolve };
+    if (options?.priority) {
+      thumbQueue.unshift(task);
+    } else {
+      thumbQueue.push(task);
+    }
+    drainThumbQueue();
   });
 }
 
@@ -442,8 +556,8 @@ export interface ImportProgress {
 
 /**
  * Imports local audio/video files from file pickers or directory scans.
- * Re-attaches File references for previously known items so cached metadata
- * and thumbnails are preserved without regenerating thumbnails.
+ * Never blocks on thumbnail generation — video thumbnails are generated lazily
+ * via the concurrency-2 background queue at 10% duration.
  */
 export async function importLocalMediaFiles(
   fileList: FileList | File[],
@@ -451,6 +565,7 @@ export async function importLocalMediaFiles(
   options?: {
     fallbackFolder?: string;
     onProgress?: (progress: ImportProgress) => void;
+    onBatchItems?: (items: LocalMediaItem[]) => void;
     shouldCancel?: () => boolean;
   }
 ): Promise<{
@@ -500,14 +615,12 @@ export async function importLocalMediaFiles(
 
     const ext = getExtension(file.name);
     const { title, artist } = parseFileNameMeta(file.name);
-    const folder = resolveFolderName(file, options?.fallbackFolder || (kind === 'video' ? 'Videos' : 'Music'));
-    const hasCachedThumb = memoryThumbCache.has(id);
-    const extracted = await extractMediaMetadata(playbackUrl, kind, kind === 'video' && !hasCachedThumb);
-
-    if (extracted.thumbnailDataUrl) {
-      newThumbnails[id] = extracted.thumbnailDataUrl;
-      await saveThumbnailDataUrl(id, extracted.thumbnailDataUrl);
-    }
+    const folder = resolveFolderName(
+      file,
+      options?.fallbackFolder || (kind === 'video' ? 'Videos' : 'Music')
+    );
+    // Extract fast metadata only (thumbnails are generated asynchronously in a 2-worker queue)
+    const extracted = await extractMediaMetadata(playbackUrl, kind, false);
 
     const durationSec = extracted.durationSec || 0;
     const bitrateKbps =
@@ -544,6 +657,14 @@ export async function importLocalMediaFiles(
     await saveLocalMediaItem(item);
     existingMap.set(id, item);
     importedCount++;
+
+    // Stream imported batches out so the user can keep browsing while scanning runs
+    if (options?.onBatchItems && importedCount % 6 === 0) {
+      options.onBatchItems(
+        Array.from(existingMap.values()).sort((a, b) => b.addedAt - a.addedAt)
+      );
+      await new Promise((r) => window.setTimeout(r, 0));
+    }
   }
 
   options?.onProgress?.({ done: files.length, total: files.length, currentName: '' });
@@ -664,3 +785,215 @@ export function formatResolutionLabel(width?: number, height?: number): string |
   if (height >= 480) return '480p';
   return `${width}×${height}`;
 }
+
+// ── Video Library Sorting, Metadata-Only Filtering & Pinned Folders ──────────
+
+export type VideoSortOption =
+  | 'recently-added'
+  | 'name-asc'
+  | 'name-desc'
+  | 'largest'
+  | 'smallest'
+  | 'longest'
+  | 'shortest';
+
+export type VideoMetadataFilter =
+  | 'all'
+  | 'short'
+  | 'large'
+  | 'recent';
+
+export const LARGE_VIDEO_BYTES = 100 * 1024 * 1024; // 100 MB
+export const SHORT_VIDEO_SEC = 120; // 2 minutes
+export const RECENT_VIDEO_WINDOW_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+const PINNED_VIDEO_FOLDERS_KEY = 'kafal_video_pinned_folders_v1';
+
+export function matchesLocalMediaQuery(
+  item: Pick<
+    LocalMediaItem,
+    'title' | 'fileName' | 'artist' | 'album' | 'folder' | 'codecLabel' | 'extension'
+  >,
+  rawQuery: string
+): boolean {
+  const q = (rawQuery || '').trim().toLowerCase();
+  if (!q) return true;
+  const hay = [
+    item.title,
+    item.fileName,
+    item.artist,
+    item.album,
+    item.folder,
+    item.codecLabel,
+    item.extension,
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+  return q.split(/\s+/).every((token) => hay.includes(token));
+}
+
+/**
+ * Strictly metadata-based video filter. Never guesses movie/show categories from filenames.
+ */
+export function filterLocalVideos(
+  videos: LocalMediaItem[],
+  filter: VideoMetadataFilter,
+  nowMs: number = Date.now()
+): LocalMediaItem[] {
+  switch (filter) {
+    case 'short':
+      return videos.filter((v) => v.durationSec > 0 && v.durationSec < SHORT_VIDEO_SEC);
+    case 'large':
+      return videos.filter((v) => v.size >= LARGE_VIDEO_BYTES);
+    case 'recent':
+      return videos.filter((v) => {
+        const ts = Math.max(v.addedAt || 0, v.lastModified || 0);
+        return nowMs - ts <= RECENT_VIDEO_WINDOW_MS;
+      });
+    case 'all':
+    default:
+      return videos;
+  }
+}
+
+export function sortLocalVideos(
+  videos: LocalMediaItem[],
+  sortBy: VideoSortOption
+): LocalMediaItem[] {
+  const list = [...videos];
+  switch (sortBy) {
+    case 'name-asc':
+      return list.sort((a, b) => a.title.localeCompare(b.title));
+    case 'name-desc':
+      return list.sort((a, b) => b.title.localeCompare(a.title));
+    case 'largest':
+      return list.sort((a, b) => (b.size || 0) - (a.size || 0));
+    case 'smallest':
+      return list.sort((a, b) => (a.size || 0) - (b.size || 0));
+    case 'longest':
+      return list.sort((a, b) => (b.durationSec || 0) - (a.durationSec || 0));
+    case 'shortest':
+      return list.sort((a, b) => {
+        const da = a.durationSec > 0 ? a.durationSec : Number.MAX_SAFE_INTEGER;
+        const db = b.durationSec > 0 ? b.durationSec : Number.MAX_SAFE_INTEGER;
+        return da - db;
+      });
+    case 'recently-added':
+    default:
+      return list.sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0));
+  }
+}
+
+export function readPinnedVideoFolders(): string[] {
+  if (typeof localStorage === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(PINNED_VIDEO_FOLDERS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((x): x is string => typeof x === 'string' && x.trim().length > 0);
+  } catch {
+    return [];
+  }
+}
+
+export function togglePinnedVideoFolder(folder: string): string[] {
+  const clean = folder.trim();
+  if (!clean) return readPinnedVideoFolders();
+  const current = readPinnedVideoFolders();
+  const exists = current.includes(clean);
+  const next = exists
+    ? current.filter((f) => f !== clean)
+    : [clean, ...current].slice(0, 20);
+  if (typeof localStorage !== 'undefined') {
+    try {
+      localStorage.setItem(PINNED_VIDEO_FOLDERS_KEY, JSON.stringify(next));
+    } catch {
+      // ignore quota errors
+    }
+  }
+  return next;
+}
+
+/**
+ * Removes stale native MediaStore records that are no longer reported on device
+ * while keeping imported browser files and metadata of existing items intact.
+ */
+export function findStaleNativeItemIds(
+  existingItems: LocalMediaItem[],
+  reportedNativeUris: Set<string>
+): string[] {
+  if (reportedNativeUris.size === 0) return [];
+  return existingItems
+    .filter((item) => item.nativeUri && !reportedNativeUris.has(item.nativeUri))
+    .map((item) => item.id);
+}
+
+// ── Per-Video Playback Preferences (Speed, Aspect, Subtitle Choice) ──────────
+
+export interface VideoPlaybackPrefs {
+  speed?: number;
+  aspectMode?: 'fit' | 'cover' | 'stretch' | 'original' | '16:9' | '4:3';
+  subtitleEnabled?: boolean;
+  subtitleTrackName?: string | null;
+  updatedAt: number;
+}
+
+const VIDEO_PREFS_STORAGE_KEY = 'kafal_video_prefs_v1';
+
+function readAllVideoPrefsMap(): Record<string, VideoPlaybackPrefs> {
+  if (typeof localStorage === 'undefined') return {};
+  try {
+    const raw = localStorage.getItem(VIDEO_PREFS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, VideoPlaybackPrefs>) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function readVideoPlaybackPrefs(videoId: string): VideoPlaybackPrefs | null {
+  if (!videoId) return null;
+  const all = readAllVideoPrefsMap();
+  return all[videoId] || null;
+}
+
+export function saveVideoPlaybackPrefs(
+  videoId: string,
+  patch: Partial<Omit<VideoPlaybackPrefs, 'updatedAt'>>
+): void {
+  if (!videoId || typeof localStorage === 'undefined') return;
+  try {
+    const all = readAllVideoPrefsMap();
+    const prev = all[videoId] || { updatedAt: Date.now() };
+    all[videoId] = {
+      ...prev,
+      ...patch,
+      updatedAt: Date.now(),
+    };
+    // Prune to newest 300 entries to prevent unbounded storage growth
+    const entries = Object.entries(all);
+    if (entries.length > 300) {
+      entries.sort((a, b) => (b[1]?.updatedAt || 0) - (a[1]?.updatedAt || 0));
+      const trimmed: Record<string, VideoPlaybackPrefs> = {};
+      for (const [k, v] of entries.slice(0, 300)) {
+        trimmed[k] = v;
+      }
+      localStorage.setItem(VIDEO_PREFS_STORAGE_KEY, JSON.stringify(trimmed));
+      return;
+    }
+    localStorage.setItem(VIDEO_PREFS_STORAGE_KEY, JSON.stringify(all));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function isRecentVideoItem(
+  item: Pick<LocalMediaItem, 'addedAt' | 'lastModified'>,
+  nowMs: number = Date.now()
+): boolean {
+  const ts = Math.max(item.addedAt || 0, item.lastModified || 0);
+  return ts > 0 && nowMs - ts <= RECENT_VIDEO_WINDOW_MS;
+}
+

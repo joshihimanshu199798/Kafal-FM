@@ -3,6 +3,7 @@ import { ArtistProfile } from '../data/tracks';
 import { ARTIST_EXTENDED_META } from '../data/cultureAndMediaData';
 import { MULTI_LANGUAGE_ARTIST_META } from '../data/multiLanguageCatalog';
 import { extractCleanYouTubeId } from '../utils/artworkFallback';
+import { getInstantArtistArtwork } from '../utils/instantArtworkResolver';
 import { SafeCoverImage } from './SafeCoverImage';
 
 interface ArtistPortraitAvatarProps {
@@ -19,11 +20,10 @@ interface ArtistPortraitAvatarProps {
 }
 
 /**
- * Clean artist portrait avatar powered by SafeCoverImage:
- * - Cascades hqdefault.jpg -> mqdefault.jpg -> default.jpg (and external portrait URL if non-YouTube)
- * - Rejects YouTube 120x90 grey placeholders automatically
- * - Strict `object-cover object-top` portrait framing with edge crop for video stills
- * - Deterministic Nanda Devi Glacier / Copper / Midnight monogram fallback only after all URLs fail
+ * Clean artist portrait avatar powered by the shared SafeCoverImage:
+ * - Resolves photoUrl -> extendedMeta.coverImageUrl -> ytimg hqdefault synchronously on frame 1
+ * - Upgrades in background to a clean square artist portrait when available
+ * - Rejects only YouTube 120x90 placeholders and retries mqdefault -> default cover on error
  */
 export const ArtistPortraitAvatar: React.FC<ArtistPortraitAvatarProps> = ({
   artist = null,
@@ -40,22 +40,28 @@ export const ArtistPortraitAvatar: React.FC<ArtistPortraitAvatarProps> = ({
     ? ARTIST_EXTENDED_META[artist.id] || MULTI_LANGUAGE_ARTIST_META[artist.id]
     : null;
 
-  const resolvedSrc = useMemo(
-    () =>
-      coverImageUrl ||
-      extendedMeta?.coverImageUrl ||
-      artist?.photoUrl ||
-      '',
-    [coverImageUrl, extendedMeta?.coverImageUrl, artist?.photoUrl]
-  );
-
   const resolvedVideoId = useMemo(
     () =>
       extractCleanYouTubeId(photoVideoId) ||
       extractCleanYouTubeId(artist?.photoVideoId) ||
-      extractCleanYouTubeId(resolvedSrc) ||
+      extractCleanYouTubeId(coverImageUrl) ||
+      extractCleanYouTubeId(extendedMeta?.coverImageUrl) ||
       '',
-    [photoVideoId, artist?.photoVideoId, resolvedSrc]
+    [photoVideoId, artist?.photoVideoId, coverImageUrl, extendedMeta?.coverImageUrl]
+  );
+
+  const resolvedSrc = useMemo(
+    () =>
+      getInstantArtistArtwork(
+        {
+          id: artist?.id || name,
+          name,
+          photoUrl: coverImageUrl || artist?.photoUrl,
+          photoVideoId: resolvedVideoId,
+        },
+        extendedMeta?.coverImageUrl
+      ),
+    [artist?.id, artist?.photoUrl, coverImageUrl, extendedMeta?.coverImageUrl, name, resolvedVideoId]
   );
 
   return (
@@ -68,7 +74,8 @@ export const ArtistPortraitAvatar: React.FC<ArtistPortraitAvatarProps> = ({
       alt={name}
       variant="avatar"
       loading={loading}
-      enableRecovery={false}
+      fetchPriority={loading === 'eager' ? 'high' : 'auto'}
+      preferSquareArt={true}
       className={`${sizeClass} ${roundedClass} ${ringClass} shrink-0 ${className}`}
       imgClassName="w-full h-full object-cover object-top"
     />

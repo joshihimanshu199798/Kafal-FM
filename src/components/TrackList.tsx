@@ -33,7 +33,7 @@ export const TrackList: React.FC<TrackListProps> = ({
   };
 
   return (
-    <div className="kafal-card rounded-2xl overflow-hidden divide-y divide-[var(--border-hairline)]">
+    <div className="space-y-1.5">
       {matches.map(({ track, matchedLyric }, idx) => {
         const isCurrent = currentTrack.id === track.id;
         const isFavorite = favorites.includes(track.id);
@@ -52,10 +52,10 @@ export const TrackList: React.FC<TrackListProps> = ({
               }
             }}
             style={{ animationDelay: `${Math.min(idx, 12) * 25}ms` }}
-            className={`group flex items-center gap-3.5 px-4 py-3 transition-colors cursor-pointer select-none animate-fade-in-up ${
+            className={`group flex items-center gap-3.5 px-3.5 py-3 rounded-2xl transition-all cursor-pointer select-none animate-fade-in-up ${
               isCurrent
-                ? 'bg-[var(--bg-active-card)]'
-                : 'hover:bg-[var(--bg-elevated)]/70'
+                ? 'kafal-glass-track-row-active'
+                : 'kafal-glass-track-row'
             }`}
           >
             {/* Track Number */}

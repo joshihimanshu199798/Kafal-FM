@@ -11,12 +11,17 @@ import {
   Shuffle,
   Trash2,
   X,
+  Youtube,
 } from 'lucide-react';
 import { Track } from '../data/tracks';
 import {
   ImportedPlaylistRecord,
   importedPlaylistToKafalTracks,
 } from '../services/spotifyImport';
+import {
+  getPlaybackIssue,
+  subscribePlaybackIssues,
+} from '../utils/playbackIssuesStore';
 import { SafeCoverImage } from './SafeCoverImage';
 import { AnimatedEqualizerIcon } from './AnimatedEqualizerIcon';
 
@@ -31,6 +36,7 @@ interface ImportedPlaylistDetailSheetProps {
   onTogglePlayPause: () => void;
   onRefreshPlaylist?: (playlist: ImportedPlaylistRecord) => Promise<void> | void;
   onDeletePlaylist?: (playlist: ImportedPlaylistRecord) => void;
+  onTryYouTubeTrack?: (track: Track, queue: Track[]) => void;
 }
 
 function formatTrackDuration(secs?: number): string {
@@ -66,9 +72,15 @@ export const ImportedPlaylistDetailSheet: React.FC<
   onTogglePlayPause,
   onRefreshPlaylist,
   onDeletePlaylist,
+  onTryYouTubeTrack,
 }) => {
   const prefersReducedMotion = useReducedMotion();
   const [filterQuery, setFilterQuery] = useState('');
+  const [issuesTick, setIssuesTick] = useState(0);
+
+  useEffect(() => {
+    return subscribePlaybackIssues(() => setIssuesTick((n) => n + 1));
+  }, []);
 
   // Reset search filter whenever the active playlist changes or sheet closes
   useEffect(() => {
@@ -366,15 +378,25 @@ export const ImportedPlaylistDetailSheet: React.FC<
               ) : (
                 indexedFilteredTracks.map(({ track, originalIndex }) => {
                   const isCurrent = currentTrackId === track.id;
+                  // Reading issuesTick keeps unplayable status reactive
+                  const issue = issuesTick >= 0 ? getPlaybackIssue(track.id) : null;
                   return (
-                    <button
+                    <div
                       key={`${playlist.id}-row-${track.id}-${originalIndex}`}
-                      type="button"
                       onClick={() => {
                         if (isCurrent) {
                           onTogglePlayPause();
                         } else {
                           onPlayTrack(track, playableTracks);
+                        }
+                      }}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          if (isCurrent) onTogglePlayPause();
+                          else onPlayTrack(track, playableTracks);
                         }
                       }}
                       className={`w-full min-h-[60px] px-2.5 py-2 rounded-2xl flex items-center gap-3 text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] ${
@@ -430,8 +452,22 @@ export const ImportedPlaylistDetailSheet: React.FC<
                         </p>
                       </div>
 
-                      {/* Duration + Play Indicator */}
-                      <div className="flex items-center gap-2.5 shrink-0">
+                      {/* Duration + Optional Try YouTube + Play Indicator */}
+                      <div className="flex items-center gap-2 shrink-0">
+                        {issue && onTryYouTubeTrack && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onTryYouTubeTrack(track, playableTracks);
+                            }}
+                            title="Play with YouTube Music fallback"
+                            className="min-h-[28px] px-2.5 py-1 rounded-full bg-[#FF3B5C]/15 border border-[#FF3B5C]/35 hover:bg-[#FF3B5C]/25 text-[#FF3B5C] text-[10px] font-bold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer transition-colors"
+                          >
+                            <Youtube className="w-3 h-3 shrink-0" />
+                            <span>Try YouTube</span>
+                          </button>
+                        )}
                         <span className="text-xs font-medium kafal-text-muted kafal-tabular">
                           {formatTrackDuration(track.durationSeconds)}
                         </span>
@@ -450,7 +486,7 @@ export const ImportedPlaylistDetailSheet: React.FC<
                           )}
                         </span>
                       </div>
-                    </button>
+                    </div>
                   );
                 })
               )}

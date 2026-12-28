@@ -191,7 +191,7 @@ export const EditorialTrackGridCard: React.FC<EditorialTrackGridCardProps> = ({
                 <span>NEW</span>
               </span>
             )}
-            <span className="px-2 py-0.5 rounded-md bg-black/80 text-[10px] font-bold text-white font-mono tabular-nums">
+            <span className="px-2 py-0.5 rounded-md bg-black/55 backdrop-blur-md border border-white/20 text-[10px] font-bold text-white font-mono tabular-nums">
               {yearLabel}
             </span>
           </div>
@@ -203,10 +203,10 @@ export const EditorialTrackGridCard: React.FC<EditorialTrackGridCardProps> = ({
               e.stopPropagation();
               onToggleFavorite(e);
             }}
-            className={`absolute top-2 right-2 w-8 h-8 rounded-full flex items-center justify-center transition-transform active:scale-90 cursor-pointer ${
+            className={`absolute top-2 right-2 w-8 h-8 rounded-full flex items-center justify-center transition-transform active:scale-90 cursor-pointer backdrop-blur-md border ${
               isFavorite
-                ? 'bg-rose-500 text-white shadow-sm'
-                : 'bg-black/50 text-white/85 hover:bg-black/75'
+                ? 'bg-rose-500/90 border-white/30 text-white shadow-sm'
+                : 'bg-black/45 border-white/20 text-white/90 hover:bg-black/65'
             }`}
             title={isFavorite ? 'Remove from favorites' : 'Save to favorites'}
             aria-label={
@@ -257,7 +257,7 @@ export const EditorialTrackGridCard: React.FC<EditorialTrackGridCardProps> = ({
       {/* Bottom Metadata & Action Footer */}
       <div className="pt-2 border-t border-[var(--border-hairline)] flex items-center justify-between gap-1.5">
         <div className="flex items-center gap-1 min-w-0">
-          <span className="px-2 py-0.5 rounded-full kafal-elevated text-[10px] font-bold kafal-text-secondary truncate">
+          <span className="px-2 py-0.5 rounded-full bg-white/45 dark:bg-white/[0.10] border border-white/60 dark:border-white/[0.14] backdrop-blur-md text-[10px] font-bold kafal-text-secondary truncate">
             {languageLabel}
           </span>
           {isCopyrightFreeTrack(track) ? (

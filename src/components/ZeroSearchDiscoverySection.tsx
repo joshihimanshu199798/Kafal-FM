@@ -361,7 +361,7 @@ export const DailyArtistClusterShelf: React.FC<
                 <p className="font-display font-bold text-xs sm:text-[13px] kafal-text-primary truncate leading-snug">
                   {mix.title}
                 </p>
-                <p className="text-[11px] kafal-text-secondary line-clamp-2 leading-snug">
+                <p className="text-[11px] kafal-text-secondary truncate leading-snug">
                   {mix.subtitle}
                 </p>
               </div>

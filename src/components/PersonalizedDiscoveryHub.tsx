@@ -1,14 +1,9 @@
 import React, { useMemo, useState } from 'react';
 import {
-  BookmarkPlus,
-  Calendar,
   Heart,
   Pause,
   Play,
   Radio,
-  RefreshCw,
-  Shuffle,
-  Sparkles,
 } from 'lucide-react';
 import { Track } from '../data/tracks';
 import { CatalogAlbum } from '../utils/albumGroupingEngine';
@@ -24,6 +19,7 @@ import { TrackArtwork } from './TrackArtwork';
 
 interface PersonalizedDiscoveryHubProps {
   bundle: PersonalizationBundle;
+  isLoading?: boolean;
   currentTrackId: string | null;
   isPlaying: boolean;
   favorites: string[];
@@ -89,7 +85,8 @@ const SongCard = React.memo(function SongCard({
           alt={track.title}
           artist={track.artist}
           variant="card"
-          loading="lazy"
+          loading="eager"
+          fetchPriority="high"
           isActive={isCurrent}
           isPlaying={isPlaying}
           showEqualizer={isCurrent}
@@ -194,7 +191,8 @@ const AlbumCard = React.memo(function AlbumCard({
           artist={album.artist}
           artworkKind="album"
           variant="card"
-          loading="lazy"
+          loading="eager"
+          fetchPriority="high"
           className="w-full h-full"
         />
         <button
@@ -363,6 +361,7 @@ const AlbumShelfRow: React.FC<{
 
 export const PersonalizedDiscoveryHub: React.FC<PersonalizedDiscoveryHubProps> = React.memo(({
   bundle,
+  isLoading = false,
   currentTrackId,
   isPlaying,
   favorites,
@@ -370,21 +369,14 @@ export const PersonalizedDiscoveryHub: React.FC<PersonalizedDiscoveryHubProps> =
   onPlayTrack,
   onTogglePlayPause,
   onToggleFavorite,
-  onSavePlaylist,
-  onRefreshDiscoverWeekly,
   onOpenAlbum,
   onPlayAlbum,
   onToggleSaveAlbum,
 }) => {
   const [filter, setFilter] = useState<ExploreShelfFilter>('all');
-  const [isRefreshingDw, setIsRefreshingDw] = useState(false);
   const favoriteSet = useMemo(() => new Set(favorites), [favorites]);
   const savedAlbumSet = useMemo(() => new Set(savedAlbumIds), [savedAlbumIds]);
 
-  const dwTracks = useMemo(
-    () => bundle.discoverWeekly.items.map((i) => i.track),
-    [bundle.discoverWeekly.items]
-  );
   const rrTracks = useMemo(
     () => bundle.releaseRadar.items.map((i) => i.track),
     [bundle.releaseRadar.items]
@@ -395,7 +387,9 @@ export const PersonalizedDiscoveryHub: React.FC<PersonalizedDiscoveryHubProps> =
       (s) => s.id !== 'discover-weekly' && s.id !== 'release-radar'
     );
     if (filter === 'albums') return [];
-    if (filter === 'new') return [];
+    if (filter === 'new') {
+      return rest.filter((s) => s.id === 'new-releases-language');
+    }
     return rest;
   }, [bundle.songShelves, filter]);
 
@@ -407,7 +401,31 @@ export const PersonalizedDiscoveryHub: React.FC<PersonalizedDiscoveryHubProps> =
     return bundle.albumShelves;
   }, [bundle.albumShelves, filter]);
 
-  const dwCoverTrack = dwTracks[0];
+  const hasAnyContent =
+    rrTracks.length > 0 ||
+    visibleSongShelves.length > 0 ||
+    visibleAlbumShelves.length > 0;
+
+  if (isLoading && !hasAnyContent) {
+    return (
+      <div className="space-y-6" aria-busy="true" aria-label="Loading personalized recommendations">
+        {[0, 1].map((row) => (
+          <div key={row} className="space-y-3">
+            <div className="h-5 w-44 rounded-lg bg-[var(--bg-elevated)] animate-pulse" />
+            <div className="flex gap-3.5 overflow-hidden">
+              {[0, 1, 2, 3].map((card) => (
+                <div key={card} className="w-[152px] sm:w-[168px] shrink-0 space-y-2">
+                  <div className="aspect-square w-full rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-hairline)] animate-pulse" />
+                  <div className="h-3.5 w-3/4 rounded bg-[var(--bg-elevated)] animate-pulse" />
+                  <div className="h-3 w-1/2 rounded bg-[var(--bg-elevated)] animate-pulse" />
+                </div>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-7">
@@ -438,102 +456,6 @@ export const PersonalizedDiscoveryHub: React.FC<PersonalizedDiscoveryHubProps> =
           );
         })}
       </div>
-
-      {/* Discover Weekly Hero Card */}
-      {(filter === 'all' || filter === 'for-you') && dwTracks.length > 0 && (
-        <section
-          aria-label="Discover Weekly"
-          className="kafal-card rounded-3xl p-4 sm:p-5 border border-[var(--border-hairline)]"
-        >
-          <div className="flex flex-col sm:flex-row gap-4 sm:items-center">
-            <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-2xl overflow-hidden shrink-0 border border-[var(--border-hairline)] bg-[var(--bg-elevated)]">
-              <TrackArtwork
-                trackId={dwCoverTrack?.id}
-                uniqueOwnerId="discover-weekly-hero"
-                videoId={dwCoverTrack?.youtubeId}
-                thumbnailUrl={dwCoverTrack?.thumbnailUrl}
-                alt="Discover Weekly"
-                artist={dwCoverTrack?.artist}
-                variant="card"
-                loading="eager"
-                className="w-full h-full"
-              />
-            </div>
-
-            <div className="flex-1 min-w-0 space-y-2">
-              <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider kafal-accent-text">
-                <Sparkles className="w-3.5 h-3.5" />
-                <span>Discover Weekly</span>
-              </div>
-              <h2 className="font-display font-extrabold text-xl sm:text-2xl kafal-text-primary leading-tight">
-                Your weekly mixtape of fresh music
-              </h2>
-              <p className="text-xs kafal-text-secondary flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                <span>{dwTracks.length} songs</span>
-                <span aria-hidden="true">·</span>
-                <span className="inline-flex items-center gap-1">
-                  <Calendar className="w-3 h-3" />
-                  Refreshes {bundle.discoverWeekly.refreshLabel}
-                </span>
-              </p>
-
-              <div className="flex flex-wrap items-center gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={() => onPlayTrack(dwTracks[0], dwTracks)}
-                  className="min-h-[42px] px-5 rounded-full bg-[var(--accent-primary)] text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer kafal-press"
-                >
-                  <Play className="w-3.5 h-3.5 fill-current" />
-                  <span>Play All</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const shuffled = buildSmartDiscoveryQueue(
-                      [...dwTracks].sort(() => Math.random() - 0.5)
-                    );
-                    if (shuffled[0]) onPlayTrack(shuffled[0], shuffled);
-                  }}
-                  className="min-h-[42px] px-4 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-hairline)] kafal-text-primary text-xs font-bold flex items-center gap-1.5 cursor-pointer kafal-press"
-                >
-                  <Shuffle className="w-3.5 h-3.5" />
-                  <span>Shuffle</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    onSavePlaylist(
-                      `Discover Weekly · ${bundle.discoverWeekly.weekKey}`,
-                      dwTracks
-                    )
-                  }
-                  className="min-h-[42px] px-4 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-hairline)] kafal-text-primary text-xs font-bold flex items-center gap-1.5 cursor-pointer kafal-press"
-                >
-                  <BookmarkPlus className="w-3.5 h-3.5" />
-                  <span>Save to Vault</span>
-                </button>
-                {onRefreshDiscoverWeekly && (
-                  <button
-                    type="button"
-                    aria-label="Refresh Discover Weekly"
-                    onClick={() => {
-                      setIsRefreshingDw(true);
-                      onRefreshDiscoverWeekly();
-                      globalThis.setTimeout(() => setIsRefreshingDw(false), 550);
-                    }}
-                    className="min-h-[42px] px-4 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-hairline)] kafal-text-primary text-xs font-bold flex items-center gap-1.5 cursor-pointer kafal-press"
-                  >
-                    <RefreshCw
-                      className={`w-3.5 h-3.5 ${isRefreshingDw ? 'animate-spin kafal-accent-text' : ''}`}
-                    />
-                    <span>Refresh</span>
-                  </button>
-                )}
-              </div>
-            </div>
-          </div>
-        </section>
-      )}
 
       {/* Release Radar Shelf */}
       {(filter === 'all' || filter === 'new') && rrTracks.length > 0 && (

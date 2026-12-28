@@ -200,6 +200,11 @@ export const PopularThrowbacksShelf: React.FC<PopularThrowbacksShelfProps> = ({
                         ? (e) => onStartArtistRadio(track, e)
                         : undefined
                     }
+                    onMoreLikeSong={
+                      onStartArtistRadio
+                        ? (e) => onStartArtistRadio(track, e)
+                        : undefined
+                    }
                   />
                 </div>
                 <p className="text-xs kafal-text-secondary truncate leading-snug">

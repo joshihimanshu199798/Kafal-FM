@@ -2576,6 +2576,14 @@ export function isValidTrackForLanguages(
     return true;
   }
 
+  // Treat live search results with languageId 'unmapped' as valid for the language check
+  if (
+    track.isInternetDiscovered &&
+    (!track.languageId || track.languageId === 'unmapped')
+  ) {
+    return true;
+  }
+
   // 4. Require `track.language` and `track.languageId` to match `selectedLanguages`
   const matchesPrimaryLanguage = normalizedSelected.some((langId) =>
     trackMatchesLanguageId(track, langId)

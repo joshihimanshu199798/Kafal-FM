@@ -141,18 +141,18 @@ export const HomeArtistStrip: React.FC<HomeArtistStripProps> = ({
               type="button"
               onClick={() => onSelectArtist(artist.id)}
               style={{ animationDelay: `${idx * 30}ms` }}
-              className="group flex flex-col items-center text-center w-[96px] sm:w-[112px] shrink-0 cursor-pointer transition-transform duration-150 active:scale-95 animate-fade-in-up"
+              className="group flex flex-col items-center text-center w-[112px] sm:w-[126px] shrink-0 p-2.5 rounded-[22px] kafal-glass-artist cursor-pointer active:scale-95 animate-fade-in-up"
             >
               <div
                 className={`p-[3px] rounded-full transition-all duration-200 ${
                   isSelected
-                    ? 'ring-2 ring-[#FF3B5C] shadow-[0_6px_20px_rgba(255,59,92,0.28)]'
-                    : 'ring-1 ring-black/[0.06] dark:ring-white/[0.08] group-hover:ring-2 group-hover:ring-[#FF3B5C]/70'
+                    ? 'ring-2 ring-[#FF3B5C] shadow-[0_6px_24px_rgba(255,59,92,0.38)]'
+                    : 'ring-1 ring-white/60 dark:ring-white/20 group-hover:ring-2 group-hover:ring-[#FF3B5C]/75'
                 }`}
               >
                 <CircularArtistAvatar
                   artist={artist}
-                  sizeClass="w-[82px] h-[82px] sm:w-[96px] sm:h-[96px]"
+                  sizeClass="w-[78px] h-[78px] sm:w-[90px] sm:h-[90px]"
                 />
               </div>
               <p className="font-display text-xs font-bold leading-snug kafal-text-primary w-full mt-2.5 truncate group-hover:text-[#FF3B5C] transition-colors">
@@ -1316,8 +1316,8 @@ export const ArtistHub: React.FC<ArtistHubProps> = ({
         </div>
       </div>
 
-      {/* Clean Portrait Grid */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-x-4 gap-y-6">
+      {/* Frosted Glass Artist Portrait Grid */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3.5 sm:gap-4">
         {filteredArtists.map((artist, idx) => {
           const artistTracks = getArtistTracks(artist);
 
@@ -1326,13 +1326,13 @@ export const ArtistHub: React.FC<ArtistHubProps> = ({
               key={artist.id}
               onClick={() => onSelectArtistId(artist.id)}
               style={{ animationDelay: `${Math.min(idx, 12) * 28}ms` }}
-              className="group relative flex flex-col items-center text-center cursor-pointer transition-transform duration-150 active:scale-[0.97] animate-fade-in-up"
+              className="group relative flex flex-col items-center text-center p-4 rounded-[26px] kafal-glass-artist cursor-pointer active:scale-[0.97] animate-fade-in-up"
             >
               <div className="relative">
-                <div className="p-[3px] rounded-full ring-1 ring-black/[0.06] dark:ring-white/[0.08] group-hover:ring-2 group-hover:ring-[#FF3B5C] transition-all duration-200 shadow-sm">
+                <div className="p-[3px] rounded-full ring-1 ring-white/70 dark:ring-white/22 group-hover:ring-2 group-hover:ring-[#FF3B5C] transition-all duration-200 shadow-[0_10px_28px_-8px_rgba(0,0,0,0.28)]">
                   <CircularArtistAvatar
                     artist={artist}
-                    sizeClass="w-28 h-28 sm:w-32 sm:h-32"
+                    sizeClass="w-24 h-24 sm:w-28 sm:h-28"
                   />
                 </div>
                 <button
@@ -1343,7 +1343,7 @@ export const ArtistHub: React.FC<ArtistHubProps> = ({
                   }}
                   aria-label={`Share ${artist.name}`}
                   title={`Share ${artist.name}`}
-                  className="absolute bottom-1 right-1 w-8 h-8 rounded-full bg-white/95 dark:bg-[#141417]/95 border border-black/[0.08] dark:border-white/[0.12] flex items-center justify-center kafal-text-secondary hover:text-[#FF3B5C] shadow-md cursor-pointer opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity"
+                  className="absolute bottom-0.5 right-0.5 w-8 h-8 rounded-full bg-white/68 dark:bg-[#14141C]/62 backdrop-blur-xl border border-white/75 dark:border-white/20 flex items-center justify-center kafal-text-primary hover:text-[#FF3B5C] shadow-md cursor-pointer opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity"
                 >
                   <Share2 className="w-3.5 h-3.5" />
                 </button>

@@ -1,11 +1,15 @@
 import { Track } from '../data/tracks';
 import { isYouTubeThumbnailUrl, sanitizeImageUrl } from './artworkFallback';
 import { canUseSameOriginApi } from './capacitorRuntime';
+import {
+  logRejectedAlbumCover,
+  verifyStrictAlbumCandidate,
+} from './albumMatchVerification';
 import { cacheThumbnailUrlLocally } from './offlineCache';
 import { parseTrackEntities } from './trackMetadataParser';
 
-// Bumped to v5 to refresh scoped cover resolution and soundtrack artwork matching
-const SQUARE_ARTWORK_CACHE_KEY = 'kafal_square_artwork_cache_v5';
+// Bumped to v6 to enforce strict >=0.8 album+artist matching and clear unverified cached covers
+const SQUARE_ARTWORK_CACHE_KEY = 'kafal_square_artwork_cache_v6';
 const CACHE_TTL_MS = 14 * 24 * 60 * 60 * 1000; // 14 days
 const MAX_CACHE_ENTRIES = 520;
 const REQUEST_TIMEOUT_MS = 4200;
@@ -521,6 +525,21 @@ async function queryItunesSquareArtwork(
         );
         if (!candidateUrl || isUrlExcluded(candidateUrl, excludedUrls)) continue;
 
+        const candidateAlbum = item.collectionName || item.trackName || '';
+        const candidateArtist = item.artistName || '';
+
+        if (entity === 'album') {
+          const verdict = verifyStrictAlbumCandidate({
+            source: 'itunes',
+            albumTitle: cleanTitle,
+            artist: primaryArtist,
+            candidateAlbum,
+            candidateArtist,
+            candidateUrl,
+          });
+          if (!verdict.accepted) continue;
+        }
+
         // Hard-block compilation / chart / genre banner albums ("Top Tracks of 2026 India", "PUNJABI", "V-POP ICON")
         if (
           isCompilationOrBannerRelease(
@@ -534,7 +553,7 @@ async function queryItunesSquareArtwork(
 
         const targetName =
           entity === 'album'
-            ? item.collectionName || item.trackName || ''
+            ? candidateAlbum
             : item.trackName || item.collectionName || '';
         const titleScore = cleanTitle ? tokenOverlap(cleanTitle, targetName) : 0.5;
         const collectionScore = cleanTitle
@@ -542,7 +561,7 @@ async function queryItunesSquareArtwork(
           : 0.5;
         const effectiveTitleScore = Math.max(titleScore, collectionScore * 0.92);
         const artistScore = hasRealArtist
-          ? tokenOverlap(primaryArtist, item.artistName || '')
+          ? tokenOverlap(primaryArtist, candidateArtist)
           : 0.6;
 
         // Require BOTH title AND artist relevance so wrong-artist foreign pop songs (e.g. V-POP ICON) never match
@@ -617,14 +636,18 @@ function pickBestJioSaavnImage(
 async function queryJioSaavnSquareArtwork(
   cleanTitle: string,
   primaryArtist: string,
-  excludedUrls: Set<string>
+  excludedUrls: Set<string>,
+  kind: SquareArtworkKind = 'track'
 ): Promise<string | null> {
   const hasRealArtist = !isGenericArtistInput(primaryArtist);
   const term = `${cleanTitle} ${hasRealArtist ? primaryArtist : ''}`.trim();
   if (!term) return null;
 
+  const isAlbumMode = kind === 'album';
   const endpoints = [
-    `https://jiosaavn-api-privatecvc2.vercel.app/search/songs?query=${encodeURIComponent(term)}&limit=10`,
+    isAlbumMode
+      ? `https://jiosaavn-api-privatecvc2.vercel.app/search/albums?query=${encodeURIComponent(term)}&limit=10`
+      : `https://jiosaavn-api-privatecvc2.vercel.app/search/songs?query=${encodeURIComponent(term)}&limit=10`,
   ];
 
   for (const endpoint of endpoints) {
@@ -657,10 +680,38 @@ async function queryJioSaavnSquareArtwork(
         if (!candidateUrl || isUrlExcluded(candidateUrl, excludedUrls)) continue;
 
         const itemTitle = item.name || item.title || '';
+        const primaryArtistsRaw = item.primaryArtists as unknown;
+        const primaryArtistsStr =
+          typeof primaryArtistsRaw === 'string'
+            ? primaryArtistsRaw
+            : Array.isArray(primaryArtistsRaw)
+              ? primaryArtistsRaw
+                  .map((a) =>
+                    typeof a === 'string'
+                      ? a
+                      : a && typeof a === 'object'
+                        ? String((a as { name?: string }).name || '')
+                        : ''
+                  )
+                  .filter(Boolean)
+                  .join(' ')
+              : '';
         const itemArtist =
-          item.primaryArtists ||
-          (item.artists?.primary || []).map((a) => a.name || '').join(' ');
-        const albumName = item.album?.name || '';
+          (item.artists?.primary || []).map((a) => a.name || '').filter(Boolean).join(' ') ||
+          primaryArtistsStr;
+        const albumName = isAlbumMode ? itemTitle : item.album?.name || '';
+
+        if (isAlbumMode) {
+          const verdict = verifyStrictAlbumCandidate({
+            source: 'jiosaavn',
+            albumTitle: cleanTitle,
+            artist: primaryArtist,
+            candidateAlbum: albumName,
+            candidateArtist: itemArtist,
+            candidateUrl,
+          });
+          if (!verdict.accepted) continue;
+        }
 
         // Hard-block compilation / chart / banner albums on JioSaavn too
         if (isCompilationOrBannerRelease(albumName, itemArtist, cleanTitle)) {
@@ -804,14 +855,53 @@ export async function resolveCleanSquareCover(
               title?: string;
               artist?: string;
               album?: string;
+              source?: string;
+            }>;
+            rejected?: Array<{
+              source?: string;
+              albumTitle?: string;
+              artist?: string;
+              candidateAlbum?: string;
+              candidateArtist?: string;
+              candidateUrl?: string;
+              titleSimilarity?: number;
+              artistSimilarity?: number;
+              reason?: string;
             }>;
           };
+          if (qKind === 'album' && Array.isArray(json.rejected)) {
+            for (const r of json.rejected) {
+              logRejectedAlbumCover({
+                source: r.source || 'server',
+                albumTitle: r.albumTitle || qTitle,
+                artist: r.artist || qArtist,
+                candidateAlbum: r.candidateAlbum || '',
+                candidateArtist: r.candidateArtist || '',
+                candidateUrl: r.candidateUrl,
+                titleSimilarity: typeof r.titleSimilarity === 'number' ? r.titleSimilarity : 0,
+                artistSimilarity: typeof r.artistSimilarity === 'number' ? r.artistSimilarity : 0,
+                reason: r.reason || 'rejected by server strict matcher',
+                timestamp: Date.now(),
+              });
+            }
+          }
           const list = Array.isArray(json.candidates) ? json.candidates : [];
           for (const item of list) {
             const up = upgradeToHighResSquareUrl(item.url);
             if (!up || isUrlExcluded(up, liveExcluded)) continue;
             if (isCompilationOrBannerRelease(item.album, item.artist, qTitle)) {
               continue;
+            }
+            if (qKind === 'album') {
+              const verdict = verifyStrictAlbumCandidate({
+                source: item.source || 'artwork-search',
+                albumTitle: qTitle,
+                artist: qArtist,
+                candidateAlbum: item.album || item.title,
+                candidateArtist: item.artist,
+                candidateUrl: up,
+              });
+              if (!verdict.accepted) continue;
             }
             return up;
           }
@@ -828,7 +918,7 @@ export async function resolveCleanSquareCover(
         query.uniqueOwnerId
       );
       const entityOrder: Array<'album' | 'song'> =
-        query.kind === 'album' ? ['album', 'song'] : ['song', 'album'];
+        query.kind === 'album' ? ['album'] : ['song', 'album'];
 
       let resolved: string | null = null;
 
@@ -868,12 +958,14 @@ export async function resolveCleanSquareCover(
         resolved = await queryJioSaavnSquareArtwork(
           primaryTitle,
           artist,
-          liveExcluded
+          liveExcluded,
+          query.kind || 'track'
         );
       }
 
-      // 3. Walk distinct album/mix fallback track candidates so mismatched cards never collide
-      if (!resolved && extraCandidates.length > 0) {
+      // 3. Walk distinct mix/artist fallback track candidates ONLY for non-album kinds
+      // (For albums, never substitute an unrelated track search as the cached album cover — fall back to lead track artwork in UI)
+      if (!resolved && query.kind !== 'album' && extraCandidates.length > 0) {
         const seenAttempt = new Set<string>([
           `${normalizeForMatch(primaryTitle)}|${normalizeForMatch(artist)}`,
         ]);
@@ -896,13 +988,18 @@ export async function resolveCleanSquareCover(
               liveExcluded
             )) ||
             (await queryItunesSquareArtwork(cTitle, cArtist, 'song', liveExcluded)) ||
-            (await queryJioSaavnSquareArtwork(cTitle, cArtist, liveExcluded));
+            (await queryJioSaavnSquareArtwork(cTitle, cArtist, liveExcluded, 'track'));
           if (resolved) break;
         }
       }
 
-      // 4. Secondary title (e.g. album's lead track if album title was a curated edition)
-      if (!resolved && secondaryTitle && secondaryTitle !== primaryTitle) {
+      // 4. Secondary title ONLY for non-album kinds
+      if (
+        !resolved &&
+        query.kind !== 'album' &&
+        secondaryTitle &&
+        secondaryTitle !== primaryTitle
+      ) {
         const liveExcluded = buildEffectiveExcludedUrls(
           query.excludeUrls,
           query.uniqueOwnerId
@@ -923,7 +1020,8 @@ export async function resolveCleanSquareCover(
           (await queryJioSaavnSquareArtwork(
             secondaryTitle,
             artist,
-            liveExcluded
+            liveExcluded,
+            'track'
           ));
       }
 

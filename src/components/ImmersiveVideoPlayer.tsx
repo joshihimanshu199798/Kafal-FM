@@ -31,6 +31,8 @@ import {
   formatFileSize,
   formatResolutionLabel,
   getSessionPlaybackUrl,
+  readVideoPlaybackPrefs,
+  saveVideoPlaybackPrefs,
 } from '../utils/localMediaLibrary';
 import {
   SubtitleStyleSettings,
@@ -50,8 +52,23 @@ interface AudioTrackLike {
   enabled: boolean;
 }
 
+interface ExternalSubtitleSource {
+  id: string;
+  label: string;
+  language?: string;
+  format?: 'vtt' | 'srt';
+  url: string;
+}
+
 interface ImmersiveVideoPlayerProps {
   item: LocalMediaItem;
+  thumbnailUrl?: string;
+  nextVideoTitle?: string;
+  nextVideoFolder?: string;
+  nextVideoThumbnail?: string;
+  streamUrlOverride?: string | null;
+  externalSubtitleUrls?: ExternalSubtitleSource[];
+  attributionNotice?: string;
   onClose: () => void;
   onProgress: (itemId: string, posSec: number, durationSec: number, markPlayed?: boolean) => void;
   onNext?: () => void;
@@ -72,6 +89,13 @@ const SUB_COLORS = ['#FFFFFF', '#FFE066', '#72EFDD', '#F472B6', '#C4B5FD'];
 
 export const ImmersiveVideoPlayer: React.FC<ImmersiveVideoPlayerProps> = ({
   item,
+  thumbnailUrl,
+  nextVideoTitle,
+  nextVideoFolder,
+  nextVideoThumbnail,
+  streamUrlOverride,
+  externalSubtitleUrls,
+  attributionNotice,
   onClose,
   onProgress,
   onNext,
@@ -87,13 +111,18 @@ export const ImmersiveVideoPlayer: React.FC<ImmersiveVideoPlayerProps> = ({
   const hideTimerRef = useRef<number | null>(null);
   const unlockHideTimerRef = useRef<number | null>(null);
   const hudTimerRef = useRef<number | null>(null);
+  const resumeBannerTimerRef = useRef<number | null>(null);
+  const upNextTimerRef = useRef<number | null>(null);
   const lastTapRef = useRef<{ time: number; side: 'left' | 'right' } | null>(null);
   const hasRestoredPosRef = useRef(false);
   const lastSavedPosRef = useRef(0);
   const isSeekingRef = useRef(false);
+  const prefsHydratedIdRef = useRef<string | null>(null);
+  const resumeOverridePosRef = useRef<number | null>(null);
 
   // Latest-value refs to avoid stale closures in timers / unmount cleanup
   const onProgressRef = useRef(onProgress);
+  const onNextRef = useRef(onNext);
   const currentTimeRef = useRef(item.playbackPosSec || 0);
   const durationRef = useRef(item.durationSec || 0);
   const isPlayingRef = useRef(false);
@@ -103,6 +132,10 @@ export const ImmersiveVideoPlayer: React.FC<ImmersiveVideoPlayerProps> = ({
   useEffect(() => {
     onProgressRef.current = onProgress;
   }, [onProgress]);
+
+  useEffect(() => {
+    onNextRef.current = onNext;
+  }, [onNext]);
 
   // Gesture state ref
   const gestureRef = useRef<{
@@ -123,20 +156,28 @@ export const ImmersiveVideoPlayer: React.FC<ImmersiveVideoPlayerProps> = ({
     previewSeek: 0,
   });
 
-  const mediaUrl = useMemo(() => getSessionPlaybackUrl(item), [item]);
+  const mediaUrl = useMemo(
+    () => (streamUrlOverride ? streamUrlOverride : getSessionPlaybackUrl(item)),
+    [streamUrlOverride, item]
+  );
   const [stageSize, setStageSize] = useState<{ width: number; height: number }>({
     width: typeof window !== 'undefined' ? window.innerWidth : 1280,
     height: typeof window !== 'undefined' ? window.innerHeight : 720,
   });
 
+  const initialVideoPrefs = useMemo(() => readVideoPlaybackPrefs(item.id), [item.id]);
+
   const [isPlaying, setIsPlaying] = useState(false);
+  const [isBuffering, setIsBuffering] = useState(false);
   const [currentTime, setCurrentTime] = useState(item.playbackPosSec || 0);
   const [duration, setDuration] = useState(item.durationSec || 0);
   const [volume, setVolume] = useState(1);
   const [isMuted, setIsMuted] = useState(false);
   const [brightness, setBrightness] = useState(1); // 0.35..1.4
-  const [speed, setSpeed] = useState(1);
-  const [aspectMode, setAspectMode] = useState<AspectRatioMode>('fit');
+  const [speed, setSpeed] = useState(() => initialVideoPrefs?.speed ?? 1);
+  const [aspectMode, setAspectMode] = useState<AspectRatioMode>(
+    () => initialVideoPrefs?.aspectMode ?? 'fit'
+  );
   const [zoom, setZoom] = useState(1);
   const [controlsVisible, setControlsVisible] = useState(true);
   const [locked, setLocked] = useState(false);
@@ -144,6 +185,18 @@ export const ImmersiveVideoPlayer: React.FC<ImmersiveVideoPlayerProps> = ({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [backgroundAudio, setBackgroundAudio] = useState(false);
   const [decodeError, setDecodeError] = useState<string | null>(null);
+  const [decodeDiagnostics, setDecodeDiagnostics] = useState<{
+    code: number | null;
+    codeName: string;
+    detail: string;
+    mimeType: string;
+    container: string;
+    codecLabel: string;
+    canPlayType: string;
+  } | null>(null);
+  const [resumeBannerSec, setResumeBannerSec] = useState<number | null>(null);
+  const [upNextCountdownSec, setUpNextCountdownSec] = useState<number | null>(null);
+  const [scrubPreviewSec, setScrubPreviewSec] = useState<number | null>(null);
 
   // Panels
   const [activeSheet, setActiveSheet] = useState<'none' | 'settings' | 'subtitles' | 'tracks'>('none');
@@ -151,7 +204,56 @@ export const ImmersiveVideoPlayer: React.FC<ImmersiveVideoPlayerProps> = ({
   // Subtitles
   const [subtitleTracks, setSubtitleTracks] = useState<SubtitleTrackData[]>([]);
   const [activeSubTrackId, setActiveSubTrackId] = useState<string | null>(null);
-  const [subStyle, setSubStyle] = useState<SubtitleStyleSettings>(() => loadSubtitleStyle());
+  const [subStyle, setSubStyle] = useState<SubtitleStyleSettings>(() => {
+    const base = loadSubtitleStyle();
+    if (typeof initialVideoPrefs?.subtitleEnabled === 'boolean') {
+      return { ...base, enabled: initialVideoPrefs.subtitleEnabled };
+    }
+    return base;
+  });
+
+  // Auto-load external subtitle URLs (e.g. from free movie archives) into existing subtitle engine
+  const externalSubsKey = useMemo(
+    () => (externalSubtitleUrls || []).map((s) => `${s.id}:${s.url}`).join('|'),
+    [externalSubtitleUrls]
+  );
+
+  useEffect(() => {
+    if (!externalSubtitleUrls || externalSubtitleUrls.length === 0) return;
+    let canceled = false;
+    (async () => {
+      const loaded: SubtitleTrackData[] = [];
+      for (const sub of externalSubtitleUrls.slice(0, 6)) {
+        try {
+          const resp = await fetch(sub.url);
+          if (!resp.ok || canceled) continue;
+          const text = await resp.text();
+          if (!text.trim() || canceled) continue;
+          const fileName = `${sub.label || sub.language || 'Subtitle'}.${sub.format || 'vtt'}`;
+          const parsed = parseSubtitleFile(fileName, text);
+          if (parsed.cues.length > 0) {
+            loaded.push({
+              ...parsed,
+              id: `ext_${sub.id}`,
+              name: sub.label || parsed.name,
+            });
+          }
+        } catch {
+          // Silently skip unavailable external subtitle track
+        }
+      }
+      if (canceled || loaded.length === 0) return;
+      setSubtitleTracks((prev) => {
+        const existingIds = new Set(prev.map((t) => t.id));
+        const fresh = loaded.filter((t) => !existingIds.has(t.id));
+        return fresh.length > 0 ? [...prev, ...fresh] : prev;
+      });
+      setActiveSubTrackId((prev) => prev || loaded[0].id);
+    })();
+    return () => {
+      canceled = true;
+    };
+  }, [externalSubsKey, item.id]);
 
   // Embedded audio tracks
   const [audioTracks, setAudioTracks] = useState<AudioTrackLike[]>([]);
@@ -296,18 +398,95 @@ export const ImmersiveVideoPlayer: React.FC<ImmersiveVideoPlayerProps> = ({
     }
   }, [volume, isMuted]);
 
-  // Reset restore state ONLY when switching to a different video item
+  const cancelUpNextCountdown = useCallback(() => {
+    if (upNextTimerRef.current) {
+      window.clearInterval(upNextTimerRef.current);
+      upNextTimerRef.current = null;
+    }
+    setUpNextCountdownSec(null);
+  }, []);
+
+  const startUpNextCountdown = useCallback(() => {
+    if (!onNextRef.current) return;
+    cancelUpNextCountdown();
+    setUpNextCountdownSec(5);
+    upNextTimerRef.current = window.setInterval(() => {
+      setUpNextCountdownSec((prev) => {
+        if (prev === null) return null;
+        if (prev <= 1) {
+          if (upNextTimerRef.current) {
+            window.clearInterval(upNextTimerRef.current);
+            upNextTimerRef.current = null;
+          }
+          onNextRef.current?.();
+          return null;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+  }, [cancelUpNextCountdown]);
+
+  const handleStartOver = useCallback(() => {
+    const v = videoRef.current;
+    cancelUpNextCountdown();
+    setResumeBannerSec(null);
+    resumeOverridePosRef.current = 0;
+    if (v) {
+      v.currentTime = 0;
+      if (v.paused) {
+        void v.play().catch(() => {});
+      }
+    }
+    setCurrentTime(0);
+    lastSavedPosRef.current = 0;
+    onProgressRef.current(item.id, 0, durationRef.current);
+    showHud('info', 'Restarted from 0:00', undefined, 1100);
+    scheduleHideControls();
+  }, [cancelUpNextCountdown, item.id, scheduleHideControls, showHud]);
+
+  // Reset restore state & hydrate per-video prefs ONLY when switching to a different video item
   useEffect(() => {
     hasRestoredPosRef.current = false;
+    resumeOverridePosRef.current = null;
     lastSavedPosRef.current = 0;
+    prefsHydratedIdRef.current = null;
+    cancelUpNextCountdown();
+    setResumeBannerSec(null);
+    setScrubPreviewSec(null);
+    setIsBuffering(false);
     setDecodeError(null);
     setCurrentTime(item.playbackPosSec || 0);
     setDuration(item.durationSec || 0);
     setControlsVisible(true);
     setLocked(false);
     setActiveSheet('none');
+
+    const prefs = readVideoPlaybackPrefs(item.id);
+    setSpeed(prefs?.speed ?? 1);
+    setAspectMode(prefs?.aspectMode ?? 'fit');
+    if (typeof prefs?.subtitleEnabled === 'boolean') {
+      const enabledFlag = prefs.subtitleEnabled;
+      setSubStyle((prev) => ({ ...prev, enabled: enabledFlag }));
+    }
+    if (prefs?.subtitleTrackName) {
+      const matched = subtitleTracks.find((t) => t.name === prefs.subtitleTrackName);
+      if (matched) setActiveSubTrackId(matched.id);
+    }
+    prefsHydratedIdRef.current = item.id;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [item.id]);
+
+  // Save per-video speed, aspectMode, and subtitle preference whenever changed after hydration
+  useEffect(() => {
+    if (prefsHydratedIdRef.current !== item.id) return;
+    const activeName = subtitleTracks.find((t) => t.id === activeSubTrackId)?.name ?? null;
+    saveVideoPlaybackPrefs(item.id, {
+      speed,
+      aspectMode,
+      subtitleEnabled: subStyle.enabled,
+      subtitleTrackName: activeName,
+    });
+  }, [item.id, speed, aspectMode, subStyle.enabled, activeSubTrackId, subtitleTracks]);
 
   // Flush final playback progress ONLY on unmount or switching video ID
   useEffect(() => {
@@ -316,6 +495,8 @@ export const ImmersiveVideoPlayer: React.FC<ImmersiveVideoPlayerProps> = ({
       if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current);
       if (unlockHideTimerRef.current) window.clearTimeout(unlockHideTimerRef.current);
       if (hudTimerRef.current) window.clearTimeout(hudTimerRef.current);
+      if (resumeBannerTimerRef.current) window.clearTimeout(resumeBannerTimerRef.current);
+      if (upNextTimerRef.current) window.clearInterval(upNextTimerRef.current);
       onProgressRef.current(activeId, currentTimeRef.current, durationRef.current);
     };
   }, [item.id]);
@@ -863,21 +1044,41 @@ export const ImmersiveVideoPlayer: React.FC<ImmersiveVideoPlayerProps> = ({
                 }
                 setAudioTracks(tracks);
               }
+              const targetResume =
+                resumeOverridePosRef.current !== null
+                  ? resumeOverridePosRef.current
+                  : item.playbackPosSec;
               if (
                 !hasRestoredPosRef.current &&
-                item.playbackPosSec > 3 &&
-                dur > 8 &&
-                item.playbackPosSec < dur - 5
+                targetResume > 0.5 &&
+                (dur === 0 || targetResume < dur - 1.5)
               ) {
-                v.currentTime = item.playbackPosSec;
-                setCurrentTime(item.playbackPosSec);
-                showHud('info', `Resumed from ${formatDurationClock(item.playbackPosSec)}`, undefined, 1500);
+                v.currentTime = targetResume;
+                setCurrentTime(targetResume);
+                setResumeBannerSec(targetResume);
+                if (resumeBannerTimerRef.current) {
+                  window.clearTimeout(resumeBannerTimerRef.current);
+                }
+                resumeBannerTimerRef.current = window.setTimeout(() => {
+                  setResumeBannerSec(null);
+                }, 6500);
               }
               hasRestoredPosRef.current = true;
             }}
+            onWaiting={() => setIsBuffering(true)}
+            onStalled={() => setIsBuffering(true)}
+            onCanPlay={() => setIsBuffering(false)}
+            onPlaying={() => {
+              setIsBuffering(false);
+              setIsPlaying(true);
+              setDecodeError(null);
+              cancelUpNextCountdown();
+            }}
+            onSeeked={() => setIsBuffering(false)}
             onPlay={() => {
               setIsPlaying(true);
               setDecodeError(null);
+              cancelUpNextCountdown();
             }}
             onPause={() => {
               setIsPlaying(false);
@@ -904,12 +1105,48 @@ export const ImmersiveVideoPlayer: React.FC<ImmersiveVideoPlayerProps> = ({
             }}
             onEnded={() => {
               setIsPlaying(false);
+              setIsBuffering(false);
               onProgressRef.current(item.id, durationRef.current, durationRef.current, true);
-              if (onNext) onNext();
+              if (onNextRef.current) {
+                startUpNextCountdown();
+              }
             }}
             onError={() => {
+              setIsBuffering(false);
+              const v = videoRef.current;
+              const code = v?.error?.code ?? null;
+              const codeMap: Record<number, string> = {
+                1: 'MEDIA_ERR_ABORTED',
+                2: 'MEDIA_ERR_NETWORK',
+                3: 'MEDIA_ERR_DECODE',
+                4: 'MEDIA_ERR_SRC_NOT_SUPPORTED',
+              };
+              const codeName = (code && codeMap[code]) || 'MEDIA_ERR_UNKNOWN';
+              const detail = v?.error?.message?.trim() || 'No detailed message reported by the browser media engine.';
+              const mime = item.mimeType || 'unknown';
+              const ext = (item.extension || 'unknown').toUpperCase();
+              const codec = item.codecLabel || ext;
+              let capability = 'unknown';
+              try {
+                capability = v && mime !== 'unknown' ? v.canPlayType(mime) || 'unsupported (empty)' : 'unknown';
+              } catch {
+                capability = 'probe failed';
+              }
+              setDecodeDiagnostics({
+                code,
+                codeName,
+                detail,
+                mimeType: mime,
+                container: ext,
+                codecLabel: codec,
+                canPlayType: capability,
+              });
               setDecodeError(
-                `This browser engine cannot natively decode ${item.codecLabel || item.extension.toUpperCase()} video/audio inside this file. MP4 (H.264/AAC) and WebM (VP9/Opus) have the widest web playback support; MKV/AVI/DTS/FLV require native Android ExoPlayer/FFmpeg.`
+                code === 2
+                  ? 'Playback stopped because the stream could not be fetched over the network.'
+                  : code === 4
+                    ? `This browser engine does not support the ${ext} container or MIME type (${mime}).`
+                    : `This browser engine could not decode ${codec} inside this ${ext} file.`
               );
             }}
           />
@@ -929,6 +1166,98 @@ export const ImmersiveVideoPlayer: React.FC<ImmersiveVideoPlayerProps> = ({
         />
       )}
 
+      {/* Buffering Spinner Overlay */}
+      {isBuffering && mediaUrl && !decodeError && (
+        <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center">
+          <div className="w-12 h-12 rounded-full bg-black/70 backdrop-blur-md border border-white/15 flex items-center justify-center shadow-xl">
+            <div className="w-6 h-6 rounded-full border-2 border-white/25 border-t-pink-400 animate-spin" />
+          </div>
+        </div>
+      )}
+
+      {/* Resume + Start Over Toast Pill */}
+      {resumeBannerSec !== null && mediaUrl && !decodeError && !locked && (
+        <div
+          className="absolute left-3 right-3 sm:left-auto sm:right-4 z-40 flex items-center justify-center sm:justify-end pointer-events-none"
+          style={{ top: 'max(4.5rem, calc(env(safe-area-inset-top, 0px) + 3.75rem))' }}
+        >
+          <div className="pointer-events-auto inline-flex items-center gap-2.5 pl-3.5 pr-2 py-1 rounded-full bg-zinc-950/90 backdrop-blur-md border border-purple-400/40 shadow-xl text-xs">
+            <span className="text-white/90 font-semibold">
+              Resumed at {formatDurationClock(resumeBannerSec)}
+            </span>
+            <button
+              type="button"
+              onClick={handleStartOver}
+              className="min-h-[36px] px-3 rounded-full bg-gradient-to-r from-purple-600 to-pink-500 text-white text-[11px] font-bold cursor-pointer"
+            >
+              Start over
+            </button>
+            <button
+              type="button"
+              onClick={() => setResumeBannerSec(null)}
+              className="min-w-[36px] min-h-[36px] rounded-full text-white/60 hover:text-white flex items-center justify-center cursor-pointer"
+              aria-label="Dismiss resume notice"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Same-Folder Autoplay Countdown Overlay */}
+      {upNextCountdownSec !== null && onNext && !decodeError && (
+        <div className="absolute inset-0 z-40 bg-black/78 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="max-w-sm w-full rounded-3xl bg-[#140F20] border border-purple-400/35 p-5 space-y-3.5 text-center shadow-2xl">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-pink-400">
+              Up next in {upNextCountdownSec}s
+            </div>
+            <div className="flex items-center gap-3 text-left rounded-2xl bg-white/5 p-2.5">
+              {nextVideoThumbnail ? (
+                <img
+                  src={nextVideoThumbnail}
+                  alt={nextVideoTitle || 'Next video'}
+                  className="w-20 aspect-video rounded-lg object-cover shrink-0 bg-zinc-900"
+                />
+              ) : (
+                <div className="w-20 aspect-video rounded-lg bg-gradient-to-br from-purple-900/60 to-pink-900/50 flex items-center justify-center shrink-0">
+                  <Play className="w-5 h-5 text-white/60" />
+                </div>
+              )}
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-white truncate">
+                  {nextVideoTitle || 'Next Video'}
+                </div>
+                {nextVideoFolder && (
+                  <div className="text-[11px] text-white/60 truncate">
+                    Folder: {nextVideoFolder}
+                  </div>
+                )}
+              </div>
+            </div>
+            <div className="flex items-center justify-center gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  cancelUpNextCountdown();
+                  onNext();
+                }}
+                className="min-h-[44px] px-5 rounded-full bg-gradient-to-r from-purple-600 to-pink-500 text-xs font-bold text-white inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Play className="w-3.5 h-3.5 fill-white" />
+                Play Now
+              </button>
+              <button
+                type="button"
+                onClick={cancelUpNextCountdown}
+                className="min-h-[44px] px-4 rounded-full bg-white/10 hover:bg-white/20 text-xs font-semibold text-white cursor-pointer"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Missing File Relink Prompt */}
       {!mediaUrl && (
         <div className="absolute inset-0 z-30 flex items-center justify-center bg-black px-6">
@@ -946,14 +1275,14 @@ export const ImmersiveVideoPlayer: React.FC<ImmersiveVideoPlayerProps> = ({
               <button
                 type="button"
                 onClick={() => relinkInputRef.current?.click()}
-                className="px-4 py-2 rounded-full bg-gradient-to-r from-purple-600 to-pink-500 text-xs font-bold text-white shadow-lg cursor-pointer"
+                className="min-h-[44px] px-5 py-2 rounded-full bg-gradient-to-r from-purple-600 to-pink-500 text-xs font-bold text-white shadow-lg cursor-pointer"
               >
                 Locate File
               </button>
               <button
                 type="button"
                 onClick={onClose}
-                className="px-4 py-2 rounded-full bg-white/10 text-xs font-semibold text-white/85 cursor-pointer"
+                className="min-h-[44px] px-5 py-2 rounded-full bg-white/10 text-xs font-semibold text-white/85 cursor-pointer"
               >
                 Back
               </button>
@@ -962,20 +1291,77 @@ export const ImmersiveVideoPlayer: React.FC<ImmersiveVideoPlayerProps> = ({
         </div>
       )}
 
-      {/* Decode Error Overlay */}
+      {/* Decode Error Overlay with Real Diagnostics */}
       {decodeError && (
-        <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/85 px-6">
-          <div className="max-w-md rounded-2xl bg-zinc-900/95 border border-pink-500/30 p-5 text-center space-y-3">
+        <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/88 px-6">
+          <div className="max-w-md w-full rounded-2xl bg-zinc-900/95 border border-pink-500/35 p-5 text-center space-y-3 shadow-2xl">
             <AlertCircle className="w-8 h-8 text-pink-400 mx-auto" />
             <h4 className="text-sm font-bold text-white">Decoder Unavailable</h4>
-            <p className="text-xs text-white/70 leading-relaxed">{decodeError}</p>
-            <button
-              type="button"
-              onClick={onClose}
-              className="mt-1 px-4 py-2 rounded-full bg-white/10 hover:bg-white/20 text-xs font-semibold cursor-pointer"
-            >
-              Close Player
-            </button>
+            <p className="text-xs text-white/75 leading-relaxed">{decodeError}</p>
+            {decodeDiagnostics && (
+              <div className="rounded-xl bg-black/55 border border-white/10 p-3 text-left text-[11px] font-mono text-white/70 space-y-1">
+                <div>
+                  <span className="text-white/40">Error:</span>{' '}
+                  <span className="text-pink-300">
+                    {decodeDiagnostics.codeName}
+                    {decodeDiagnostics.code !== null ? ` (${decodeDiagnostics.code})` : ''}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-white/40">Container / Codec:</span>{' '}
+                  {decodeDiagnostics.container} · {decodeDiagnostics.codecLabel}
+                </div>
+                <div>
+                  <span className="text-white/40">MIME:</span> {decodeDiagnostics.mimeType}
+                </div>
+                <div>
+                  <span className="text-white/40">Browser canPlayType:</span>{' '}
+                  {decodeDiagnostics.canPlayType}
+                </div>
+                {decodeDiagnostics.detail && (
+                  <div className="text-white/55 break-words pt-0.5">
+                    {decodeDiagnostics.detail}
+                  </div>
+                )}
+              </div>
+            )}
+            <p className="text-[11px] text-white/50 leading-relaxed">
+              MP4 (H.264/AAC) and WebM (VP9/Opus) play reliably in web browsers. MKV, AVI, FLV, AC3, and DTS require a native Android Media3 ExoPlayer build.
+            </p>
+            <div className="flex items-center justify-center gap-2.5 pt-1">
+              {decodeDiagnostics?.code === 2 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const v = videoRef.current;
+                    resumeOverridePosRef.current = currentTimeRef.current;
+                    hasRestoredPosRef.current = false;
+                    setDecodeError(null);
+                    setDecodeDiagnostics(null);
+                    setIsBuffering(true);
+                    if (v) {
+                      v.load();
+                      void v.play().catch(() => {
+                        setIsBuffering(false);
+                        setDecodeError(
+                          `Network retry failed for ${item.codecLabel || item.extension.toUpperCase()}.`
+                        );
+                      });
+                    }
+                  }}
+                  className="min-h-[44px] px-5 py-2 rounded-full bg-gradient-to-r from-purple-600 to-pink-500 text-xs font-bold text-white cursor-pointer"
+                >
+                  Retry Network
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onClose}
+                className="min-h-[44px] px-5 py-2 rounded-full bg-white/10 hover:bg-white/20 text-xs font-semibold cursor-pointer"
+              >
+                Close Player
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -1046,7 +1432,7 @@ export const ImmersiveVideoPlayer: React.FC<ImmersiveVideoPlayerProps> = ({
               <button
                 type="button"
                 onClick={onClose}
-                className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 active:scale-95 flex items-center justify-center shrink-0 cursor-pointer transition"
+                className="min-w-[44px] min-h-[44px] rounded-full bg-white/10 hover:bg-white/20 active:scale-95 flex items-center justify-center shrink-0 cursor-pointer transition"
                 aria-label="Back"
               >
                 <ArrowLeft className="w-5 h-5" />
@@ -1061,11 +1447,11 @@ export const ImmersiveVideoPlayer: React.FC<ImmersiveVideoPlayerProps> = ({
               </div>
             </div>
 
-            <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex items-center gap-1 shrink-0">
               <button
                 type="button"
                 onClick={() => subInputRef.current?.click()}
-                className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 active:scale-95 flex items-center justify-center cursor-pointer transition"
+                className="min-w-[44px] min-h-[44px] rounded-full bg-white/10 hover:bg-white/20 active:scale-95 flex items-center justify-center cursor-pointer transition"
                 title="Load external subtitles (.srt, .vtt, .ass, .ssa)"
                 aria-label="Load external subtitles"
               >
@@ -1074,7 +1460,7 @@ export const ImmersiveVideoPlayer: React.FC<ImmersiveVideoPlayerProps> = ({
               <button
                 type="button"
                 onClick={() => setActiveSheet((s) => (s === 'subtitles' ? 'none' : 'subtitles'))}
-                className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 active:scale-95 flex items-center justify-center cursor-pointer transition"
+                className="min-w-[44px] min-h-[44px] rounded-full bg-white/10 hover:bg-white/20 active:scale-95 flex items-center justify-center cursor-pointer transition"
                 title="Subtitle settings"
                 aria-label="Subtitle settings"
               >
@@ -1083,7 +1469,7 @@ export const ImmersiveVideoPlayer: React.FC<ImmersiveVideoPlayerProps> = ({
               <button
                 type="button"
                 onClick={() => void togglePip()}
-                className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 active:scale-95 flex items-center justify-center cursor-pointer transition"
+                className="min-w-[44px] min-h-[44px] rounded-full bg-white/10 hover:bg-white/20 active:scale-95 flex items-center justify-center cursor-pointer transition"
                 title="Picture in Picture"
                 aria-label="Picture in Picture"
               >
@@ -1092,7 +1478,7 @@ export const ImmersiveVideoPlayer: React.FC<ImmersiveVideoPlayerProps> = ({
               <button
                 type="button"
                 onClick={handleLock}
-                className="w-9 h-9 rounded-full bg-white/10 hover:bg-purple-600/50 active:scale-95 flex items-center justify-center cursor-pointer transition"
+                className="min-w-[44px] min-h-[44px] rounded-full bg-white/10 hover:bg-purple-600/50 active:scale-95 flex items-center justify-center cursor-pointer transition"
                 title="Lock screen controls"
                 aria-label="Lock screen controls"
               >
@@ -1101,7 +1487,7 @@ export const ImmersiveVideoPlayer: React.FC<ImmersiveVideoPlayerProps> = ({
               <button
                 type="button"
                 onClick={() => setActiveSheet((s) => (s === 'settings' ? 'none' : 'settings'))}
-                className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 active:scale-95 flex items-center justify-center cursor-pointer transition"
+                className="min-w-[44px] min-h-[44px] rounded-full bg-white/10 hover:bg-white/20 active:scale-95 flex items-center justify-center cursor-pointer transition"
                 title="Player settings"
                 aria-label="Player settings"
               >
@@ -1140,8 +1526,30 @@ export const ImmersiveVideoPlayer: React.FC<ImmersiveVideoPlayerProps> = ({
 
           {/* Bottom Bar */}
           <div className="pointer-events-auto px-3 sm:px-4 pb-[max(1.1rem,env(safe-area-inset-bottom))] pt-3 space-y-2.5">
-            {/* Seek Bar */}
-            <div className="flex items-center gap-3">
+            {/* Seek Bar + Floating Thumbnail Preview While Dragging */}
+            <div className="relative flex items-center gap-3">
+              {scrubPreviewSec !== null && duration > 0 && (
+                <div
+                  className="pointer-events-none absolute -top-24 -translate-x-1/2 rounded-xl overflow-hidden bg-zinc-950/95 border border-purple-400/50 shadow-2xl p-1 flex flex-col items-center gap-1"
+                  style={{
+                    left: `clamp(56px, ${(scrubPreviewSec / Math.max(1, duration)) * 100}%, calc(100% - 56px))`,
+                  }}
+                >
+                  {thumbnailUrl ? (
+                    <img
+                      src={thumbnailUrl}
+                      alt={item.title}
+                      className="w-24 aspect-video rounded-lg object-cover bg-zinc-900"
+                    />
+                  ) : (
+                    <div className="w-24 aspect-video rounded-lg bg-gradient-to-br from-purple-900/60 to-pink-900/50" />
+                  )}
+                  <span className="text-[10.5px] font-mono font-bold text-white tabular-nums">
+                    {formatDurationClock(scrubPreviewSec)}
+                  </span>
+                </div>
+              )}
+
               <span className="text-[11px] font-mono text-white/85 w-11 text-right tabular-nums">
                 {formatDurationClock(currentTime)}
               </span>
@@ -1153,13 +1561,23 @@ export const ImmersiveVideoPlayer: React.FC<ImmersiveVideoPlayerProps> = ({
                 value={Math.min(currentTime, duration || 1)}
                 onPointerDown={() => {
                   isSeekingRef.current = true;
+                  setScrubPreviewSec(currentTime);
                   clearHideTimer();
                 }}
                 onPointerUp={() => {
                   isSeekingRef.current = false;
+                  setScrubPreviewSec(null);
                   scheduleHideControls();
                 }}
-                onChange={(e) => handleSeekChange(parseFloat(e.target.value))}
+                onPointerCancel={() => {
+                  isSeekingRef.current = false;
+                  setScrubPreviewSec(null);
+                }}
+                onChange={(e) => {
+                  const val = parseFloat(e.target.value);
+                  setScrubPreviewSec(val);
+                  handleSeekChange(val);
+                }}
                 className="flex-1 h-2 accent-pink-500 cursor-pointer"
                 aria-label="Seek video"
               />
@@ -1181,7 +1599,7 @@ export const ImmersiveVideoPlayer: React.FC<ImmersiveVideoPlayerProps> = ({
                     });
                     scheduleHideControls();
                   }}
-                  className="px-2.5 py-1.5 rounded-full bg-white/10 hover:bg-white/20 active:scale-95 flex items-center gap-1.5 cursor-pointer transition"
+                  className="min-h-[44px] px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 active:scale-95 flex items-center gap-1.5 cursor-pointer transition"
                   aria-label="Toggle mute"
                 >
                   {isMuted || volume === 0 ? (
@@ -1197,7 +1615,7 @@ export const ImmersiveVideoPlayer: React.FC<ImmersiveVideoPlayerProps> = ({
                 <button
                   type="button"
                   onClick={() => setActiveSheet((s) => (s === 'settings' ? 'none' : 'settings'))}
-                  className="px-2.5 py-1.5 rounded-full bg-white/10 hover:bg-white/20 active:scale-95 text-[11px] font-semibold cursor-pointer transition"
+                  className="min-h-[44px] px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 active:scale-95 text-[11px] font-semibold cursor-pointer transition"
                   aria-label="Playback speed"
                 >
                   {speed}x
@@ -1206,18 +1624,28 @@ export const ImmersiveVideoPlayer: React.FC<ImmersiveVideoPlayerProps> = ({
                 <button
                   type="button"
                   onClick={cycleAspectRatio}
-                  className="px-2.5 py-1.5 rounded-full bg-purple-600/35 hover:bg-purple-600/55 border border-purple-400/40 active:scale-95 text-[11px] font-semibold cursor-pointer transition"
+                  className="min-h-[44px] px-3 py-1.5 rounded-full bg-purple-600/35 hover:bg-purple-600/55 border border-purple-400/40 active:scale-95 text-[11px] font-semibold cursor-pointer transition"
                   title={`Current: ${currentAspectOption.label} (tap to cycle)`}
                   aria-label="Cycle screen fit and aspect ratio"
                 >
                   {currentAspectOption.shortLabel}
                 </button>
 
+                {currentTime > 3 && (
+                  <button
+                    type="button"
+                    onClick={handleStartOver}
+                    className="min-h-[44px] px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 active:scale-95 text-[11px] font-semibold cursor-pointer transition"
+                  >
+                    Start over
+                  </button>
+                )}
+
                 {audioTracks.length > 1 && (
                   <button
                     type="button"
                     onClick={() => setActiveSheet('tracks')}
-                    className="px-2.5 py-1.5 rounded-full bg-purple-500/25 border border-purple-400/40 text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+                    className="min-h-[44px] px-3 py-1.5 rounded-full bg-purple-500/25 border border-purple-400/40 text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
                   >
                     <AudioLines className="w-3 h-3" />
                     Tracks
@@ -1230,7 +1658,7 @@ export const ImmersiveVideoPlayer: React.FC<ImmersiveVideoPlayerProps> = ({
                   <button
                     type="button"
                     onClick={onNext}
-                    className="px-2.5 py-1.5 rounded-full bg-white/10 hover:bg-white/20 active:scale-95 flex items-center gap-1 text-[11px] font-semibold cursor-pointer transition"
+                    className="min-h-[44px] px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-white/20 active:scale-95 flex items-center gap-1 text-[11px] font-semibold cursor-pointer transition"
                   >
                     Next <ChevronRight className="w-3.5 h-3.5" />
                   </button>
@@ -1238,7 +1666,7 @@ export const ImmersiveVideoPlayer: React.FC<ImmersiveVideoPlayerProps> = ({
                 <button
                   type="button"
                   onClick={() => void toggleFullscreen()}
-                  className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 active:scale-95 flex items-center justify-center cursor-pointer transition"
+                  className="min-w-[44px] min-h-[44px] rounded-full bg-white/10 hover:bg-white/20 active:scale-95 flex items-center justify-center cursor-pointer transition"
                   aria-label="Toggle fullscreen"
                 >
                   {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
@@ -1428,6 +1856,12 @@ export const ImmersiveVideoPlayer: React.FC<ImmersiveVideoPlayerProps> = ({
               ))}
             </div>
           </div>
+
+          {attributionNotice && (
+            <div className="text-[11px] text-white/65 leading-relaxed pt-2 border-t border-white/10">
+              {attributionNotice}
+            </div>
+          )}
 
           <div className="text-[10px] text-white/45 leading-relaxed pt-2 border-t border-white/10">
             Gestures: drag left side for brightness, right side for volume, horizontally to seek, double-tap left/right to skip ±10s. Keys: Space, Arrows, F, L, M.

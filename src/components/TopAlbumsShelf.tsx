@@ -111,15 +111,16 @@ export const TopAlbumsShelf: React.FC<TopAlbumsShelfProps> = ({
                 <SafeCoverImage
                   trackId={album.id}
                   uniqueOwnerId={`album:${album.id}`}
-                  src={album.coverUrl}
-                  videoId={album.coverYoutubeId}
+                  src={album.coverUrl || album.tracks[0]?.thumbnailUrl}
+                  videoId={album.coverYoutubeId || album.tracks[0]?.youtubeId}
                   alt={album.title}
                   title={album.title}
                   artist={album.artist}
                   fallbackQueryTitle={leadTrackTitle}
                   fallbackCandidates={fallbackCandidates}
                   artworkKind="album"
-                  loading={idx < 4 ? 'eager' : 'lazy'}
+                  loading={idx < 6 ? 'eager' : 'lazy'}
+                  fetchPriority={idx < 6 ? 'high' : 'auto'}
                   isActive={isAlbumActive}
                   isPlaying={isAlbumPlayingNow}
                   className="w-full h-full aspect-square"
@@ -262,7 +263,7 @@ export const AlbumsHubBrowser: React.FC<AlbumsHubBrowserProps> = ({
           <button
             type="button"
             onClick={onBack}
-            className="min-h-[40px] px-3.5 rounded-full bg-[#F7F7F8] dark:bg-[#141417] border border-black/[0.08] dark:border-white/[0.06] text-xs font-semibold text-[#09090B] dark:text-white inline-flex items-center gap-1.5 hover:border-black/20 dark:hover:border-white/20 cursor-pointer"
+            className="min-h-[40px] px-3.5 rounded-full kafal-glass-tile text-xs font-semibold text-[#09090B] dark:text-white inline-flex items-center gap-1.5 hover:border-[#FF3B5C]/45 cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             <span>Back</span>
@@ -304,10 +305,10 @@ export const AlbumsHubBrowser: React.FC<AlbumsHubBrowserProps> = ({
               key={tab.id}
               type="button"
               onClick={() => setFilterMode(tab.id)}
-              className={`min-h-[36px] px-4 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+              className={`min-h-[36px] px-4 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-all ${
                 active
-                  ? 'bg-[#FF3B5C] text-white'
-                  : 'bg-[#F7F7F8] dark:bg-[#141417] text-[#52525B] dark:text-[#A1A1AA] border border-black/[0.08] dark:border-white/[0.06] hover:text-[#09090B] dark:hover:text-white'
+                  ? 'bg-[#FF3B5C] text-white shadow-[0_6px_18px_-4px_rgba(255,59,92,0.5)]'
+                  : 'kafal-glass-tile text-[#52525B] dark:text-[#A1A1AA] hover:text-[#09090B] dark:hover:text-white'
               }`}
             >
               {tab.label}
@@ -317,7 +318,7 @@ export const AlbumsHubBrowser: React.FC<AlbumsHubBrowserProps> = ({
       </div>
 
       {filtered.length === 0 ? (
-        <div className="rounded-2xl bg-[#F7F7F8] dark:bg-[#141417] border border-black/[0.08] dark:border-white/[0.06] p-8 text-center space-y-3">
+        <div className="rounded-2xl kafal-soft-glass p-8 text-center space-y-3">
           <p className="font-display font-bold text-base text-[#09090B] dark:text-white">
             No albums in this view yet
           </p>

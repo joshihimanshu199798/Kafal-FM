@@ -109,7 +109,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const featuredTrack = quickPlayTracks[0] || allTracks[0];
 
   return (
-    <div className="space-y-6 pb-40 animate-fade-in-up">
+    <div className="space-y-6 pb-44 animate-fade-in-up">
       {/* 1. HERO SPLIT SECTION */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
         {/* Left Editorial Column */}

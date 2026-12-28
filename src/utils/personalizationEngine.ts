@@ -13,12 +13,23 @@ import {
   parseTrackReleaseTimestamp,
 } from './freshnessEngine';
 import { parseTrackEntities } from './trackMetadataParser';
-import { TasteProfile } from './tasteScoringEngine';
+import {
+  deduplicateTrackList,
+  isTrackUsed,
+  markTrackUsed,
+} from './exploreDeduplication';
+import {
+  TasteProfile,
+  injectOutOfTasteMix,
+  isPlayedWithinLast24Hours,
+  scoreTrackSimilarity,
+} from './tasteScoringEngine';
 
 export const LISTENING_SIGNALS_STORAGE_KEY = 'kafal_listening_signals_v1';
-export const DISCOVER_WEEKLY_STORAGE_KEY = 'kafal_discover_weekly_v1';
+export const DISCOVER_WEEKLY_STORAGE_KEY = 'kafal_discover_weekly_v2';
 export const DISCOVER_WEEKLY_SALT_KEY = 'kafal_discover_weekly_salt_v1';
 export const RELEASE_RADAR_SEEN_KEY = 'kafal_release_radar_seen_v1';
+export const PERSONALIZATION_CACHE_KEY = 'kafal_personalization_bundle_cache_v4';
 
 export type TimeOfDayBucket = 'morning' | 'afternoon' | 'evening' | 'night';
 
@@ -47,6 +58,11 @@ export interface PersonalizedSongShelf {
     | 'because-artist'
     | 'more-like-song'
     | 'daily-mix'
+    | 'daily-mix-1'
+    | 'daily-mix-2'
+    | 'daily-mix-3'
+    | 'from-artists-you-follow'
+    | 'new-releases-language'
     | 'hidden-gems'
     | 'trending-language'
     | 'all-time-favorites'
@@ -433,6 +449,8 @@ export interface ComputePersonalizationInput {
   currentTrack: Track | null;
   signals?: ListeningSignalsStore;
   weekKeyOverride?: string;
+  relatedArtistsMap?: Record<string, string[]>;
+  extraSimilarTracks?: Track[];
 }
 
 export function buildPersonalizationBundle({
@@ -449,6 +467,8 @@ export function buildPersonalizationBundle({
   currentTrack,
   signals: externalSignals,
   weekKeyOverride,
+  relatedArtistsMap,
+  extraSimilarTracks = [],
 }: ComputePersonalizationInput): PersonalizationBundle {
   const signals = externalSignals || readListeningSignals();
   const currentYear = getCurrentYear();
@@ -459,10 +479,9 @@ export function buildPersonalizationBundle({
     .sort()
     .join(',');
 
-  // Strictly language-locked catalog
-  const scopedTracks = filterTracksBySelectedLanguagesStrict(
-    allTracks,
-    selectedLanguages
+  // Strictly language-locked + normalized title/artist deduplicated catalog
+  const scopedTracks = deduplicateTrackList(
+    filterTracksBySelectedLanguagesStrict(allTracks, selectedLanguages)
   );
   const dislikedSet = new Set(signals.dislikedIds);
   const likedSet = new Set(likedIds);
@@ -592,17 +611,17 @@ export function buildPersonalizationBundle({
 
     let reason = `Popular in ${langLabel}`;
     if (isFollowed) {
-      reason = `From artist you follow · ${al}`;
+      reason = `Because you follow ${al}`;
     } else if (artScore >= 4 && al) {
       reason = `Because you listen to ${al}`;
     } else if (genScore >= 3 && t.folkForm) {
-      reason = `Matches your ${t.folkForm} taste`;
+      reason = `${t.folkForm} pick`;
     } else if (topMood) {
-      reason = `Matches your ${topMood} mood`;
+      reason = `${topMood} vibe`;
     } else if (releaseYr !== null && releaseYr >= currentYear) {
-      reason = `New ${releaseYr} release in ${langLabel}`;
+      reason = `New ${releaseYr} release`;
     } else if (isClassicOrRetroTrack(t)) {
-      reason = `Classic ${langLabel} pick`;
+      reason = `${langLabel} classic`;
     }
 
     return { score, reason };
@@ -620,8 +639,368 @@ export function buildPersonalizationBundle({
 
   const activePool = scopedTracks.filter((t) => !dislikedSet.has(t.id));
 
+  // Enforce 24-hour anti-repeat across discovery recommendations (with small-catalog fallback)
+  const fresh24hPool = activePool.filter(
+    (t) => !isPlayedWithinLast24Hours(t.id, tasteProfile, signals.lastPlayedAt)
+  );
+  const recoPool = deduplicateTrackList(
+    fresh24hPool.length >= 6 ? fresh24hPool : activePool
+  );
+
+  // Shared cross-shelf deduplication Set (stores track ID, youtubeId, and normalized title+artist keys)
+  const usedExploreTrackKeys = new Set<string>();
+  const takeUniqueItems = (
+    candidates: PersonalizedSongItem[],
+    limit: number,
+    maxPerArtist = 2
+  ): PersonalizedSongItem[] => {
+    const unusedOnly = candidates.filter(
+      (item) => !isTrackUsed(item.track, usedExploreTrackKeys)
+    );
+    const dedupedList: PersonalizedSongItem[] = [];
+    const localSeen = new Set<string>();
+    for (const item of unusedOnly) {
+      if (isTrackUsed(item.track, localSeen)) continue;
+      markTrackUsed(item.track, localSeen);
+      dedupedList.push(item);
+    }
+    const picked = diversifyByArtist(
+      dedupedList,
+      (i) => cleanArtistKey(i.track),
+      limit,
+      maxPerArtist
+    );
+    for (const item of picked) {
+      markTrackUsed(item.track, usedExploreTrackKeys);
+    }
+    return picked;
+  };
+
+  // Scale row capacity modestly on compact language catalogs so downstream rows still stay populated
+  const compactCatalog = recoPool.length < 75;
+  const standardRowLimit = compactCatalog ? 8 : 12;
+  const mixRowLimit = compactCatalog ? 8 : 10;
+
+  // Outside-usual-taste pool (~20% diversity injection for Made for You so carousels never feel repetitive)
+  const outsidePoolItems: PersonalizedSongItem[] = recoPool
+    .filter((t) => {
+      const ak = cleanArtistKey(t);
+      const artAffinity = artistAffinity.get(ak) || 0;
+      const isFollowed = followedArtistNames.has(ak);
+      const genAffinity = genreAffinity.get((t.folkForm || '').toLowerCase()) || 0;
+      return !isFollowed && artAffinity <= 0 && genAffinity <= 0 && !likedSet.has(t.id);
+    })
+    .map((track) => ({
+      track,
+      score: deterministicHash(`outside-${weekKey}:${track.id}`),
+      reason: `Fresh ${getTrackLanguageLabel(track) || 'music'} pick`,
+    }))
+    .sort((a, b) => b.score - a.score);
+
+  const daySeed = new Date().toISOString().slice(0, 10);
+
+  // Language & genre ranking for Daily Mixes + New Releases
+  const langScoresMerged = new Map<string, number>();
+  for (const [k, v] of languageAffinity.entries()) {
+    langScoresMerged.set(k, (langScoresMerged.get(k) || 0) + v);
+  }
+  for (const [k, v] of Object.entries(tasteProfile.languageScores || {})) {
+    langScoresMerged.set(k.toLowerCase(), (langScoresMerged.get(k.toLowerCase()) || 0) + v);
+  }
+  for (const lid of selectedLanguages) {
+    const k = String(lid).trim().toLowerCase();
+    if (!langScoresMerged.has(k)) langScoresMerged.set(k, 0.5);
+  }
+  for (const t of recoPool) {
+    const lKey = getTrackLanguageId(t);
+    if (lKey && !langScoresMerged.has(lKey)) {
+      langScoresMerged.set(lKey, 0.25);
+    }
+  }
+
+  const rankedMixLangs = Array.from(langScoresMerged.entries())
+    .sort((a, b) => b[1] - a[1])
+    .map(([key]) => key);
+
+  const getTrackGenreKey = (t: Track): string => {
+    const raw = (t.folkForm || t.subgenre || '').trim().toLowerCase();
+    if (!raw || raw === 'recommended' || raw === 'song' || raw === 'music') {
+      return '';
+    }
+    return raw;
+  };
+
+  const toTitleCase = (val: string): string =>
+    val
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+      .join(' ');
+
   // ------------------------------------------------------------------
-  // 1. DISCOVER WEEKLY (persisted weekly rotation)
+  // 0. DAILY MIX 1, 2, 3 (Strict single language/genre bucket, >=6 tracks,
+  //    zero duplicates, mix labels derived from actual track contents)
+  // ------------------------------------------------------------------
+  interface DailyMixBucket {
+    langKey: string;
+    genreKey?: string;
+    priority: number;
+  }
+
+  const bucketCandidates: DailyMixBucket[] = [];
+  const seenBucketKeys = new Set<string>();
+
+  // Pair top user genres strictly within a single language when >= 6 tracks exist
+  for (const lKey of rankedMixLangs) {
+    const langTracks = recoPool.filter((t) => getTrackLanguageId(t) === lKey);
+    if (langTracks.length < 6) continue;
+
+    // Count subgenres/folkForms inside this single language only
+    const genreCountsInLang = new Map<string, number>();
+    for (const t of langTracks) {
+      const gk = getTrackGenreKey(t);
+      if (gk) {
+        genreCountsInLang.set(gk, (genreCountsInLang.get(gk) || 0) + 1);
+      }
+    }
+    const topLangGenres = Array.from(genreCountsInLang.entries())
+      .filter(([, count]) => count >= 6)
+      .sort((a, b) => {
+        const affA = genreAffinity.get(a[0]) || 0;
+        const affB = genreAffinity.get(b[0]) || 0;
+        if (Math.abs(affB - affA) > 0.5) return affB - affA;
+        return b[1] - a[1];
+      });
+
+    const langPri = (langScoresMerged.get(lKey) || 0) + langTracks.length * 0.05;
+
+    // Always register the pure language bucket
+    const langOnlyKey = `${lKey}::*`;
+    if (!seenBucketKeys.has(langOnlyKey)) {
+      seenBucketKeys.add(langOnlyKey);
+      bucketCandidates.push({
+        langKey: lKey,
+        priority: langPri + 2,
+      });
+    }
+
+    // If single language is rich enough, also offer specialized language+genre buckets (e.g., Haryanvi Trap)
+    if (topLangGenres.length > 0 && langTracks.length >= 12) {
+      for (const [gk] of topLangGenres.slice(0, 2)) {
+        const bKey = `${lKey}::${gk}`;
+        if (!seenBucketKeys.has(bKey)) {
+          seenBucketKeys.add(bKey);
+          bucketCandidates.push({
+            langKey: lKey,
+            genreKey: gk,
+            priority: langPri + (genreAffinity.get(gk) || 0) + 1.5,
+          });
+        }
+      }
+    }
+  }
+
+  bucketCandidates.sort((a, b) => b.priority - a.priority);
+
+  // Interleave buckets across different languages first so Daily Mix 1, 2, 3 highlight distinct languages/genres
+  const orderedBuckets: DailyMixBucket[] = [];
+  const usedBucketSig = new Set<string>();
+  const bucketsByLang = new Map<string, DailyMixBucket[]>();
+  for (const b of bucketCandidates) {
+    const arr = bucketsByLang.get(b.langKey) || [];
+    arr.push(b);
+    bucketsByLang.set(b.langKey, arr);
+  }
+  const bucketLangOrder = Array.from(bucketsByLang.keys());
+  let addedInRound = true;
+  while (addedInRound && orderedBuckets.length < 8) {
+    addedInRound = false;
+    for (const lk of bucketLangOrder) {
+      const q = bucketsByLang.get(lk);
+      while (q && q.length > 0) {
+        const nextB = q.shift()!;
+        const sig = `${nextB.langKey}::${nextB.genreKey || '*'}`;
+        if (!usedBucketSig.has(sig)) {
+          usedBucketSig.add(sig);
+          orderedBuckets.push(nextB);
+          addedInRound = true;
+          break;
+        }
+      }
+    }
+  }
+
+  const dailyMixShelves: PersonalizedSongShelf[] = [];
+  const pendingSmallBuckets: Array<{ langKey: string; tracks: Track[] }> = [];
+
+  const finalizeMixFromTracks = (
+    mixTracks: Track[],
+    forcedGenreKey?: string
+  ): PersonalizedSongShelf | null => {
+    const uniqueUnused = deduplicateTrackList(mixTracks).filter(
+      (t) => !isTrackUsed(t, usedExploreTrackKeys)
+    );
+    if (uniqueUnused.length < 6) return null;
+
+    // Derive actual dominant language and genre directly from the tracks inside this mix
+    const domLangCounts = new Map<string, { count: number; label: string }>();
+    const domGenreCounts = new Map<string, number>();
+    for (const t of uniqueUnused) {
+      const lid = getTrackLanguageId(t) || 'music';
+      const lLabel = getTrackLanguageLabel(t) || toTitleCase(lid);
+      const prev = domLangCounts.get(lid);
+      domLangCounts.set(lid, {
+        count: (prev?.count || 0) + 1,
+        label: prev?.label || lLabel,
+      });
+      const gk = getTrackGenreKey(t);
+      if (gk) {
+        domGenreCounts.set(gk, (domGenreCounts.get(gk) || 0) + 1);
+      }
+    }
+
+    const topLang = Array.from(domLangCounts.entries()).sort(
+      (a, b) => b[1].count - a[1].count
+    )[0];
+    const domLangId = topLang?.[0] || '';
+    const domLangLabel = topLang?.[1].label || 'Music';
+
+    // Guarantee single-language purity inside each Daily Mix
+    const pureLangTracks = uniqueUnused.filter(
+      (t) => !domLangId || getTrackLanguageId(t) === domLangId
+    );
+    if (pureLangTracks.length < 6) return null;
+
+    const topGenreEntry = Array.from(domGenreCounts.entries()).sort(
+      (a, b) => b[1] - a[1]
+    )[0];
+    const dominantGenre =
+      forcedGenreKey &&
+      pureLangTracks.every((t) => getTrackGenreKey(t) === forcedGenreKey)
+        ? toTitleCase(forcedGenreKey)
+        : topGenreEntry && topGenreEntry[1] / pureLangTracks.length >= 0.7
+          ? toTitleCase(topGenreEntry[0])
+          : '';
+
+    const mixNum = dailyMixShelves.length + 1;
+    const mixId = (`daily-mix-${mixNum}`) as
+      | 'daily-mix-1'
+      | 'daily-mix-2'
+      | 'daily-mix-3';
+    const shortBucketLabel =
+      dominantGenre &&
+      !dominantGenre.toLowerCase().includes(domLangLabel.toLowerCase())
+        ? `${domLangLabel} ${dominantGenre}`
+        : `${domLangLabel} mix`;
+    const shortCardReason = dominantGenre
+      ? `${shortBucketLabel} mix`
+      : `${domLangLabel} mix`;
+
+    const scoredCandidates = pureLangTracks
+      .map((track) => ({
+        track,
+        score: scoreTrack(track, `dm${mixNum}-${daySeed}`).score,
+        reason: shortCardReason,
+      }))
+      .sort((a, b) => b.score - a.score);
+
+    const chosen = takeUniqueItems(scoredCandidates, mixRowLimit, 2);
+    if (chosen.length < 6) {
+      // Unlikely given pureLangTracks >= 6, guard cleanly
+      return null;
+    }
+
+    return {
+      id: mixId,
+      title: `Daily Mix ${mixNum}`,
+      subtitle: shortBucketLabel,
+      items: chosen,
+    };
+  };
+
+  for (const bucket of orderedBuckets) {
+    if (dailyMixShelves.length >= 3) break;
+
+    const strictMatches = recoPool.filter((track) => {
+      if (isTrackUsed(track, usedExploreTrackKeys)) return false;
+      if (getTrackLanguageId(track) !== bucket.langKey) return false;
+      if (!bucket.genreKey) return true;
+      return getTrackGenreKey(track) === bucket.genreKey;
+    });
+
+    if (strictMatches.length >= 6) {
+      const shelf = finalizeMixFromTracks(strictMatches, bucket.genreKey);
+      if (shelf) {
+        dailyMixShelves.push(shelf);
+      }
+    } else if (strictMatches.length > 0) {
+      pendingSmallBuckets.push({
+        langKey: bucket.langKey,
+        tracks: strictMatches,
+      });
+    }
+  }
+
+  // Merge small same-language buckets (<6 tracks) cleanly so no mix is padded with unrelated languages
+  if (dailyMixShelves.length < 3 && pendingSmallBuckets.length > 0) {
+    const mergedByLang = new Map<string, Track[]>();
+    for (const sb of pendingSmallBuckets) {
+      const arr = mergedByLang.get(sb.langKey) || [];
+      arr.push(...sb.tracks);
+      mergedByLang.set(sb.langKey, arr);
+    }
+    for (const [lk, tracks] of mergedByLang.entries()) {
+      if (dailyMixShelves.length >= 3) break;
+      const expandedLangTracks = [
+        ...tracks,
+        ...recoPool.filter(
+          (t) =>
+            getTrackLanguageId(t) === lk &&
+            !isTrackUsed(t, usedExploreTrackKeys)
+        ),
+      ];
+      const shelf = finalizeMixFromTracks(expandedLangTracks);
+      if (shelf) {
+        dailyMixShelves.push(shelf);
+      }
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // 1. MADE FOR YOU (personalized taste + ~20% outside-taste variety)
+  // ------------------------------------------------------------------
+  const madeForYouPrimaryCandidates = recoPool
+    .filter((track) => !isTrackUsed(track, usedExploreTrackKeys))
+    .map((track) => {
+      const base = scoreTrack(track, `mfy-${weekKey}`);
+      return {
+        track,
+        score: base.score,
+        reason: base.reason,
+      };
+    })
+    .sort((a, b) => b.score - a.score);
+
+  const unusedOutsidePool = outsidePoolItems.filter(
+    (item) => !isTrackUsed(item.track, usedExploreTrackKeys)
+  );
+  const madeForYouMixed = injectOutOfTasteMix(
+    madeForYouPrimaryCandidates.slice(0, standardRowLimit * 2),
+    unusedOutsidePool,
+    (i) => i.track.id,
+    standardRowLimit,
+    0.2
+  );
+  const madeForYouItems = takeUniqueItems(
+    madeForYouMixed.length >= 6
+      ? madeForYouMixed
+      : madeForYouPrimaryCandidates,
+    standardRowLimit,
+    2
+  );
+
+  // ------------------------------------------------------------------
+  // 2. DISCOVER WEEKLY (persisted weekly rotation, zero cross-row dupes)
   // ------------------------------------------------------------------
   const existingDw = readPersistedDiscoverWeekly();
   let dwItems: PersonalizedSongItem[] = [];
@@ -630,22 +1009,35 @@ export function buildPersonalizationBundle({
     existingDw.weekKey === weekKey &&
     existingDw.languageSignature === languageSignature
   ) {
-    dwItems = existingDw.trackIds
+    const hydratedDw = existingDw.trackIds
       .map((id) => trackById.get(id))
-      .filter((t): t is Track => Boolean(t) && !dislikedSet.has(t!.id))
+      .filter(
+        (t): t is Track =>
+          Boolean(t) &&
+          !dislikedSet.has(t!.id) &&
+          !isTrackUsed(t!, usedExploreTrackKeys)
+      )
       .map((track) => ({
         track,
         reason:
           existingDw.reasonsByTrackId[track.id] ||
-          `Fresh pick for your week`,
+          `Fresh ${getTrackLanguageLabel(track) || 'weekly'} pick`,
         score: 100,
       }));
+    if (hydratedDw.length >= 6) {
+      dwItems = takeUniqueItems(hydratedDw, standardRowLimit, 1);
+    }
   }
 
-  if (dwItems.length < 8) {
+  if (dwItems.length === 0) {
     const dwSalt = readDiscoverWeeklySalt();
-    const dwCandidates = activePool
-      .filter((t) => !likedSet.has(t.id) && (playCounts[t.id] || 0) < 3)
+    const dwCandidates = recoPool
+      .filter(
+        (t) =>
+          !likedSet.has(t.id) &&
+          (playCounts[t.id] || 0) < 3 &&
+          !isTrackUsed(t, usedExploreTrackKeys)
+      )
       .map((track) => {
         const base = scoreTrack(track, `dw-${weekKey}-s${dwSalt}`);
         const noveltyBoost = (playCounts[track.id] || 0) === 0 ? 5.5 : 1.5;
@@ -660,18 +1052,23 @@ export function buildPersonalizationBundle({
           score: base.score + noveltyBoost + freshBatchBoost + rotationJitter,
           reason:
             (playCounts[track.id] || 0) === 0
-              ? `New to your ears · ${getTrackLanguageLabel(track) || 'Fresh pick'}`
+              ? `Fresh ${getTrackLanguageLabel(track) || 'discovery'}`
               : base.reason,
         };
       })
       .sort((a, b) => b.score - a.score);
 
-    const chosen = diversifyByArtist(dwCandidates, (i) => cleanArtistKey(i.track), 18, 1);
-    dwItems = chosen.length > 0 ? chosen : activePool.slice(0, 12).map((track) => ({
-      track,
-      score: 1,
-      reason: 'Weekly discovery pick',
-    }));
+    dwItems = takeUniqueItems(dwCandidates, standardRowLimit, 1);
+    if (dwItems.length === 0) {
+      const unusedFallback = recoPool
+        .filter((track) => !isTrackUsed(track, usedExploreTrackKeys))
+        .map((track) => ({
+          track,
+          score: 1,
+          reason: 'Weekly discovery pick',
+        }));
+      dwItems = takeUniqueItems(unusedFallback, standardRowLimit, 1);
+    }
 
     const reasonsByTrackId: Record<string, string> = {};
     for (const item of dwItems) {
@@ -690,17 +1087,21 @@ export function buildPersonalizationBundle({
   const discoverWeekly: PersonalizedSongShelf = {
     id: 'discover-weekly',
     title: 'Discover Weekly',
-    subtitle: `Fresh discoveries tailored to your taste · Refreshes ${refreshLabel}`,
+    subtitle: `Fresh discoveries · Refreshes ${refreshLabel}`,
     items: dwItems,
     weekKey,
     refreshLabel,
   };
 
   // ------------------------------------------------------------------
-  // 2. RELEASE RADAR (strictly verified recent releases)
+  // 3. RELEASE RADAR (strictly verified recent releases, zero dupes)
   // ------------------------------------------------------------------
   const releaseRadarCandidates = activePool
-    .filter((t) => isGenuinelyRecentRelease(t, currentYear))
+    .filter(
+      (t) =>
+        isGenuinelyRecentRelease(t, currentYear) &&
+        !isTrackUsed(t, usedExploreTrackKeys)
+    )
     .map((track) => {
       const ak = cleanArtistKey(track);
       const isFollowed =
@@ -714,10 +1115,10 @@ export function buildPersonalizationBundle({
         ts,
         score: base.score + (isFollowed ? 14 : 0) + (track.isLatestRelease ? 6 : 0),
         reason: isFollowed
-          ? `New from ${cleanArtistLabel(track)}${dateLabel ? ` · ${dateLabel}` : ''}`
+          ? `New from ${cleanArtistLabel(track)}`
           : dateLabel
-            ? `Released ${dateLabel} · ${getTrackLanguageLabel(track) || 'New'}`
-            : `Recent release · ${getTrackLanguageLabel(track) || 'New'}`,
+            ? `Released ${dateLabel}`
+            : `Recent ${getTrackLanguageLabel(track) || ''} release`.trim(),
       };
     })
     .sort((a, b) => {
@@ -725,12 +1126,7 @@ export function buildPersonalizationBundle({
       return b.ts - a.ts;
     });
 
-  const rrItems = diversifyByArtist(
-    releaseRadarCandidates,
-    (i) => cleanArtistKey(i.track),
-    16,
-    2
-  );
+  const rrItems = takeUniqueItems(releaseRadarCandidates, standardRowLimit, 2);
 
   const newReleaseAlbumCount = allScopedAlbums.filter(
     (alb) => !alb.isConceptAlbum && !alb.isCustomAlbum && alb.releaseYear >= currentYear
@@ -741,179 +1137,293 @@ export function buildPersonalizationBundle({
     title: 'Release Radar',
     subtitle:
       newReleaseAlbumCount > 0
-        ? `Recent verified drops · ${newReleaseAlbumCount} new ${newReleaseAlbumCount === 1 ? 'album' : 'albums'} in your languages`
-        : 'Verified recent releases from artists in your languages',
+        ? `Recent drops · ${newReleaseAlbumCount} new ${newReleaseAlbumCount === 1 ? 'album' : 'albums'}`
+        : 'Recent releases in your languages',
     items: rrItems,
     newReleaseCount: newReleaseAlbumCount,
   };
 
   // ------------------------------------------------------------------
-  // 3. Remaining 8 Song Shelves
+  // 4. NEW RELEASES IN {LANGUAGE} (strict single-language purity — ZERO cross-language fallback)
   // ------------------------------------------------------------------
-  const madeForYouItems = diversifyByArtist(
-    activePool
-      .map((track) => ({ track, ...scoreTrack(track, `mfy-${weekKey}`) }))
-      .sort((a, b) => b.score - a.score),
-    (i) => cleanArtistKey(i.track),
-    16,
-    2
+  const catalog2025_2026 = activePool.filter((t) => {
+    const yr = getVerifiedReleaseYear(t);
+    if (yr !== null) return yr >= 2025 && yr <= 2026;
+    return /2025|2026/.test(String(t.releaseYear || ''));
+  });
+
+  const resolveLangLabelForId = (langId: string): string => {
+    if (!langId) return 'Your Languages';
+    const sample = activePool.find((t) => getTrackLanguageId(t) === langId);
+    const label = sample ? getTrackLanguageLabel(sample) : '';
+    if (label && label.toLowerCase() !== 'unmapped') return label;
+    return langId.charAt(0).toUpperCase() + langId.slice(1);
+  };
+
+  // Pick the highest-ranked language that genuinely has >= 3 unused 2025–2026 tracks
+  const candidateLangOrder = Array.from(
+    new Set(
+      [
+        ...rankedMixLangs,
+        ...selectedLanguages.map((l) => String(l).trim().toLowerCase()),
+        ...catalog2025_2026.map((t) => getTrackLanguageId(t)),
+      ].filter((id) => id && id !== 'unmapped')
+    )
   );
 
-  const becauseArtistItems: PersonalizedSongItem[] = topArtistKey
-    ? activePool
-        .filter((t) => {
-          const ak = cleanArtistKey(t);
-          if (ak === topArtistKey) return true;
-          return (t.similarArtists || []).some(
-            (s) => s.trim().toLowerCase() === topArtistKey
-          );
-        })
-        .map((track) => ({
-          track,
-          score: scoreTrack(track, 'bca').score,
-          reason:
-            cleanArtistKey(track) === topArtistKey
-              ? `Top artist in your library · ${topArtistName}`
-              : `Similar sound to ${topArtistName}`,
-        }))
-        .sort((a, b) => b.score - a.score)
-        .slice(0, 14)
+  let newReleasesLangId = '';
+  let newReleaseLangPool: Track[] = [];
+  for (const langId of candidateLangOrder) {
+    const unusedPure = catalog2025_2026.filter(
+      (t) =>
+        getTrackLanguageId(t) === langId && !isTrackUsed(t, usedExploreTrackKeys)
+    );
+    if (unusedPure.length >= 3) {
+      newReleasesLangId = langId;
+      newReleaseLangPool = unusedPure;
+      break;
+    }
+  }
+  // If no language has >= 3 unused tracks, allow 1–2 pure unused tracks for the top language ONLY
+  if (!newReleasesLangId) {
+    for (const langId of candidateLangOrder) {
+      const unusedPure = catalog2025_2026.filter(
+        (t) =>
+          getTrackLanguageId(t) === langId && !isTrackUsed(t, usedExploreTrackKeys)
+      );
+      if (unusedPure.length > 0) {
+        newReleasesLangId = langId;
+        newReleaseLangPool = unusedPure;
+        break;
+      }
+    }
+  }
+
+  const primaryLangId =
+    newReleasesLangId ||
+    rankedMixLangs.find((id) => id && id !== 'unmapped') ||
+    (selectedLanguages[0] ? String(selectedLanguages[0]).trim().toLowerCase() : '');
+  const primaryLangLabel = resolveLangLabelForId(primaryLangId);
+  const newReleasesLangLabel = newReleasesLangId
+    ? resolveLangLabelForId(newReleasesLangId)
+    : primaryLangLabel;
+
+  const newReleasesLanguageItems =
+    newReleasesLangId && newReleaseLangPool.length > 0
+      ? takeUniqueItems(
+          newReleaseLangPool
+            // Hard invariant: every track strictly belongs to newReleasesLangId
+            .filter((t) => getTrackLanguageId(t) === newReleasesLangId)
+            .map((track) => {
+              const yr =
+                getVerifiedReleaseYear(track) ||
+                (String(track.releaseYear).includes('2026') ? 2026 : 2025);
+              const ts = parseTrackReleaseTimestamp(track);
+              return {
+                track,
+                score:
+                  (yr >= 2026 ? 12 : 7) +
+                  ts / 1e12 +
+                  scoreTrack(track, `nrl-${weekKey}`).score * 0.25,
+                reason: `${yr} ${newReleasesLangLabel} release`,
+              };
+            })
+            .sort((a, b) => b.score - a.score),
+          standardRowLimit,
+          2
+        )
+      : [];
+
+  // ------------------------------------------------------------------
+  // 5. FROM ARTISTS YOU FOLLOW (dedicated row — never mixed into wrong buckets)
+  // ------------------------------------------------------------------
+  const fromFollowedArtistsItems =
+    followedArtistNames.size > 0 || selectedArtistIdSet.size > 0
+      ? takeUniqueItems(
+          activePool
+            .filter((track) => {
+              if (isTrackUsed(track, usedExploreTrackKeys)) return false;
+              const ak = cleanArtistKey(track);
+              return (
+                followedArtistNames.has(ak) ||
+                (Boolean(track.artistId) && selectedArtistIdSet.has(track.artistId!))
+              );
+            })
+            .map((track) => ({
+              track,
+              score: scoreTrack(track, `fol-${weekKey}`).score,
+              reason: `Because you follow ${cleanArtistLabel(track)}`,
+            }))
+            .sort((a, b) => b.score - a.score),
+          standardRowLimit,
+          3
+        )
+      : [];
+
+  // ------------------------------------------------------------------
+  // 6. BECAUSE YOU LISTENED TO {ARTIST}
+  // ------------------------------------------------------------------
+  const fallbackFollowedName = allArtists.find(
+    (a) => selectedArtistIdSet.has(a.id) && a.name.trim()
+  )?.name;
+  const anchorArtistKey =
+    topArtistKey || (fallbackFollowedName ? fallbackFollowedName.trim().toLowerCase() : '');
+  const anchorArtistName = topArtistName || fallbackFollowedName || '';
+  const cachedPeers = new Set(
+    ((anchorArtistKey && relatedArtistsMap?.[anchorArtistKey]) || []).map((n) =>
+      n.trim().toLowerCase()
+    )
+  );
+
+  const becauseArtistItems: PersonalizedSongItem[] = anchorArtistKey
+    ? takeUniqueItems(
+        recoPool
+          .filter((t) => {
+            if (isTrackUsed(t, usedExploreTrackKeys)) return false;
+            const ak = cleanArtistKey(t);
+            if (ak === anchorArtistKey) return true;
+            if (cachedPeers.has(ak)) return true;
+            return (t.similarArtists || []).some(
+              (s) => s.trim().toLowerCase() === anchorArtistKey
+            );
+          })
+          .map((track) => ({
+            track,
+            score:
+              scoreTrack(track, 'bca').score +
+              (cachedPeers.has(cleanArtistKey(track)) ? 4 : 0),
+            reason:
+              cleanArtistKey(track) === anchorArtistKey
+                ? `${anchorArtistName} pick`
+                : `Similar to ${anchorArtistName}`,
+          }))
+          .sort((a, b) => b.score - a.score),
+        standardRowLimit,
+        3
+      )
     : [];
 
+  // ------------------------------------------------------------------
+  // 7. MORE LIKE {SONG}
+  // ------------------------------------------------------------------
   const anchorSong =
     (currentTrack && trackById.get(currentTrack.id)) ||
     trackById.get(recentTrackIds[0]) ||
     trackById.get(likedIds[0]) ||
+    recoPool[0] ||
     activePool[0] ||
     null;
 
-  const moreLikeSongItems: PersonalizedSongItem[] = anchorSong
-    ? activePool
-        .filter((t) => t.id !== anchorSong.id)
-        .map((track) => {
-          let sim = 0;
-          if (track.folkForm && track.folkForm === anchorSong.folkForm) sim += 5;
-          if (getTrackLanguageId(track) === getTrackLanguageId(anchorSong)) sim += 4;
-          const sharedMoods = (track.moods || []).filter((m) =>
-            (anchorSong.moods || []).includes(m)
-          );
-          sim += sharedMoods.length * 2.5;
-          const sharedInst = (track.instruments || []).filter((i) =>
-            (anchorSong.instruments || []).includes(i)
-          );
-          sim += sharedInst.length * 1.5;
-          if (cleanArtistKey(track) === cleanArtistKey(anchorSong)) sim += 3.5;
-          return {
-            track,
-            score: sim + deterministicHash(`mls:${anchorSong.id}:${track.id}`),
-            reason:
-              sharedMoods.length > 0
-                ? `Shared ${sharedMoods[0]} vibe with ${anchorSong.title}`
-                : track.folkForm && track.folkForm === anchorSong.folkForm
-                  ? `Same ${track.folkForm} style as ${anchorSong.title}`
-                  : `Similar to ${anchorSong.title}`,
-          };
-        })
-        .sort((a, b) => b.score - a.score)
-        .slice(0, 14)
-    : [];
-
-  const todBucket = getCurrentTimeOfDayBucket();
-  const todLabel =
-    todBucket === 'morning'
-      ? 'Morning'
-      : todBucket === 'afternoon'
-        ? 'Afternoon'
-        : todBucket === 'evening'
-          ? 'Evening'
-          : 'Late-Night';
-  const daySeed = new Date().toISOString().slice(0, 10);
-
-  const dailyMixItems = diversifyByArtist(
-    activePool
-      .map((track) => {
-        const base = scoreTrack(track, `dm-${daySeed}`);
-        const energyBoost =
-          todBucket === 'morning'
-            ? track.energy === 'medium' || track.energy === 'high'
-              ? 2.2
-              : 0
-            : todBucket === 'night'
-              ? track.energy === 'low'
-                ? 2.8
-                : 0
-              : 1.0;
-        return {
-          track,
-          score: base.score + energyBoost,
-          reason: `${todLabel} rotation · ${getTrackLanguageLabel(track) || 'Mix'}`,
-        };
-      })
-      .sort((a, b) => b.score - a.score),
-    (i) => cleanArtistKey(i.track),
-    16,
-    2
+  const scopedExtraSimilarTracks = filterTracksBySelectedLanguagesStrict(
+    extraSimilarTracks,
+    selectedLanguages
   );
 
-  const hiddenGemsItems = diversifyByArtist(
-    activePool
-      .filter((t) => !t.isTrending && (playCounts[t.id] || 0) <= 1)
+  const moreLikeSongItems: PersonalizedSongItem[] = anchorSong
+    ? takeUniqueItems(
+        computeSimilarTracksForSong(anchorSong, recoPool, tasteProfile, {
+          relatedArtistsMap,
+          extraSimilarTracks: scopedExtraSimilarTracks,
+          limit: standardRowLimit * 2,
+          excludePlayed24h: false,
+        }),
+        standardRowLimit,
+        2
+      )
+    : [];
+
+  // ------------------------------------------------------------------
+  // 8. REMAINING PERSONALIZED ROWS (zero cross-row duplicates)
+  // ------------------------------------------------------------------
+  const hiddenGemsItems = takeUniqueItems(
+    recoPool
+      .filter(
+        (t) =>
+          !t.isTrending &&
+          (playCounts[t.id] || 0) <= 1 &&
+          !isTrackUsed(t, usedExploreTrackKeys)
+      )
       .map((track) => ({
         track,
         score:
           scoreTrack(track, `hg-${weekKey}`).score +
           deterministicHash(`gem:${track.id}`) * 4,
-        reason: `Under-played gem in ${getTrackLanguageLabel(track) || 'catalog'}`,
+        reason: `${getTrackLanguageLabel(track) || 'Catalog'} gem`,
       }))
       .sort((a, b) => b.score - a.score),
-    (i) => cleanArtistKey(i.track),
-    14,
+    standardRowLimit,
     1
   );
 
-  const primaryLangLabel =
-    getTrackLanguageLabel(activePool[0] || ({} as Track)) ||
-    selectedLanguages[0] ||
-    'Your Language';
+  // Strict single-language Trending row (never label Hindi/Punjabi tracks as "Trending In Haryanvi")
+  const allUnusedTrending = activePool.filter(
+    (t) =>
+      !isTrackUsed(t, usedExploreTrackKeys) &&
+      (t.isTrending || (getVerifiedReleaseYear(t) || 0) >= currentYear - 1)
+  );
+  let trendingLangId = '';
+  let trendingLangPool: Track[] = [];
+  for (const langId of candidateLangOrder) {
+    const pureTrending = allUnusedTrending.filter(
+      (t) => getTrackLanguageId(t) === langId
+    );
+    if (pureTrending.length >= 3) {
+      trendingLangId = langId;
+      trendingLangPool = pureTrending;
+      break;
+    }
+  }
+  const trendingIsSingleLang = Boolean(trendingLangId);
+  const trendingLangLabel = trendingIsSingleLang
+    ? resolveLangLabelForId(trendingLangId)
+    : '';
+  const finalTrendingCandidates = trendingIsSingleLang
+    ? trendingLangPool
+    : allUnusedTrending;
 
-  const trendingLangItems = diversifyByArtist(
-    activePool
-      .filter((t) => t.isTrending || (getVerifiedReleaseYear(t) || 0) >= currentYear - 1)
-      .map((track) => ({
-        track,
-        score:
-          (track.isTrending ? 12 : 4) +
-          parseTrackReleaseTimestamp(track) / 1e12,
-        reason: `Trending in ${getTrackLanguageLabel(track) || primaryLangLabel}`,
-      }))
+  const trendingLangItems = takeUniqueItems(
+    finalTrendingCandidates
+      .map((track) => {
+        const trackLang = getTrackLanguageLabel(track) || 'Catalog';
+        return {
+          track,
+          score:
+            (track.isTrending ? 12 : 4) + parseTrackReleaseTimestamp(track) / 1e12,
+          reason: `Trending in ${trendingIsSingleLang ? trendingLangLabel : trackLang}`,
+        };
+      })
       .sort((a, b) => b.score - a.score),
-    (i) => cleanArtistKey(i.track),
-    14,
+    standardRowLimit,
     2
   );
 
-  const favoritesItems: PersonalizedSongItem[] = scopedTracks
-    .map((track) => {
-      const plays = playCounts[track.id] || 0;
-      const isLiked = likedSet.has(track.id);
-      if (!isLiked && plays <= 0) return null;
-      return {
-        track,
-        score: (isLiked ? 10 : 0) + plays * 2.5,
-        reason:
-          plays > 0
-            ? `Played ${plays} ${plays === 1 ? 'time' : 'times'}${isLiked ? ' · Liked' : ''}`
-            : 'Saved in your Vault',
-      };
-    })
-    .filter((x): x is PersonalizedSongItem => Boolean(x))
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 14);
+  const favoritesItems: PersonalizedSongItem[] = takeUniqueItems(
+    scopedTracks
+      .map((track) => {
+        if (isTrackUsed(track, usedExploreTrackKeys)) return null;
+        const plays = playCounts[track.id] || 0;
+        const isLiked = likedSet.has(track.id);
+        if (!isLiked && plays <= 0) return null;
+        return {
+          track,
+          score: (isLiked ? 10 : 0) + plays * 2.5,
+          reason:
+            plays > 0
+              ? `Played ${plays}x${isLiked ? ' · Liked' : ''}`
+              : 'Saved in Vault',
+        };
+      })
+      .filter((x): x is PersonalizedSongItem => Boolean(x))
+      .sort((a, b) => b.score - a.score),
+    standardRowLimit,
+    3
+  );
 
-  const missedItems = diversifyByArtist(
-    activePool
+  const missedItems = takeUniqueItems(
+    recoPool
       .filter(
         (t) =>
+          !isTrackUsed(t, usedExploreTrackKeys) &&
           (playCounts[t.id] || 0) === 0 &&
           !likedSet.has(t.id) &&
           !recentSet.has(t.id)
@@ -921,31 +1431,51 @@ export function buildPersonalizationBundle({
       .map((track) => ({
         track,
         score: scoreTrack(track, `miss-${weekKey}`).score,
-        reason: `Unplayed match · ${getTrackLanguageLabel(track) || 'Discover'}`,
+        reason: `${getTrackLanguageLabel(track) || 'Discovery'} pick`,
       }))
       .sort((a, b) => b.score - a.score),
-    (i) => cleanArtistKey(i.track),
-    14,
+    standardRowLimit,
     1
   );
 
   const songShelves: PersonalizedSongShelf[] = [
     {
       id: 'made-for-you' as const,
-      title: 'Made For You',
+      title: 'Made for You',
       subtitle: hasListeningHistory
-        ? 'Weighted by your likes, plays, completions & language'
-        : 'Picked for your selected languages',
+        ? 'Weighted by your listening history & fresh picks'
+        : 'Picked for your selected languages & artists',
       items: madeForYouItems,
     },
     discoverWeekly,
     releaseRadar,
-    ...(becauseArtistItems.length >= 2 && topArtistName
+    ...(newReleasesLanguageItems.length > 0
+      ? [
+          {
+            id: 'new-releases-language' as const,
+            title: `New releases in ${newReleasesLangLabel}`,
+            subtitle: `2025–2026 ${newReleasesLangLabel} drops`,
+            items: newReleasesLanguageItems,
+          },
+        ]
+      : []),
+    ...dailyMixShelves,
+    ...(fromFollowedArtistsItems.length > 0
+      ? [
+          {
+            id: 'from-artists-you-follow' as const,
+            title: 'From artists you follow',
+            subtitle: 'Tracks by artists in your favorites',
+            items: fromFollowedArtistsItems,
+          },
+        ]
+      : []),
+    ...(becauseArtistItems.length >= 2 && anchorArtistName
       ? [
           {
             id: 'because-artist' as const,
-            title: `Because You Listen To ${topArtistName}`,
-            subtitle: 'Songs by and adjacent to your top artist',
+            title: `Because you listened to ${anchorArtistName}`,
+            subtitle: 'Similar artists & top matches',
             items: becauseArtistItems,
           },
         ]
@@ -954,28 +1484,26 @@ export function buildPersonalizationBundle({
       ? [
           {
             id: 'more-like-song' as const,
-            title: `More Like ${anchorSong.title}`,
-            subtitle: `Matching mood, style & language`,
+            title: `More like ${anchorSong.title}`,
+            subtitle: 'Matching artist, album & mood',
             items: moreLikeSongItems,
           },
         ]
       : []),
     {
-      id: 'daily-mix' as const,
-      title: `Your ${todLabel} Daily Mix`,
-      subtitle: 'Balanced daily rotation tuned to right now',
-      items: dailyMixItems,
-    },
-    {
       id: 'hidden-gems' as const,
       title: 'Hidden Gems',
-      subtitle: 'Quiet standouts waiting to be discovered',
+      subtitle: 'Quiet standouts in your catalog',
       items: hiddenGemsItems,
     },
     {
       id: 'trending-language' as const,
-      title: `Trending In ${primaryLangLabel}`,
-      subtitle: 'Current catalog momentum in your languages',
+      title: trendingIsSingleLang
+        ? `Trending In ${trendingLangLabel}`
+        : 'Trending Now',
+      subtitle: trendingIsSingleLang
+        ? `Popular ${trendingLangLabel} tracks right now`
+        : 'Popular across your languages',
       items: trendingLangItems,
     },
     ...(favoritesItems.length > 0
@@ -983,7 +1511,7 @@ export function buildPersonalizationBundle({
           {
             id: 'all-time-favorites' as const,
             title: 'Your All-Time Favorites',
-            subtitle: 'Most played & liked tracks from your local history',
+            subtitle: 'Most played & liked tracks',
             items: favoritesItems,
           },
         ]
@@ -993,7 +1521,7 @@ export function buildPersonalizationBundle({
           {
             id: 'songs-you-missed' as const,
             title: 'Songs You May Have Missed',
-            subtitle: 'Unplayed matches tailored to your taste',
+            subtitle: 'Unplayed matches for your taste',
             items: missedItems,
           },
         ]
@@ -1001,11 +1529,53 @@ export function buildPersonalizationBundle({
   ].filter((s) => s.items.length > 0);
 
   // ------------------------------------------------------------------
-  // 4. ALL 8 PERSONALIZED ALBUM SHELVES
+  // 4. ALL 8 PERSONALIZED ALBUM SHELVES (Strict Cross-Shelf Deduplication)
+  //    Never repeat the same album, "- Single" duplicate, or cover across shelves.
   // ------------------------------------------------------------------
-  const playableAlbums = allScopedAlbums.filter(
-    (alb) => !alb.isCustomAlbum && alb.tracks.length > 0
-  );
+  const normalizeBaseAlbumTitle = (raw: string): string =>
+    (raw || '')
+      .toLowerCase()
+      .replace(/\s*[-–—]\s*(single|ep|mini[\s-]?album|deluxe|extended|edition|remastered|soundtrack|ost)\b.*$/i, '')
+      .replace(/\([^)]*\)/g, ' ')
+      .replace(/\[[^\]]*\]/g, ' ')
+      .replace(/\b(single|ep|original motion picture soundtrack|soundtrack|ost|deluxe|essentials|version|edition)\b/gi, ' ')
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim();
+
+  const getAlbumBaseKey = (alb: CatalogAlbum): string =>
+    `${normalizeBaseAlbumTitle(alb.title)}::${alb.artist.trim().toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()}`;
+
+  const getAlbumCoverKey = (alb: CatalogAlbum): string => {
+    if (alb.coverUrl && alb.coverUrl.trim()) {
+      return `url:${alb.coverUrl.trim().toLowerCase()}`;
+    }
+    if (alb.coverYoutubeId && alb.coverYoutubeId.trim()) {
+      return `yt:${alb.coverYoutubeId.trim().toLowerCase()}`;
+    }
+    return '';
+  };
+
+  // First deduplicate playableAlbums itself (prefer canonical/multi-track albums over 1-track stubs)
+  const rawPlayableAlbums = allScopedAlbums
+    .filter((alb) => !alb.isCustomAlbum && alb.tracks.length > 0)
+    .sort((a, b) => {
+      const weightA = (a.isCanonicalFullAlbum ? 1000 : 0) + a.tracks.length * 10;
+      const weightB = (b.isCanonicalFullAlbum ? 1000 : 0) + b.tracks.length * 10;
+      return weightB - weightA;
+    });
+
+  const playableAlbums: CatalogAlbum[] = [];
+  const seenBaseAlbumKeys = new Set<string>();
+  const seenAlbumIds = new Set<string>();
+  for (const alb of rawPlayableAlbums) {
+    const baseKey = getAlbumBaseKey(alb);
+    if (seenAlbumIds.has(alb.id) || (baseKey && seenBaseAlbumKeys.has(baseKey))) {
+      continue;
+    }
+    seenAlbumIds.add(alb.id);
+    if (baseKey) seenBaseAlbumKeys.add(baseKey);
+    playableAlbums.push(alb);
+  }
 
   const scoreAlbum = (alb: CatalogAlbum, seedTag: string): PersonalizedAlbumItem => {
     const albArtistKey = alb.artist.trim().toLowerCase();
@@ -1018,8 +1588,9 @@ export function buildPersonalizationBundle({
 
     let score = avgTrackScore + artAffinity * 1.1 + albPlays * 1.5;
     if (isSaved) score += 3.5;
-    if (alb.isCanonicalFullAlbum) score += 3.0;
-    if (alb.tracks.length >= 6) score += 2.0;
+    if (alb.isCanonicalFullAlbum) score += 5.0;
+    if (alb.tracks.length >= 6) score += 3.0;
+    else if (alb.tracks.length === 1) score -= 2.5;
     score += deterministicHash(`${seedTag}:alb:${alb.id}`) * 1.0;
 
     let reason = `${alb.language} · ${alb.tracks.length} ${alb.tracks.length === 1 ? 'track' : 'tracks'}`;
@@ -1038,27 +1609,86 @@ export function buildPersonalizationBundle({
     return { album: alb, score, reason };
   };
 
-  const albumsPickedForYou = [...playableAlbums]
-    .map((alb) => scoreAlbum(alb, `apfy-${weekKey}`))
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 12);
+  // Shared cross-shelf trackers so NO album or identical cover appears on multiple shelves
+  const usedShelfAlbumIds = new Set<string>();
+  const usedShelfBaseKeys = new Set<string>();
+  const usedShelfCoverKeys = new Set<string>();
+
+  const takeUniqueAlbums = (
+    candidates: PersonalizedAlbumItem[],
+    limit: number,
+    minToKeep = 1
+  ): PersonalizedAlbumItem[] => {
+    const picked: PersonalizedAlbumItem[] = [];
+    for (const item of candidates) {
+      if (picked.length >= limit) break;
+      const alb = item.album;
+      const baseKey = getAlbumBaseKey(alb);
+      const coverKey = getAlbumCoverKey(alb);
+      if (usedShelfAlbumIds.has(alb.id)) continue;
+      if (baseKey && usedShelfBaseKeys.has(baseKey)) continue;
+      if (coverKey && usedShelfCoverKeys.has(coverKey)) continue;
+      picked.push(item);
+      usedShelfAlbumIds.add(alb.id);
+      if (baseKey) usedShelfBaseKeys.add(baseKey);
+      if (coverKey) usedShelfCoverKeys.add(coverKey);
+    }
+    if (picked.length < minToKeep) {
+      return [];
+    }
+    return picked;
+  };
+
+  const recentlyDiscoveredAlbums = takeUniqueAlbums(
+    playableAlbums
+      .filter(
+        (alb) =>
+          (signals.albumPlays[alb.id] || 0) > 0 ||
+          alb.tracks.some((t) => (signals.lastPlayedAt[t.id] || 0) > 0 || recentSet.has(t.id))
+      )
+      .map((alb) => {
+        const latest = Math.max(
+          ...alb.tracks.map((t) => signals.lastPlayedAt[t.id] || 0),
+          0
+        );
+        return {
+          album: alb,
+          score: latest + (signals.albumPlays[alb.id] || 0) * 1000,
+          reason: 'Recently played album',
+        };
+      })
+      .sort((a, b) => b.score - a.score),
+    8,
+    1
+  );
+
+  const albumsPickedForYou = takeUniqueAlbums(
+    [...playableAlbums]
+      .map((alb) => scoreAlbum(alb, `apfy-${weekKey}`))
+      .sort((a, b) => b.score - a.score),
+    10,
+    1
+  );
 
   const albumsLoveArtist = topArtistKey
-    ? playableAlbums
-        .filter((alb) => {
-          const ak = alb.artist.trim().toLowerCase();
-          return (
-            ak === topArtistKey ||
-            ak.includes(topArtistKey) ||
-            topArtistKey.includes(ak)
-          );
-        })
-        .map((alb) => ({
-          ...scoreAlbum(alb, 'ala'),
-          reason: `Because you love ${topArtistName}`,
-        }))
-        .sort((a, b) => b.score - a.score)
-        .slice(0, 10)
+    ? takeUniqueAlbums(
+        playableAlbums
+          .filter((alb) => {
+            const ak = alb.artist.trim().toLowerCase();
+            return (
+              ak === topArtistKey ||
+              ak.includes(topArtistKey) ||
+              topArtistKey.includes(ak)
+            );
+          })
+          .map((alb) => ({
+            ...scoreAlbum(alb, 'ala'),
+            reason: `Because you love ${topArtistName}`,
+          }))
+          .sort((a, b) => b.score - a.score),
+        8,
+        2
+      )
     : [];
 
   const favoriteMoods = new Set(
@@ -1068,115 +1698,130 @@ export function buildPersonalizationBundle({
       .map(([m]) => m)
   );
 
-  const albumsSimilarFavorites = playableAlbums
-    .filter((alb) => !savedAlbumSet.has(alb.id))
-    .map((alb) => {
-      const moodHits = alb.tracks.filter((t) =>
-        (t.moods || []).some((m) => favoriteMoods.has(m.toLowerCase()))
-      ).length;
-      return {
-        album: alb,
-        score: moodHits * 2 + scoreAlbum(alb, 'asf').score * 0.6,
+  const albumsSimilarFavorites = takeUniqueAlbums(
+    playableAlbums
+      .filter((alb) => !savedAlbumSet.has(alb.id))
+      .map((alb) => {
+        const moodHits = alb.tracks.filter((t) =>
+          (t.moods || []).some((m) => favoriteMoods.has(m.toLowerCase()))
+        ).length;
+        return {
+          album: alb,
+          score: moodHits * 2 + scoreAlbum(alb, 'asf').score * 0.6,
+          reason:
+            moodHits > 0
+              ? 'Similar mood to your favorites'
+              : `Recommended in ${alb.language}`,
+        };
+      })
+      .sort((a, b) => b.score - a.score),
+    10,
+    2
+  );
+
+  const newAlbumsForYou = takeUniqueAlbums(
+    playableAlbums
+      .filter((alb) => !alb.isConceptAlbum && alb.releaseYear >= currentYear - 1)
+      .map((alb) => ({
+        ...scoreAlbum(alb, 'nafy'),
         reason:
-          moodHits > 0
-            ? 'Similar mood to your favorites'
-            : `Recommended in ${alb.language}`,
-      };
-    })
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 12);
+          alb.releaseYear >= currentYear
+            ? `New ${alb.releaseYear} release`
+            : `Recent ${alb.releaseYear} release`,
+      }))
+      .sort((a, b) => {
+        if (b.album.releaseYear !== a.album.releaseYear) {
+          return b.album.releaseYear - a.album.releaseYear;
+        }
+        return b.score - a.score;
+      }),
+    10,
+    2
+  );
 
-  const newAlbumsForYou = playableAlbums
-    .filter((alb) => !alb.isConceptAlbum && alb.releaseYear >= currentYear - 1)
-    .map((alb) => ({
-      ...scoreAlbum(alb, 'nafy'),
-      reason:
-        alb.releaseYear >= currentYear
-          ? `New ${alb.releaseYear} release`
-          : `Recent ${alb.releaseYear} release`,
-    }))
-    .sort((a, b) => {
-      if (b.album.releaseYear !== a.album.releaseYear) {
-        return b.album.releaseYear - a.album.releaseYear;
-      }
-      return b.score - a.score;
-    })
-    .slice(0, 12);
+  const classicAlbums = takeUniqueAlbums(
+    playableAlbums
+      .filter((alb) => alb.releaseYear > 0 && alb.releaseYear <= currentYear - 4)
+      .map((alb) => ({
+        ...scoreAlbum(alb, 'classic'),
+        reason: `Classic ${alb.releaseYear} ${alb.language} release`,
+      }))
+      .sort((a, b) => b.score - a.score),
+    10,
+    2
+  );
 
-  const classicAlbums = playableAlbums
-    .filter((alb) => alb.releaseYear > 0 && alb.releaseYear <= currentYear - 4)
-    .map((alb) => ({
-      ...scoreAlbum(alb, 'classic'),
-      reason: `Classic ${alb.releaseYear} ${alb.language} release`,
-    }))
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 12);
-
-  const hiddenAlbumGems = playableAlbums
-    .filter((alb) => !savedAlbumSet.has(alb.id) && (signals.albumPlays[alb.id] || 0) === 0)
-    .map((alb) => ({
-      album: alb,
-      score:
-        scoreAlbum(alb, `hag-${weekKey}`).score +
-        deterministicHash(`hgem:${alb.id}`) * 5,
-      reason: 'Unexplored album in your languages',
-    }))
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 12);
-
-  const trendingAlbums = playableAlbums
-    .map((alb) => {
-      const trendingTracks = alb.tracks.filter((t) => t.isTrending).length;
-      return {
+  const hiddenAlbumGems = takeUniqueAlbums(
+    playableAlbums
+      .filter((alb) => !savedAlbumSet.has(alb.id) && (signals.albumPlays[alb.id] || 0) === 0)
+      .map((alb) => ({
         album: alb,
-        score: trendingTracks * 4 + alb.releaseYear * 0.1 + scoreAlbum(alb, 'trend').score * 0.3,
-        reason: `Popular in ${alb.language}`,
-      };
-    })
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 12);
+        score:
+          scoreAlbum(alb, `hag-${weekKey}`).score +
+          deterministicHash(`hgem:${alb.id}`) * 5,
+        reason: 'Unexplored album in your languages',
+      }))
+      .sort((a, b) => b.score - a.score),
+    10,
+    2
+  );
 
-  const recentlyDiscoveredAlbums = playableAlbums
-    .filter((alb) =>
-      alb.tracks.some((t) => (signals.lastPlayedAt[t.id] || 0) > 0 || recentSet.has(t.id))
-    )
-    .map((alb) => {
-      const latest = Math.max(
-        ...alb.tracks.map((t) => signals.lastPlayedAt[t.id] || 0),
-        0
-      );
-      return {
-        album: alb,
-        score: latest,
-        reason: 'Recently explored by you',
-      };
-    })
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 10);
+  const trendingAlbums = takeUniqueAlbums(
+    playableAlbums
+      .map((alb) => {
+        const trendingTracks = alb.tracks.filter((t) => t.isTrending).length;
+        return {
+          album: alb,
+          score: trendingTracks * 4 + alb.releaseYear * 0.1 + scoreAlbum(alb, 'trend').score * 0.3,
+          reason: `Popular in ${alb.language}`,
+        };
+      })
+      .sort((a, b) => b.score - a.score),
+    10,
+    2
+  );
 
   const albumShelves: PersonalizedAlbumShelf[] = [
-    {
-      id: 'albums-picked-for-you' as const,
-      title: 'Albums Picked For You',
-      subtitle: 'Curated from your listening taste & languages',
-      items: albumsPickedForYou,
-    },
+    ...(recentlyDiscoveredAlbums.length > 0
+      ? [
+          {
+            id: 'albums-recently-discovered' as const,
+            title: 'Jump back in',
+            subtitle: 'Recently played albums — pick up right where you left off',
+            items: recentlyDiscoveredAlbums,
+          },
+        ]
+      : []),
+    ...(albumsPickedForYou.length > 0
+      ? [
+          {
+            id: 'albums-picked-for-you' as const,
+            title: 'Albums Picked For You',
+            subtitle: 'Curated from your listening taste & languages',
+            items: albumsPickedForYou,
+          },
+        ]
+      : []),
     ...(albumsLoveArtist.length > 0 && topArtistName
       ? [
           {
             id: 'albums-love-artist' as const,
-            title: `Because You Love ${topArtistName}`,
+            title: `More from ${topArtistName}`,
             subtitle: 'Full albums & releases from your top artist',
             items: albumsLoveArtist,
           },
         ]
       : []),
-    {
-      id: 'albums-similar-favorites' as const,
-      title: 'Albums Similar To Your Favorites',
-      subtitle: 'Matching moods and sonic texture',
-      items: albumsSimilarFavorites,
-    },
+    ...(albumsSimilarFavorites.length > 0
+      ? [
+          {
+            id: 'albums-similar-favorites' as const,
+            title: 'Fans also like',
+            subtitle: 'Matching moods and sonic texture',
+            items: albumsSimilarFavorites,
+          },
+        ]
+      : []),
     ...(newAlbumsForYou.length > 0
       ? [
           {
@@ -1197,25 +1842,23 @@ export function buildPersonalizationBundle({
           },
         ]
       : []),
-    {
-      id: 'albums-hidden-gems' as const,
-      title: 'Hidden Album Gems',
-      subtitle: 'Unplayed albums worth listening front to back',
-      items: hiddenAlbumGems,
-    },
-    {
-      id: 'albums-trending' as const,
-      title: 'Trending Albums',
-      subtitle: 'Top momentum releases in your languages',
-      items: trendingAlbums,
-    },
-    ...(recentlyDiscoveredAlbums.length > 0
+    ...(hiddenAlbumGems.length > 0
       ? [
           {
-            id: 'albums-recently-discovered' as const,
-            title: 'Recently Discovered Albums',
-            subtitle: 'Jump back into albums you started playing',
-            items: recentlyDiscoveredAlbums,
+            id: 'albums-hidden-gems' as const,
+            title: 'Hidden Album Gems',
+            subtitle: 'Unplayed albums worth listening front to back',
+            items: hiddenAlbumGems,
+          },
+        ]
+      : []),
+    ...(trendingAlbums.length > 0
+      ? [
+          {
+            id: 'albums-trending' as const,
+            title: 'Trending Albums',
+            subtitle: 'Top momentum releases in your languages',
+            items: trendingAlbums,
           },
         ]
       : []),
@@ -1229,6 +1872,272 @@ export function buildPersonalizationBundle({
     newReleaseAlbumCount,
     hasListeningHistory,
   };
+}
+
+/**
+ * Computes "More like {song}" matches for any seed track using local scoring weights
+ * plus optional free-enrichment (Deezer) playable tracks.
+ */
+export function computeSimilarTracksForSong(
+  seedTrack: Track,
+  catalog: Track[],
+  tasteProfile: TasteProfile,
+  options: {
+    relatedArtistsMap?: Record<string, string[]>;
+    extraSimilarTracks?: Track[];
+    limit?: number;
+    excludePlayed24h?: boolean;
+  } = {}
+): PersonalizedSongItem[] {
+  const limit = options.limit ?? 12;
+  const signals = readListeningSignals();
+  const seenIds = new Set<string>([seedTrack.id]);
+  const pool: Track[] = [];
+
+  for (const t of options.extraSimilarTracks || []) {
+    if (!t?.id || seenIds.has(t.id)) continue;
+    seenIds.add(t.id);
+    pool.push(t);
+  }
+  for (const t of catalog) {
+    if (!t?.id || seenIds.has(t.id)) continue;
+    seenIds.add(t.id);
+    pool.push(t);
+  }
+
+  const filtered = options.excludePlayed24h
+    ? pool.filter((t) => !isPlayedWithinLast24Hours(t.id, tasteProfile, signals.lastPlayedAt))
+    : pool;
+  const finalPool = filtered.length >= 4 ? filtered : pool;
+
+  const scored: PersonalizedSongItem[] = finalPool
+    .map((track) => {
+      const sim = scoreTrackSimilarity(
+        track,
+        seedTrack,
+        tasteProfile,
+        options.relatedArtistsMap
+      );
+      return {
+        track,
+        score: sim.score + (track.isInternetDiscovered ? 2 : 0),
+        reason: sim.reason,
+      };
+    })
+    .sort((a, b) => b.score - a.score);
+
+  return diversifyByArtist(scored, (i) => cleanArtistKey(i.track), limit, 2);
+}
+
+interface SerializedPersonalizationCache {
+  ts: number;
+  languageSignature: string;
+  newReleaseAlbumCount: number;
+  hasListeningHistory: boolean;
+  discoverWeekly: {
+    title: string;
+    subtitle: string;
+    weekKey?: string;
+    refreshLabel?: string;
+    items: Array<{ id: string; reason: string; score: number }>;
+  };
+  releaseRadar: {
+    title: string;
+    subtitle: string;
+    newReleaseCount?: number;
+    items: Array<{ id: string; reason: string; score: number }>;
+  };
+  songShelves: Array<{
+    id: PersonalizedSongShelf['id'];
+    title: string;
+    subtitle: string;
+    weekKey?: string;
+    refreshLabel?: string;
+    newReleaseCount?: number;
+    items: Array<{ id: string; reason: string; score: number }>;
+  }>;
+  albumShelves: Array<{
+    id: PersonalizedAlbumShelf['id'];
+    title: string;
+    subtitle: string;
+    items: Array<{ id: string; reason: string; score: number }>;
+  }>;
+}
+
+export function writeCachedPersonalizationBundle(
+  bundle: PersonalizationBundle,
+  selectedLanguages: LanguageId[]
+): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const languageSignature = [...selectedLanguages]
+      .map((l) => l.trim().toLowerCase())
+      .sort()
+      .join(',');
+    const payload: SerializedPersonalizationCache = {
+      ts: Date.now(),
+      languageSignature,
+      newReleaseAlbumCount: bundle.newReleaseAlbumCount,
+      hasListeningHistory: bundle.hasListeningHistory,
+      discoverWeekly: {
+        title: bundle.discoverWeekly.title,
+        subtitle: bundle.discoverWeekly.subtitle,
+        weekKey: bundle.discoverWeekly.weekKey,
+        refreshLabel: bundle.discoverWeekly.refreshLabel,
+        items: bundle.discoverWeekly.items.map((i) => ({
+          id: i.track.id,
+          reason: i.reason,
+          score: i.score,
+        })),
+      },
+      releaseRadar: {
+        title: bundle.releaseRadar.title,
+        subtitle: bundle.releaseRadar.subtitle,
+        newReleaseCount: bundle.releaseRadar.newReleaseCount,
+        items: bundle.releaseRadar.items.map((i) => ({
+          id: i.track.id,
+          reason: i.reason,
+          score: i.score,
+        })),
+      },
+      songShelves: bundle.songShelves.map((s) => ({
+        id: s.id,
+        title: s.title,
+        subtitle: s.subtitle,
+        weekKey: s.weekKey,
+        refreshLabel: s.refreshLabel,
+        newReleaseCount: s.newReleaseCount,
+        items: s.items.map((i) => ({
+          id: i.track.id,
+          reason: i.reason,
+          score: i.score,
+        })),
+      })),
+      albumShelves: bundle.albumShelves.map((s) => ({
+        id: s.id,
+        title: s.title,
+        subtitle: s.subtitle,
+        items: s.items.map((i) => ({
+          id: i.album.id,
+          reason: i.reason,
+          score: i.score,
+        })),
+      })),
+    };
+    window.localStorage.setItem(PERSONALIZATION_CACHE_KEY, JSON.stringify(payload));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function readCachedPersonalizationBundle(
+  allTracks: Track[],
+  allScopedAlbums: CatalogAlbum[],
+  selectedLanguages: LanguageId[]
+): PersonalizationBundle | null {
+  if (typeof window === 'undefined' || allTracks.length === 0) return null;
+  try {
+    const raw = window.localStorage.getItem(PERSONALIZATION_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as SerializedPersonalizationCache;
+    const languageSignature = [...selectedLanguages]
+      .map((l) => l.trim().toLowerCase())
+      .sort()
+      .join(',');
+    if (!parsed || parsed.languageSignature !== languageSignature) return null;
+
+    const trackMap = new Map<string, Track>();
+    for (const t of allTracks) trackMap.set(t.id, t);
+    const albumMap = new Map<string, CatalogAlbum>();
+    for (const a of allScopedAlbums) albumMap.set(a.id, a);
+
+    const hydrateSongItems = (
+      items: Array<{ id: string; reason: string; score: number }>
+    ): PersonalizedSongItem[] =>
+      items
+        .map((it) => {
+          const track = trackMap.get(it.id);
+          return track ? { track, reason: it.reason, score: it.score } : null;
+        })
+        .filter((x): x is PersonalizedSongItem => Boolean(x));
+
+    const discoverWeekly: PersonalizedSongShelf = {
+      id: 'discover-weekly',
+      title: parsed.discoverWeekly?.title || 'Discover Weekly',
+      subtitle: parsed.discoverWeekly?.subtitle || '',
+      weekKey: parsed.discoverWeekly?.weekKey,
+      refreshLabel: parsed.discoverWeekly?.refreshLabel,
+      items: hydrateSongItems(parsed.discoverWeekly?.items || []),
+    };
+    const releaseRadar: PersonalizedSongShelf = {
+      id: 'release-radar',
+      title: parsed.releaseRadar?.title || 'Release Radar',
+      subtitle: parsed.releaseRadar?.subtitle || '',
+      newReleaseCount: parsed.releaseRadar?.newReleaseCount,
+      items: hydrateSongItems(parsed.releaseRadar?.items || []),
+    };
+
+    const songShelves: PersonalizedSongShelf[] = (parsed.songShelves || [])
+      .map((s) => {
+        let items = hydrateSongItems(s.items || []);
+        // Guard against stale cross-language cache entries on single-language shelves
+        const titleLower = (s.title || '').trim().toLowerCase();
+        if (
+          (s.id === 'new-releases-language' && titleLower.startsWith('new releases in ')) ||
+          (s.id === 'trending-language' && titleLower.startsWith('trending in '))
+        ) {
+          const targetLabel = (
+            s.title.replace(/^(new releases in|trending in)\s+/i, '') || ''
+          )
+            .trim()
+            .toLowerCase();
+          if (targetLabel) {
+            items = items.filter((item) => {
+              const id = getTrackLanguageId(item.track).toLowerCase();
+              const lbl = getTrackLanguageLabel(item.track).toLowerCase();
+              return id === targetLabel || lbl === targetLabel;
+            });
+          }
+        }
+        return {
+          id: s.id,
+          title: s.title,
+          subtitle: s.subtitle,
+          weekKey: s.weekKey,
+          refreshLabel: s.refreshLabel,
+          newReleaseCount: s.newReleaseCount,
+          items,
+        };
+      })
+      .filter((s) => s.items.length > 0);
+
+    const albumShelves: PersonalizedAlbumShelf[] = (parsed.albumShelves || [])
+      .map((s) => ({
+        id: s.id,
+        title: s.title,
+        subtitle: s.subtitle,
+        items: (s.items || [])
+          .map((it) => {
+            const album = albumMap.get(it.id);
+            return album ? { album, reason: it.reason, score: it.score } : null;
+          })
+          .filter((x): x is PersonalizedAlbumItem => Boolean(x)),
+      }))
+      .filter((s) => s.items.length > 0);
+
+    if (songShelves.length === 0 && albumShelves.length === 0) return null;
+
+    return {
+      discoverWeekly,
+      releaseRadar,
+      songShelves,
+      albumShelves,
+      newReleaseAlbumCount: parsed.newReleaseAlbumCount || 0,
+      hasListeningHistory: Boolean(parsed.hasListeningHistory),
+    };
+  } catch {
+    return null;
+  }
 }
 
 /**

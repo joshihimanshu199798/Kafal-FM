@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kafal-fm-cache-v30';
+const CACHE_NAME = 'kafal-fm-cache-v32';
 const MEDIA_ART_CACHE = 'kafal-fm-media-art-v2';
 const PLAYBACK_CHANNEL_NAME = 'kafal-fm-playback-sw';
 
@@ -358,29 +358,33 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Serve cached proxied cover artwork fast when offline or locked
-  if (
-    url.origin === self.location.origin &&
-    url.pathname === '/api/proxy-image'
-  ) {
+  // Stale-while-revalidate caching for cover artwork (both /api/proxy-image and trusted artwork CDNs)
+  const isArtworkCdn =
+    /(?:^|\.)(?:ytimg\.com|img\.youtube\.com|dzcdn\.net|mzstatic\.com|saavncdn\.com|archive\.org)$/i.test(
+      url.hostname
+    );
+  const isProxiedArtwork =
+    url.origin === self.location.origin && url.pathname === '/api/proxy-image';
+
+  if (isProxiedArtwork || (isArtworkCdn && event.request.destination === 'image')) {
     event.respondWith(
       caches.open(MEDIA_ART_CACHE).then((cache) =>
         cache.match(event.request).then((cached) => {
-          if (cached) return cached;
-          return fetch(event.request)
+          const networkPromise = fetch(event.request)
             .then((networkRes) => {
-              if (networkRes && networkRes.ok) {
+              if (networkRes && (networkRes.ok || networkRes.type === 'opaque')) {
                 cache.put(event.request, networkRes.clone()).catch(() => {});
               }
               return networkRes;
             })
-            .catch(
-              () =>
-                new Response('', {
-                  status: 503,
-                  statusText: 'Artwork unavailable offline',
-                })
-            );
+            .catch(() => cached || new Response('', { status: 503, statusText: 'Artwork unavailable offline' }));
+
+          // Return cached cover instantly and revalidate in the background
+          if (cached) {
+            event.waitUntil(networkPromise.catch(() => {}));
+            return cached;
+          }
+          return networkPromise;
         })
       )
     );

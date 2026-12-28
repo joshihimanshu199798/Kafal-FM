@@ -322,6 +322,7 @@ export const LatestReleasesShelf: React.FC<LatestReleasesShelfProps> = ({
                     fallbackQueryTitle={parsed.cleanTitle}
                     artworkKind="track"
                     loading={idx < 4 ? 'eager' : 'lazy'}
+                    fetchPriority={idx < 4 ? 'high' : 'auto'}
                     alt={parsed.cleanTitle}
                     variant="card"
                     className="w-full h-full aspect-square rounded-xl"
@@ -367,6 +368,11 @@ export const LatestReleasesShelf: React.FC<LatestReleasesShelfProps> = ({
                         onAddToQueue ? (e) => onAddToQueue(track, e) : undefined
                       }
                       onStartArtistRadio={
+                        onStartArtistRadio
+                          ? (e) => onStartArtistRadio(track, e)
+                          : undefined
+                      }
+                      onMoreLikeSong={
                         onStartArtistRadio
                           ? (e) => onStartArtistRadio(track, e)
                           : undefined

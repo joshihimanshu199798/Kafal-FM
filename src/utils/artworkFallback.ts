@@ -69,8 +69,28 @@ export function extractCleanYouTubeId(raw?: string | null): string {
 }
 
 /**
+ * Rejects URLs pointing to removed external movie/TV metadata image hosts
+ * so stale cached entries never fire broken network requests.
+ */
+export function isBlockedLegacyMovieUrl(raw?: string | null): boolean {
+  if (!raw) return false;
+  const lower = raw.toLowerCase();
+  let decoded = lower;
+  try {
+    decoded = decodeURIComponent(lower);
+  } catch {
+    // keep raw lowercase string
+  }
+  return (
+    decoded.includes('image.tmdb.org') ||
+    decoded.includes('api.themoviedb.org') ||
+    decoded.includes('themoviedb.org')
+  );
+}
+
+/**
  * Normalizes and validates an image URL so invalid URL formats, whitespace,
- * protocol-relative paths, and mixed-content HTTP links are handled safely.
+ * protocol-relative paths, removed movie-poster hosts, and mixed-content HTTP links are handled safely.
  */
 export function sanitizeImageUrl(raw?: string | null): string | null {
   if (!raw) return null;
@@ -85,7 +105,8 @@ export function sanitizeImageUrl(raw?: string | null): string | null {
     lower === 'n/a' ||
     lower.startsWith('javascript:') ||
     lower.startsWith('file:') ||
-    lower.startsWith('vbscript:')
+    lower.startsWith('vbscript:') ||
+    isBlockedLegacyMovieUrl(value)
   ) {
     return null;
   }
@@ -121,6 +142,15 @@ export function sanitizeImageUrl(raw?: string | null): string | null {
   try {
     const parsed = new URL(value);
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return null;
+    }
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === 'image.tmdb.org' ||
+      host === 'api.themoviedb.org' ||
+      host === 'themoviedb.org' ||
+      host.endsWith('.themoviedb.org')
+    ) {
       return null;
     }
     // Upgrade insecure http:// artwork URLs to https:// to avoid mixed-content blocking

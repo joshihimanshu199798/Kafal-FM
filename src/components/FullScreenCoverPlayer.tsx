@@ -72,6 +72,8 @@ interface FullScreenCoverPlayerProps {
   onSelectAudioQuality: (quality: '192kbps' | '320kbps') => void;
   onSelectEqPreset: (preset: EqualizerPreset) => void;
   onShareTrack: () => Promise<boolean> | boolean;
+  moreLikeTracks?: Track[];
+  onPlaySimilarTrack?: (track: Track, queue: Track[]) => void;
 }
 
 function formatElapsedTime(sec: number): string {
@@ -128,6 +130,8 @@ export const FullScreenCoverPlayer: React.FC<FullScreenCoverPlayerProps> = ({
   onSelectAudioQuality,
   onSelectEqPreset,
   onShareTrack,
+  moreLikeTracks = [],
+  onPlaySimilarTrack,
 }) => {
   const [coverLoaded, setCoverLoaded] = useState(false);
   const [coverIsWidescreen, setCoverIsWidescreen] = useState<boolean>(false);
@@ -158,10 +162,20 @@ export const FullScreenCoverPlayer: React.FC<FullScreenCoverPlayerProps> = ({
   }, [onMinimize, isOptionsOpen]);
 
   const progress = usePlaybackProgress();
+  const isSameTrackProgress =
+    !progress.trackId || progress.trackId === track.id;
   const currentTime =
-    typeof propCurrentTime === 'number' ? propCurrentTime : progress.currentTime;
+    typeof propCurrentTime === 'number'
+      ? propCurrentTime
+      : isSameTrackProgress
+        ? progress.currentTime
+        : 0;
   const duration =
-    typeof propDuration === 'number' ? propDuration : progress.duration;
+    typeof propDuration === 'number'
+      ? propDuration
+      : isSameTrackProgress
+        ? progress.duration
+        : track.durationSeconds || 240;
 
   const fullTrackDuration =
     typeof track.durationSeconds === 'number' && track.durationSeconds >= 45
@@ -650,6 +664,65 @@ export const FullScreenCoverPlayer: React.FC<FullScreenCoverPlayerProps> = ({
             className="w-4 h-4 shrink-0"
           />
         </button>
+
+        {/* More like {song} — Spotify-style similar songs carousel right inside Media Player */}
+        {moreLikeTracks.length > 0 && onPlaySimilarTrack && (
+          <section aria-label={`More like ${track.title}`} className="w-full pt-2 space-y-2">
+            <div className="flex items-center justify-between gap-2 px-1">
+              <p
+                style={{ color: primaryTextColor }}
+                className="text-xs font-bold tracking-tight truncate"
+              >
+                More like {track.title}
+              </p>
+              <button
+                type="button"
+                onClick={onStartTrackRadio}
+                style={{ color: secondaryTextColor }}
+                className="text-[11px] font-semibold hover:underline whitespace-nowrap cursor-pointer"
+              >
+                Song radio
+              </button>
+            </div>
+            <div className="flex gap-2.5 overflow-x-auto no-scrollbar snap-x pb-1">
+              {moreLikeTracks.slice(0, 8).map((sim) => (
+                <button
+                  key={`player-sim-${sim.id}`}
+                  type="button"
+                  onClick={() => onPlaySimilarTrack(sim, [track, ...moreLikeTracks])}
+                  className="w-[84px] shrink-0 snap-start text-left cursor-pointer group"
+                >
+                  <div className="aspect-square w-full rounded-xl overflow-hidden bg-black/15">
+                    <SafeCoverImage
+                      trackId={sim.id}
+                      videoId={sim.youtubeId}
+                      src={sim.thumbnailUrl}
+                      title={sim.title}
+                      artist={sim.artist}
+                      alt={sim.title}
+                      loading="lazy"
+                      variant="tile"
+                      className="w-full h-full"
+                      imgClassName="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                    />
+                  </div>
+                  <p
+                    style={{ color: primaryTextColor }}
+                    className="text-[11px] font-semibold truncate mt-1 leading-tight"
+                  >
+                    {sim.title}
+                  </p>
+                  <p
+                    style={{ color: secondaryTextColor }}
+                    className="text-[10px] truncate leading-tight"
+                  >
+                    {sim.artist}
+                  </p>
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
       </div>
 
       {/* Three-Dot (⋮) Interactive Bottom Sheet & Lyrics Overlay */}
@@ -680,6 +753,8 @@ export const FullScreenCoverPlayer: React.FC<FullScreenCoverPlayerProps> = ({
         onSelectAudioQuality={onSelectAudioQuality}
         onSelectEqPreset={onSelectEqPreset}
         onShareTrack={onShareTrack}
+        moreLikeTracks={moreLikeTracks}
+        onPlaySimilarTrack={onPlaySimilarTrack}
       />
     </div>
   );

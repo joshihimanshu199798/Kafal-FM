@@ -152,8 +152,8 @@ export const WelcomeOnboardingScreen: React.FC<
             What languages do you listen to?
           </h1>
           <p className="text-sm sm:text-[15px] kafal-text-secondary leading-relaxed max-w-2xl">
-            Pick one or more languages. Next, you&apos;ll choose your favorite
-            artists so Explore stays locked to releases you care about.
+            Pick 3 languages you love (or at least 1). Next, you&apos;ll choose 3
+            favorite artists so Explore shows personalized picks &amp; fresh releases right away.
           </p>
         </div>
 
@@ -177,8 +177,10 @@ export const WelcomeOnboardingScreen: React.FC<
         <div className="max-w-3xl mx-auto px-4 sm:px-6 py-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
           <p className="text-xs kafal-text-secondary hidden sm:block">
             {canContinue
-              ? 'Next: Pick 3 or more artists in your chosen languages.'
-              : 'Choose one or more languages to continue.'}
+              ? draftLanguages.length >= 3
+                ? 'Next: Pick 3 favorite artists in your chosen languages.'
+                : `Pick ${3 - draftLanguages.length} more for richer mixes, or continue to choose 3 artists.`
+              : 'Pick 3 languages (or at least 1) to continue.'}
           </p>
           <button
             type="button"

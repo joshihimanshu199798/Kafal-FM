@@ -95,6 +95,8 @@ import {
 } from './utils/musicDnaEnricher';
 import {
   TasteProfile,
+  buildSongRadioQueue,
+  hydrateTasteProfileFromIndexedDB,
   readTasteProfile,
   recordTasteComplete70Signal,
   recordTasteEarlySkipSignal,
@@ -104,6 +106,8 @@ import {
 } from './utils/tasteScoringEngine';
 import {
   buildPersonalizationBundle,
+  computeSimilarTracksForSong,
+  readCachedPersonalizationBundle,
   recordSignalCompleted,
   recordSignalLike,
   recordSignalPlayStart,
@@ -111,12 +115,29 @@ import {
   refreshDiscoverWeekly,
   resetPersonalizationHistory,
   resetRecommendationsCache,
+  writeCachedPersonalizationBundle,
 } from './utils/personalizationEngine';
+import {
+  enrichArtistInBackground,
+  enrichTrackSimilarityInBackground,
+  getCachedRelatedArtistsMap,
+  getCachedTrackEnrichment,
+  hydrateFreeRecoCache,
+  subscribeFreeRecoEnrichment,
+} from './utils/freeRecoEnrichment';
 import { PersonalizedDiscoveryHub } from './components/PersonalizedDiscoveryHub';
 import {
   clearSquareArtworkCache,
   preloadSquareArtworkForTracks,
 } from './utils/squareArtworkResolver';
+import {
+  attachInstantArtwork,
+  getInstantArtwork,
+  hydrateInstantArtworkCache,
+  prefetchTrackArtwork,
+  preloadArtwork,
+  warmArtworkCacheForTracks,
+} from './utils/instantArtworkResolver';
 import {
   buildInstantMoodStation,
   buildSmartShuffleQueue,
@@ -131,6 +152,17 @@ import {
   TimeOfDaySmartMixBanner,
 } from './components/ZeroSearchDiscoverySection';
 import { SearchGeneratedPlaylistsStrip } from './components/SearchGeneratedPlaylistsStrip';
+import { SearchGenreBrowseGrid } from './components/SearchGenreBrowseGrid';
+import { AiCuratedGlassSection } from './components/AiCuratedGlassSection';
+import { AmbientLightStage } from './components/AmbientLightStage';
+import {
+  AiCurationResult,
+  AiGeneratedAlbum,
+  readCachedAiCuration,
+  readRecentSearches,
+  recordRecentSearch,
+  requestAiCuration,
+} from './services/aiCuratorService';
 import {
   CatalogAlbum,
   CustomUserAlbumRecord,
@@ -148,6 +180,14 @@ import { PlaylistAiDiscoveryHub } from './components/PlaylistAiDiscoveryHub';
 import { UnifiedBottomCapsuleDock } from './components/UnifiedBottomCapsuleDock';
 import { useTasteProfile } from './hooks/useTasteProfile';
 import { SafeCoverImage } from './components/SafeCoverImage';
+import { MusicVideoPlayerModal } from './components/video/MusicVideoPlayerModal';
+import {
+  AudioFailureTier,
+  getPlaybackIssue,
+  hydratePlaybackIssuesStore,
+  recordPlaybackIssue,
+  subscribePlaybackIssues,
+} from './utils/playbackIssuesStore';
 import {
   AudioSourceFilterMode,
   BottomNavStyle,
@@ -252,6 +292,13 @@ import {
 import { WelcomeOnboardingScreen } from './components/WelcomeOnboardingScreen';
 import { ArtistSelectionScreen } from './components/ArtistSelectionScreen';
 import { LiveArtistSearchResults } from './components/LiveArtistSearchResults';
+import {
+  clearRecentArtistSearches,
+  readRecentArtistSearches,
+  readRecentDiscoveredArtists,
+  saveRecentArtistSearch,
+  scoreArtistQueryMatch,
+} from './utils/liveArtistSearch';
 import { LanguageMultiSelectPicker } from './components/LanguageMultiSelectPicker';
 import { SpotlightCarousel } from './components/SpotlightCarousel';
 import { CuratedPlaylistsList } from './components/CuratedPlaylistsList';
@@ -279,6 +326,20 @@ import {
   SleepTimerMode,
 } from './components/PlayerOptionsSheet';
 import { PlaybackMode } from './components/YouTubePlayerEngine';
+import { VersionPickerSheet } from './components/VersionPickerSheet';
+import {
+  ResolvedAudioStreamResult,
+  ResolvedStreamSource,
+  lockManualAudioCandidate,
+} from './services/audioResolver';
+import {
+  UnifiedVersionCandidate,
+  clearFailedStreamUrls,
+} from './services/streamAutoHealer';
+import {
+  YouTubeFallbackResult,
+  lockManualYouTubeCandidate,
+} from './services/youtubeFallback';
 import { SpotlightSearch } from './components/SpotlightSearch';
 import { AddSongModal } from './components/AddSongModal';
 import { AiMoodPlaylistGenerator } from './components/AiMoodPlaylistGenerator';
@@ -751,7 +812,7 @@ function buildTrackFromLiveMatch(
     isInternetDiscovered: true,
   };
 
-  return normalizeTrackLanguageMetadata(rawTrack);
+  return attachInstantArtwork(normalizeTrackLanguageMetadata(rawTrack));
 }
 
 function buildTrackFromGlobalFreeMatch(item: GlobalFreeTrackMatch): Track {
@@ -777,74 +838,76 @@ function buildTrackFromGlobalFreeMatch(item: GlobalFreeTrackMatch): Track {
   );
   const isUnmapped = inferred.languageId === 'unmapped';
 
-  return normalizeTrackLanguageMetadata({
-    id: `free-${item.id}`,
-    title: parsed.cleanTitle || item.title,
-    devanagariTitle: parsed.cleanTitle || item.title,
-    artist: parsed.primaryArtist || item.artist,
-    artistId: 'new-wave-2026',
-    albumId: 'album-indie-fusion',
-    albumTitle: `${item.sourceName} Open Archive`,
-    releaseYear: String(new Date().getFullYear()),
-    releaseDateTag: 'Open License',
-    valley: isUnmapped ? '' : inferred.languageLabel,
-    era: 'Modern Indie',
-    region: (inferred.region as RegionType) || 'Global',
-    language: inferred.language,
-    languageId: inferred.languageId,
-    languageGroup: inferred.languageGroup,
-    languageLabel: inferred.languageLabel,
-    folkForm: 'Independent',
-    instruments: ['Acoustic', 'Vocals'],
-    youtubeId: '',
-    audioUrl: item.audioUrl,
-    audioSource:
-      item.sourceName === 'Audius'
-        ? 'audius'
-        : item.sourceName === 'Internet Archive' ||
-            item.audioUrl.includes('archive.org')
-          ? 'archive'
-          : 'cc0-starter',
-    thumbnailUrl: item.thumbnail,
-    license: item.license?.toUpperCase().startsWith('CC0') ? 'CC0' : 'CC-BY',
-    licenseUrl: item.licenseUrl,
-    sourceName: item.sourceName,
-    sourceUrl: item.sourceUrl,
-    allowOffline: true,
-    durationSeconds: item.durationSeconds || 210,
-    moods: ['roadtrip'],
-    culturalNote: '',
-    lyrics: {
-      devanagari: [],
-      romanized: [],
-      meaning: [],
-    },
-    credits: {
-      leadSingers: parsed.primaryArtist || item.artist,
-      coSingers: parsed.featuredArtists.join(', '),
-      lyricist: '',
-      composer: parsed.producersOrComposers.join(', '),
-      arranger: '',
-      studio: item.sourceName,
-      label: item.license,
-      director: '',
-      cast: '',
-    },
-    behindTheScenes: {
-      originAndInspiration: '',
-      makingAndAnecdotes: '',
-    },
-    glossary: [],
-    musicology: {
-      folkFormDescription: '',
-      bpm: 110,
-      taal: '4/4',
-      raagInfluence: 'Indie',
-      instrumentRoles: [],
-    },
-    mediaAppearances: [],
-    isInternetDiscovered: true,
-  });
+  return attachInstantArtwork(
+    normalizeTrackLanguageMetadata({
+      id: `free-${item.id}`,
+      title: parsed.cleanTitle || item.title,
+      devanagariTitle: parsed.cleanTitle || item.title,
+      artist: parsed.primaryArtist || item.artist,
+      artistId: 'new-wave-2026',
+      albumId: 'album-indie-fusion',
+      albumTitle: `${item.sourceName} Open Archive`,
+      releaseYear: String(new Date().getFullYear()),
+      releaseDateTag: 'Open License',
+      valley: isUnmapped ? '' : inferred.languageLabel,
+      era: 'Modern Indie',
+      region: (inferred.region as RegionType) || 'Global',
+      language: inferred.language,
+      languageId: inferred.languageId,
+      languageGroup: inferred.languageGroup,
+      languageLabel: inferred.languageLabel,
+      folkForm: 'Independent',
+      instruments: ['Acoustic', 'Vocals'],
+      youtubeId: '',
+      audioUrl: item.audioUrl,
+      audioSource:
+        item.sourceName === 'Audius'
+          ? 'audius'
+          : item.sourceName === 'Internet Archive' ||
+              item.audioUrl.includes('archive.org')
+            ? 'archive'
+            : 'cc0-starter',
+      thumbnailUrl: item.thumbnail,
+      license: item.license?.toUpperCase().startsWith('CC0') ? 'CC0' : 'CC-BY',
+      licenseUrl: item.licenseUrl,
+      sourceName: item.sourceName,
+      sourceUrl: item.sourceUrl,
+      allowOffline: true,
+      durationSeconds: item.durationSeconds || 210,
+      moods: ['roadtrip'],
+      culturalNote: '',
+      lyrics: {
+        devanagari: [],
+        romanized: [],
+        meaning: [],
+      },
+      credits: {
+        leadSingers: parsed.primaryArtist || item.artist,
+        coSingers: parsed.featuredArtists.join(', '),
+        lyricist: '',
+        composer: parsed.producersOrComposers.join(', '),
+        arranger: '',
+        studio: item.sourceName,
+        label: item.license,
+        director: '',
+        cast: '',
+      },
+      behindTheScenes: {
+        originAndInspiration: '',
+        makingAndAnecdotes: '',
+      },
+      glossary: [],
+      musicology: {
+        folkFormDescription: '',
+        bpm: 110,
+        taal: '4/4',
+        raagInfluence: 'Indie',
+        instrumentRoles: [],
+      },
+      mediaAppearances: [],
+      isInternetDiscovered: true,
+    })
+  );
 }
 
 export function App() {
@@ -865,6 +928,24 @@ export function App() {
     }
     return window.matchMedia('(prefers-color-scheme: dark)').matches;
   });
+
+  // Hydrate persistent 30-day IndexedDB artwork cache, IndexedDB taste profile,
+  // and 7-day Deezer/iTunes enrichment cache into memory once on startup
+  const [freeRecoRevision, setFreeRecoRevision] = useState(0);
+  const songsPlayedSinceRefreshRef = useRef(0);
+
+  useEffect(() => {
+    void hydrateInstantArtworkCache();
+    void hydrateTasteProfileFromIndexedDB().then((hydrated) => {
+      setTasteProfile(hydrated);
+    });
+    void hydrateFreeRecoCache();
+    return subscribeFreeRecoEnrichment(() => {
+      setFreeRecoRevision((v) => v + 1);
+    });
+  }, []);
+
+  const warmedExploreArtworkRef = useRef(false);
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
@@ -1443,6 +1524,39 @@ export function App() {
     readSkipHistory()
   );
   const [playbackMode, setPlaybackMode] = useState<PlaybackMode>('direct-audio');
+  const [playbackTrigger, setPlaybackTrigger] = useState<
+    'user-tap' | 'natural-end' | 'auto-skip'
+  >('user-tap');
+  const [modalMusicVideoTrack, setModalMusicVideoTrack] =
+    useState<Track | null>(null);
+  const [forceYouTubeFallback, setForceYouTubeFallback] = useState<{
+    trackId: string;
+    nonce: number;
+  } | null>(null);
+  const [isYouTubeFallbackActive, setIsYouTubeFallbackActive] = useState(false);
+  const [resolvedSourceLabel, setResolvedSourceLabel] = useState<string | null>(null);
+  const [versionPickerTrack, setVersionPickerTrack] = useState<Track | null>(null);
+  const [manualVersionOverride, setManualVersionOverride] = useState<{
+    trackId: string;
+    kind: 'audio' | 'youtube';
+    audio?: ResolvedAudioStreamResult;
+    youtube?: YouTubeFallbackResult;
+    nonce: number;
+  } | null>(null);
+  const handleResolvedAudioSourceChange = useCallback(
+    (info: {
+      source: ResolvedStreamSource | 'youtube-fallback' | null;
+      label: string | null;
+    }) => {
+      setResolvedSourceLabel(info.label);
+    },
+    []
+  );
+  const [playbackIssuesTick, setPlaybackIssuesTick] = useState(0);
+
+  useEffect(() => {
+    return subscribePlaybackIssues(() => setPlaybackIssuesTick((n) => n + 1));
+  }, []);
   const [backgroundPlayEnabled, setBackgroundPlayEnabled] = useState<boolean>(
     () => {
       try {
@@ -1471,6 +1585,10 @@ export function App() {
   const [activeRadioStationId, setActiveRadioStationId] = useState<
     string | null
   >(null);
+
+  useEffect(() => {
+    void hydratePlaybackIssuesStore();
+  }, []);
 
   // Sync currentTrack with any enriched trackOverrides
   const resolvedCurrentTrack = useMemo<Track | null>(() => {
@@ -1968,6 +2086,7 @@ export function App() {
     'all' | 'songs' | 'albums' | 'artists'
   >('all');
   const allScopedAlbumsRef = useRef<CatalogAlbum[]>([]);
+  const allTracksRef = useRef<Track[]>([]);
 
   // Artists tab state
   const [selectedArtist, setSelectedArtist] = useState<ArtistProfile | null>(
@@ -1981,6 +2100,12 @@ export function App() {
   const [artistSongCounts, setArtistSongCounts] = useState<
     Record<string, number>
   >({});
+  const [recentArtistSearches, setRecentArtistSearches] = useState<string[]>(
+    () => readRecentArtistSearches()
+  );
+  const [recentDiscoveredArtists, setRecentDiscoveredArtists] = useState<
+    ArtistProfile[]
+  >(() => readRecentDiscoveredArtists());
 
   // Keep quick-tap Explore language filter synced if user edits selectedLanguages in Settings
   useEffect(() => {
@@ -2066,6 +2191,20 @@ export function App() {
     setInternetDiscoveredTrack(null);
     setIsDiscoveringInternet(false);
   }, []);
+
+  // Track recent search queries (debounced) so the AI curator learns from searches
+  const [recentSearchQueries, setRecentSearchQueries] = useState<string[]>(() =>
+    readRecentSearches()
+  );
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (trimmed.length < 3) return;
+    const t = window.setTimeout(() => {
+      recordRecentSearch(trimmed);
+      setRecentSearchQueries(readRecentSearches());
+    }, 900);
+    return () => window.clearTimeout(t);
+  }, [searchQuery]);
 
   // Add Song & Community Free Modals
   const [isAddSongOpen, setIsAddSongOpen] = useState(false);
@@ -2368,6 +2507,7 @@ export function App() {
         );
 
         if (sortedNewest.length > 0) {
+          preloadArtwork(sortedNewest.map((t) => getInstantArtwork(t)));
           const written = writeLatestReleasesCache(
             targetLanguages,
             sortedNewest,
@@ -2553,9 +2693,9 @@ export function App() {
           ? startAtSeconds
           : 0;
       lastTimeUpdateRef.current = initialTime;
-      resetPlaybackProgress(trackDur);
+      resetPlaybackProgress(trackDur, track.id);
       if (initialTime > 0) {
-        updatePlaybackProgress(initialTime, trackDur);
+        updatePlaybackProgress(initialTime, trackDur, track.id);
       }
       if (initialTime > 0 || forceSeekReset) {
         setSeekRequest({ time: initialTime, timestamp: Date.now() });
@@ -2571,6 +2711,24 @@ export function App() {
       recordSignalPlayStart(track);
       setTasteProfile(recordTastePlayedTrack(track));
       setRecentPlayedIds(readRecentPlayedIds());
+
+      // Refresh recommendations automatically in the background after every 5 songs played
+      songsPlayedSinceRefreshRef.current += 1;
+      if (songsPlayedSinceRefreshRef.current >= 5) {
+        songsPlayedSinceRefreshRef.current = 0;
+        globalThis.setTimeout(() => {
+          setPersonalizationRevision((v) => v + 1);
+        }, 0);
+      }
+
+      // Background free API enrichment (Deezer, 7-day IndexedDB cache, zero keys)
+      if (!isCopyrightFreeTrack(track)) {
+        const artistName = parseTrackEntities(track).primaryArtist || track.artist;
+        if (artistName) {
+          void enrichArtistInBackground(artistName);
+        }
+        void enrichTrackSimilarityInBackground(track);
+      }
 
       // Auto-cache offline only if ToS-compliant (allowOffline: true)
       if (autoCacheEnabled && canSaveTrackOffline(track)) {
@@ -2595,6 +2753,8 @@ export function App() {
       scopeMode: 'track-language' | 'selected-languages' = 'track-language',
       autoMixId: string | null = null
     ) => {
+      setPlaybackTrigger('user-tap');
+
       // Local device audio files (blob: ObjectURL) and user-imported custom/Spotify playlist tracks play immediately with their full queue
       if (
         track.audioUrl?.startsWith('blob:') ||
@@ -2628,29 +2788,22 @@ export function App() {
         return;
       }
 
-      // Build a strictly language-scoped activeQueue so Next / Up Next never jump
-      // into English or unrelated languages (nor fall back to an unfiltered catalog).
+      // Build a strictly language-scoped activeQueue so Next / Up Next stay language-clean,
+      // while ALWAYS preserving and playing the tapped track itself.
       const sourceQueue =
         customQueue && customQueue.length > 0 ? customQueue : modeTracks;
-      const baseQueue = buildLanguageScopedQueue({
+      let baseQueue = buildLanguageScopedQueue({
         track,
         sourceQueue,
         catalogPool: modeTracks,
         selectedLanguages,
         scopeMode,
       });
-      if (
-        baseQueue.length === 0 &&
-        selectedLanguages.length > 0 &&
-        !isCopyrightFreeTrack(track) &&
-        !track.isPodcast &&
-        !isValidTrackForLanguages(track, selectedLanguages)
-      ) {
-        showToast('Track is outside your active languages — edit Languages to listen.');
-        return;
-      }
       const baseIdx = baseQueue.findIndex((t) => t.id === track.id);
-      const targetTrack = baseQueue[baseIdx >= 0 ? baseIdx : 0] || track;
+      if (baseIdx === -1) {
+        baseQueue = [track, ...baseQueue];
+      }
+      const targetTrack = baseIdx >= 0 ? baseQueue[baseIdx] : track;
 
       // Always store the clean unshuffled order so toggling Shuffle Off restores it.
       // When Shuffle is active, pre-shuffle deterministically with targetTrack pinned at index 0
@@ -2898,6 +3051,7 @@ export function App() {
     (targetIndex: number) => {
       const q = activeQueueRef.current;
       if (q.length === 0) return;
+      setPlaybackTrigger('user-tap');
       const safeIndex = ((targetIndex % q.length) + q.length) % q.length;
       const sameTrack = safeIndex === currentIndexRef.current;
       currentIndexRef.current = safeIndex;
@@ -2952,12 +3106,13 @@ export function App() {
     setActiveGenreShuffle(null);
     setActiveQueue([]);
     setCurrentIndex(-1);
-    resetPlaybackProgress(240);
+    resetPlaybackProgress(240, null);
     setSeekRequest(null);
   }, []);
 
   const handlePlayCopyrightFreeTrack = useCallback(
     (track: Track, queue: Track[]) => {
+      setPlaybackTrigger('user-tap');
       const cleanQueue = queue.length > 0 ? queue : [track];
       const idx = Math.max(
         0,
@@ -3114,47 +3269,95 @@ export function App() {
     showToast,
   ]);
 
-  const handleNextTrack = useCallback(() => {
-    const q = activeQueueRef.current;
-    if (q.length === 0) return;
+  const handleNextTrack = useCallback(
+    (triggerOrigin?: 'user-tap' | 'natural-end' | 'auto-skip' | unknown) => {
+      const q = activeQueueRef.current;
+      if (q.length === 0) return;
 
-    // Record early skip into taste profile (-3 within first 10s) and skipHistory (< 25s)
-    const prevIdx = currentIndexRef.current;
-    const skippedCandidate =
-      prevIdx >= 0 && prevIdx < q.length ? q[prevIdx] : null;
-    if (
-      skippedCandidate &&
-      lastTimeUpdateRef.current > 0 &&
-      lastTimeUpdateRef.current <= 10
-    ) {
-      setTasteProfile(recordTasteEarlySkipSignal(skippedCandidate));
-    }
-    if (
-      skippedCandidate &&
-      lastTimeUpdateRef.current > 0 &&
-      lastTimeUpdateRef.current < 25
-    ) {
-      recordExploreTrackSkipped(skippedCandidate);
-      recordSignalSkip(skippedCandidate);
-      setSkipHistory(recordSkippedTrack(skippedCandidate));
-    }
+      const resolvedTrigger: 'user-tap' | 'natural-end' | 'auto-skip' =
+        triggerOrigin === 'natural-end' || triggerOrigin === 'auto-skip'
+          ? triggerOrigin
+          : 'user-tap';
+      setPlaybackTrigger(resolvedTrigger);
 
-    // Always advance deterministically by +1 within activeQueue (already pre-shuffled when Shuffle is ON)
-    const nextIdx = prevIdx >= 0 ? (prevIdx + 1) % q.length : 0;
-    currentIndexRef.current = nextIdx;
+      // Record early skip into taste profile (-3 within first 10s) and skipHistory (< 25s)
+      const prevIdx = currentIndexRef.current;
+      const skippedCandidate =
+        prevIdx >= 0 && prevIdx < q.length ? q[prevIdx] : null;
+      if (
+        skippedCandidate &&
+        lastTimeUpdateRef.current > 0 &&
+        lastTimeUpdateRef.current <= 10
+      ) {
+        setTasteProfile(recordTasteEarlySkipSignal(skippedCandidate));
+      }
+      if (
+        skippedCandidate &&
+        lastTimeUpdateRef.current > 0 &&
+        lastTimeUpdateRef.current < 25
+      ) {
+        recordExploreTrackSkipped(skippedCandidate);
+        recordSignalSkip(skippedCandidate);
+        setSkipHistory(recordSkippedTrack(skippedCandidate));
+      }
 
-    setCurrentIndex((prev) => (prev >= 0 ? (prev + 1) % q.length : 0));
+      // Autoplay / Song Radio: when reaching the end of the queue (Repeat Off),
+      // automatically fill the queue with 10 similar radio songs (max 2 consecutive same artist)
+      const isAtQueueEnd = prevIdx >= q.length - 1;
+      if (isAtQueueEnd && repeatMode === 'off' && q.length > 0) {
+        const seedTrack = q[prevIdx] || q[q.length - 1];
+        if (seedTrack && !isCopyrightFreeTrack(seedTrack)) {
+          const enrichedSeed = getCachedTrackEnrichment(seedTrack.title, seedTrack.artist);
+          const baseRadioPool =
+            allTracksRef.current.length > 0 ? allTracksRef.current : q;
+          const radioCandidatePool = enrichedSeed?.matchedPlayableTracks?.length
+            ? [...enrichedSeed.matchedPlayableTracks, ...baseRadioPool]
+            : baseRadioPool;
+          const radioBatch = buildSongRadioQueue(
+            seedTrack,
+            radioCandidatePool,
+            readTasteProfile(),
+            {
+              excludeIds: new Set(q.map((t) => t.id)),
+              relatedArtistsMap: getCachedRelatedArtistsMap(),
+              limit: 10,
+            }
+          );
+          if (radioBatch.length > 0) {
+            const extendedQueue = [...q, ...radioBatch];
+            activeQueueRef.current = extendedQueue;
+            setActiveQueue(extendedQueue);
+            const nextIdx = prevIdx + 1;
+            currentIndexRef.current = nextIdx;
+            setCurrentIndex(nextIdx);
+            activateTrackSession(radioBatch[0], 0, false);
+            showToast(`Autoplay radio · Added ${radioBatch.length} similar songs`);
+            return;
+          }
+        }
+      }
 
-    const nextTrack = q[nextIdx];
-    if (nextTrack) {
-      activateTrackSession(nextTrack, 0, q.length === 1);
-    }
-  }, [activateTrackSession]);
+      // Always advance deterministically by +1 within activeQueue (already pre-shuffled when Shuffle is ON)
+      const nextIdx = prevIdx >= 0 ? (prevIdx + 1) % q.length : 0;
+      currentIndexRef.current = nextIdx;
+
+      setCurrentIndex((prev) => (prev >= 0 ? (prev + 1) % q.length : 0));
+
+      const nextTrack = q[nextIdx];
+      if (nextTrack) {
+        activateTrackSession(nextTrack, 0, q.length === 1);
+      }
+    },
+    [activateTrackSession, repeatMode, showToast]
+  );
 
   const handlePrevTrack = useCallback(() => {
+    setPlaybackTrigger('user-tap');
     if (lastTimeUpdateRef.current > 4) {
       lastTimeUpdateRef.current = 0;
-      updatePlaybackProgress(0, durationRef.current);
+      const activeTrackId =
+        activeQueueRef.current[currentIndexRef.current]?.id ?? null;
+      updatePlaybackProgress(0, durationRef.current, activeTrackId);
       setSeekRequest({ time: 0, timestamp: Date.now() });
       return;
     }
@@ -3210,7 +3413,9 @@ export function App() {
     }
     if (repeatMode === 'one') {
       lastTimeUpdateRef.current = 0;
-      updatePlaybackProgress(0, durationRef.current);
+      const activeTrackId =
+        activeQueueRef.current[currentIndexRef.current]?.id ?? null;
+      updatePlaybackProgress(0, durationRef.current, activeTrackId);
       setSeekRequest({ time: 0, timestamp: Date.now() });
       setIsPlaying(true);
       return;
@@ -3221,12 +3426,80 @@ export function App() {
     }
     // Always wrap cleanly within activeQueue ((currentIndex + 1) % activeQueue.length),
     // never falling back to an unfiltered all-language catalog.
-    handleNextTrack();
+    handleNextTrack('natural-end');
   }, [sleepTimerMode, repeatMode, handleNextTrack, showToast]);
+
+  const handlePlayerError = useCallback(
+    (context: string, detail?: unknown) => {
+      const d =
+        detail && typeof detail === 'object'
+          ? (detail as {
+              trackId?: string;
+              title?: string;
+              artist?: string;
+              reason?: string;
+              failedTiers?: AudioFailureTier[];
+              youtubeId?: string;
+            })
+          : {};
+      const active =
+        activeQueueRef.current[currentIndexRef.current] || resolvedCurrentTrack;
+      const trackId = d.trackId || active?.id || 'unknown';
+      const title = d.title || active?.title || 'Unknown Track';
+      const artist = d.artist || active?.artist;
+      const youtubeId = d.youtubeId || active?.youtubeId;
+      const failedTiers: AudioFailureTier[] =
+        Array.isArray(d.failedTiers) && d.failedTiers.length > 0
+          ? d.failedTiers
+          : context === 'offline_unavailable'
+            ? ['offline']
+            : context === 'html5_audio_play_failed'
+              ? ['html5_audio']
+              : ['jiosaavn', 'audius', 'preview', 'alternates'];
+      const reason =
+        d.reason ||
+        (detail instanceof Error ? detail.message : undefined) ||
+        context;
+
+      console.warn(
+        `[KafalFM Playback Issue] trackId=${trackId} title=${JSON.stringify(title)} context=${context} failedTiers=${failedTiers.join(',')} reason=${reason}`
+      );
+
+      recordPlaybackIssue({
+        trackId,
+        title,
+        artist,
+        reason,
+        failedTiers,
+        youtubeId,
+        status:
+          context === 'stream_stalled'
+            ? 'stalled'
+            : youtubeId
+              ? 'audio unavailable, video only'
+              : 'stream unavailable',
+      });
+    },
+    [resolvedCurrentTrack]
+  );
+
+  const handleTryYouTubeFallback = useCallback(
+    (track: Track, queue?: Track[]) => {
+      setHasUserInitiatedPlayback(true);
+      handleSelectTrack(track, queue);
+      setForceYouTubeFallback({ trackId: track.id, nonce: Date.now() });
+      setIsPlaying(true);
+      setIsFullScreenOpen(true);
+      showToast(`Switching "${track.title}" to YouTube Fallback...`);
+    },
+    [handleSelectTrack, showToast]
+  );
 
   const handleSeek = useCallback((newSec: number) => {
     lastTimeUpdateRef.current = newSec;
-    updatePlaybackProgress(newSec, durationRef.current);
+    const activeTrackId =
+      activeQueueRef.current[currentIndexRef.current]?.id ?? null;
+    updatePlaybackProgress(newSec, durationRef.current, activeTrackId);
     setSeekRequest({ time: newSec, timestamp: Date.now() });
   }, []);
 
@@ -3363,18 +3636,26 @@ export function App() {
         );
       });
 
+      const enrichedSeed = getCachedTrackEnrichment(seedTrack.title, seedTrack.artist);
+      const radioCandidatePool = enrichedSeed?.matchedPlayableTracks?.length
+        ? [...enrichedSeed.matchedPlayableTracks, ...modeTracks]
+        : modeTracks;
+      const radioBatch = buildSongRadioQueue(seedTrack, radioCandidatePool, readTasteProfile(), {
+        excludeIds: new Set([seedTrack.id]),
+        relatedArtistsMap: getCachedRelatedArtistsMap(),
+        limit: 10,
+      });
       const radioQueue = deduplicateTrackList([
         seedTrack,
-        ...sameArtist,
-        ...relatedMoodOrLang,
-      ]).slice(0, 24);
+        ...(radioBatch.length > 0 ? radioBatch : [...sameArtist, ...relatedMoodOrLang]),
+      ]).slice(0, 12);
 
       if (isCopyrightFreeTrack(seedTrack)) {
         handlePlayCopyrightFreeTrack(seedTrack, radioQueue);
       } else {
         handleSelectTrack(seedTrack, radioQueue, undefined, 'selected-languages');
       }
-      showToast(`Started ${parsedSeed.primaryArtist || 'Artist'} Radio`);
+      showToast(`Started Song Radio · ${parsedSeed.primaryArtist || seedTrack.title}`);
     },
     [
       modeTracks,
@@ -4776,14 +5057,12 @@ export function App() {
       ...tier3ChartVerified,
     ]);
 
-    // a) Spotlight Banner: fresh 2025-2026 drops rotating each session/refresh,
-    // strictly zero consecutive same-artist and zero duplicate covers
+    // a) Spotlight 3D Cover-Flow Carousel: rich pool of verified 2025-2026 drops
+    // strictly zero duplicate covers, rotating evenly across artists
     const spotlightTarget =
-      verified2026Pool.length >= 10
-        ? 3
-        : verified2026Pool.length >= 6
-          ? 2
-          : Math.min(1, verified2026Pool.length);
+      verified2026Pool.length >= 15
+        ? 15
+        : Math.min(verified2026Pool.length, 15);
     const spotlight: Track[] = [];
     const spotlightArtistKeys = new Set<string>();
     const spotlightCoverKeys = new Set<string>();
@@ -4792,13 +5071,21 @@ export function App() {
       if (isTrackUsed(track, usedTrackIds)) continue;
       if (hasTrackCoverCollision(track, spotlightCoverKeys)) continue;
       const aKey = (track.artist || '').trim().toLowerCase();
-      if (aKey && spotlightArtistKeys.has(aKey) && verified2026Pool.length > 4) {
+      if (
+        spotlight.length < 6 &&
+        aKey &&
+        spotlightArtistKeys.has(aKey) &&
+        verified2026Pool.length > 6
+      ) {
         continue;
       }
       spotlight.push(track);
       if (aKey) spotlightArtistKeys.add(aKey);
       markTrackCoverUsed(track, spotlightCoverKeys);
-      markTrackUsed(track, usedTrackIds);
+      // Only reserve the first 3 tracks so Fresh Drops below stays richly populated
+      if (spotlight.length <= 3) {
+        markTrackUsed(track, usedTrackIds);
+      }
     }
 
     // b) Fresh 2026 Releases (top horizontal row): strictly verified 2025-2026 drops in selectedLanguages,
@@ -5584,43 +5871,85 @@ export function App() {
   );
 
   allScopedAlbumsRef.current = allScopedAlbums;
+  allTracksRef.current = allTracks;
 
-  // Local-first personalized discovery bundle (10 song shelves, Discover Weekly,
-  // Release Radar, and 8 album shelves strictly scoped to selectedLanguages)
-  const personalizationBundle = useMemo(
+  // Cached instant personalization bundle + background rebuild (with Deezer/iTunes enrichment)
+  const cachedPersonalizationBundle = useMemo(
     () =>
-      buildPersonalizationBundle({
+      readCachedPersonalizationBundle(
         allTracks,
-        allArtists,
         allScopedAlbums,
-        selectedLanguages: exploreScopedLanguages,
-        selectedArtists,
-        likedIds: favorites,
-        recentTrackIds,
-        playCounts,
-        savedAlbumIds,
-        tasteProfile,
-        currentTrack: activeQueue[currentIndex] || null,
-      }),
-    [
+        exploreScopedLanguages
+      ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [allTracks.length, allScopedAlbums.length, exploreScopedLanguages]
+  );
+
+  const personalizationBundle = useMemo(() => {
+    const activeSeed = activeQueue[currentIndex] || null;
+    const relatedArtistsMap = getCachedRelatedArtistsMap();
+    const enrichedSeed = activeSeed
+      ? getCachedTrackEnrichment(activeSeed.title, activeSeed.artist)
+      : null;
+    const computed = buildPersonalizationBundle({
       allTracks,
       allArtists,
       allScopedAlbums,
-      exploreScopedLanguages,
+      selectedLanguages: exploreScopedLanguages,
       selectedArtists,
-      favorites,
+      likedIds: favorites,
       recentTrackIds,
       playCounts,
       savedAlbumIds,
       tasteProfile,
-      activeQueue,
-      currentIndex,
-      personalizationRevision,
-    ]
-  );
+      currentTrack: activeSeed,
+      relatedArtistsMap,
+      extraSimilarTracks: enrichedSeed?.matchedPlayableTracks || [],
+    });
+    return computed;
+  }, [
+    allTracks,
+    allArtists,
+    allScopedAlbums,
+    exploreScopedLanguages,
+    selectedArtists,
+    favorites,
+    recentTrackIds,
+    playCounts,
+    savedAlbumIds,
+    tasteProfile,
+    activeQueue,
+    currentIndex,
+    personalizationRevision,
+    freeRecoRevision,
+  ]);
 
-  // Idle background artwork preloader for upcoming queued tracks & top discovery picks
   useEffect(() => {
+    if (personalizationBundle.songShelves.length > 0) {
+      writeCachedPersonalizationBundle(
+        personalizationBundle,
+        exploreScopedLanguages
+      );
+    }
+  }, [personalizationBundle, exploreScopedLanguages]);
+
+  const currentMoreLikeTracks = useMemo(() => {
+    const seed = activeQueue[currentIndex] || null;
+    if (!seed) return [];
+    const enrichedSeed = getCachedTrackEnrichment(seed.title, seed.artist);
+    return computeSimilarTracksForSong(seed, modeTracks, tasteProfile, {
+      relatedArtistsMap: getCachedRelatedArtistsMap(),
+      extraSimilarTracks: enrichedSeed?.matchedPlayableTracks || [],
+      limit: 10,
+    }).map((item) => item.track);
+  }, [activeQueue, currentIndex, modeTracks, tasteProfile, freeRecoRevision]);
+
+  // Idle background artwork preloader for upcoming queued tracks, shelves & first 30 Explore songs
+  useEffect(() => {
+    const nextThreeInQueue = activeQueue.slice(
+      Math.max(0, currentIndex + 1),
+      Math.max(0, currentIndex + 4)
+    );
     const queueAhead = activeQueue.slice(
       Math.max(0, currentIndex - 1),
       currentIndex + 5
@@ -5635,11 +5964,27 @@ export function App() {
       .slice(0, 6)
       .map((alb) => alb.tracks[0])
       .filter((t): t is Track => Boolean(t));
+
+    // Synchronously prefetch instant URLs for the next 3 queue tracks and top horizontal shelves
+    prefetchTrackArtwork(nextThreeInQueue, 3);
+    prefetchTrackArtwork([...dwHead, ...rrHead, ...albHead], 20);
+
+    if (!warmedExploreArtworkRef.current && exploreScopedTracks.length > 0) {
+      warmedExploreArtworkRef.current = true;
+      warmArtworkCacheForTracks(exploreScopedTracks, 30);
+    }
+
     preloadSquareArtworkForTracks(
       [...queueAhead, ...dwHead, ...rrHead, ...albHead],
       24
     );
-  }, [activeQueue, currentIndex, personalizationBundle, topAlbumsShelf]);
+  }, [
+    activeQueue,
+    currentIndex,
+    exploreScopedTracks,
+    personalizationBundle,
+    topAlbumsShelf,
+  ]);
 
   // All Saved Albums + Custom User Albums for Vault -> Saved Albums
   const savedCatalogAlbums = useMemo<CatalogAlbum[]>(() => {
@@ -6038,6 +6383,85 @@ export function App() {
     [recentlyPlayedTracks, selectedLanguages]
   );
 
+  // AI Music Curator (powered by server-side Gemini Interactions API)
+  const aiLangSignature = useMemo(
+    () => [...exploreScopedLanguages].sort().join('|') || 'all',
+    [exploreScopedLanguages]
+  );
+  const [aiCuration, setAiCuration] = useState<AiCurationResult | null>(null);
+  const [isAiCurating, setIsAiCurating] = useState(false);
+  const [aiCurateError, setAiCurateError] = useState<string | null>(null);
+
+  // Hydrate cached AI recommendations + albums immediately for instant glass rendering
+  useEffect(() => {
+    if (exploreScopedTracks.length === 0) return;
+    const cached = readCachedAiCuration(exploreScopedTracks, aiLangSignature);
+    if (cached) {
+      setAiCuration(cached);
+    } else {
+      setAiCuration(null);
+    }
+  }, [aiLangSignature, exploreScopedTracks]);
+
+  const likedTrackObjects = useMemo(() => {
+    const byId = new Map<string, Track>();
+    for (const t of allTracks) byId.set(t.id, t);
+    return favorites
+      .map((id) => byId.get(id))
+      .filter((t): t is Track => Boolean(t));
+  }, [favorites, allTracks]);
+
+  const hasAiSignals =
+    likedTrackObjects.length > 0 ||
+    scopedRecentlyPlayedTracks.length > 0 ||
+    recentSearchQueries.length > 0;
+
+  const handleGenerateAiCuration = useCallback(async () => {
+    if (isAiCurating || exploreScopedTracks.length < 4) return;
+    setIsAiCurating(true);
+    setAiCurateError(null);
+    const { data, error } = await requestAiCuration({
+      catalog: exploreScopedTracks,
+      likedTracks: likedTrackObjects,
+      recentListens: scopedRecentlyPlayedTracks,
+      searchQueries: recentSearchQueries,
+      activeLanguages: exploreScopedLanguages,
+      languageSignature: aiLangSignature,
+    });
+    setIsAiCurating(false);
+    if (error) {
+      setAiCurateError(error);
+    } else if (data) {
+      setAiCuration(data);
+    }
+  }, [
+    isAiCurating,
+    exploreScopedTracks,
+    likedTrackObjects,
+    scopedRecentlyPlayedTracks,
+    recentSearchQueries,
+    exploreScopedLanguages,
+    aiLangSignature,
+  ]);
+
+  const handleSaveAiAlbum = useCallback(
+    (album: AiGeneratedAlbum) => {
+      const lead = album.tracks[0];
+      handleCreateCustomAlbum({
+        title: album.title,
+        artist: 'Kafal FM AI Curator',
+        albumType: 'Album',
+        releaseYear: new Date().getFullYear(),
+        coverUrl: lead?.thumbnailUrl,
+        coverYoutubeId: lead?.youtubeId,
+        trackIds: album.tracks.map((t) => t.id),
+        language: lead?.languageLabel || '',
+        languageId: lead?.languageId,
+      });
+    },
+    [handleCreateCustomAlbum]
+  );
+
   const likedTracks = useMemo(
     () =>
       favorites
@@ -6139,20 +6563,78 @@ export function App() {
     [languageScopedArtists, followedArtists]
   );
 
+  // Unified priority-ranked artist search across scoped catalog (preserving query across filters)
   const filteredArtists = useMemo(() => {
-    const q = artistQuery.trim().toLowerCase();
-    return languageScopedArtists.filter((artist) => {
-      if (artistOnlyFollowing && !followedArtists.includes(artist.id)) {
-        return false;
-      }
-      if (q) {
-        const hay =
-          `${artist.name} ${artist.devanagariName} ${artist.roleTitle} ${artist.region} ${getArtistLanguageLabel(artist)} ${artist.searchKeywords.join(' ')}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
+    const q = artistQuery.trim();
+    const basePool = languageScopedArtists.filter((artist) =>
+      artistOnlyFollowing ? followedArtists.includes(artist.id) : true
+    );
+    if (!q) return basePool;
+
+    const scored = basePool
+      .map((artist) => ({ artist, score: scoreArtistQueryMatch(artist, q) }))
+      .filter((entry) => entry.score > 0)
+      .sort((a, b) => b.score - a.score || a.artist.name.localeCompare(b.artist.name));
+    return scored.map((entry) => entry.artist);
   }, [languageScopedArtists, artistOnlyFollowing, followedArtists, artistQuery]);
+
+  // Also check if query matches artists outside the current language/scope filter
+  const crossScopeArtistMatches = useMemo(() => {
+    const q = artistQuery.trim();
+    if (q.length < 2) return [] as ArtistProfile[];
+    const inFilteredIds = new Set(filteredArtists.map((a) => a.id));
+    return resolvedAllArtistsPool
+      .filter((a) => !inFilteredIds.has(a.id))
+      .map((artist) => ({ artist, score: scoreArtistQueryMatch(artist, q) }))
+      .filter((entry) => entry.score >= 55)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 6)
+      .map((entry) => entry.artist);
+  }, [artistQuery, filteredArtists, resolvedAllArtistsPool]);
+
+  // Real data-driven discovery shelves (Deezer cached related artists + local metadata fallback)
+  const similarArtistsShelf = useMemo(() => {
+    if (followedArtists.length === 0) return [] as ArtistProfile[];
+    const followedSet = new Set(followedArtists);
+    const byId = new Map(resolvedAllArtistsPool.map((a) => [a.id, a]));
+    const byNameLower = new Map(
+      resolvedAllArtistsPool.map((a) => [a.name.trim().toLowerCase(), a])
+    );
+    const deezerRelatedMap = getCachedRelatedArtistsMap();
+    const relatedIds = new Set<string>();
+    for (const fid of followedArtists) {
+      const followedProfile = byId.get(fid);
+      const dzPeers = followedProfile
+        ? deezerRelatedMap[followedProfile.name.trim().toLowerCase()] || []
+        : [];
+      for (const peerName of dzPeers) {
+        const matchedPeer = byNameLower.get(peerName.trim().toLowerCase());
+        if (matchedPeer && !followedSet.has(matchedPeer.id)) {
+          relatedIds.add(matchedPeer.id);
+        }
+      }
+      const meta =
+        ARTIST_EXTENDED_META[fid] || MULTI_LANGUAGE_ARTIST_META[fid];
+      for (const relId of meta?.relatedArtistIds || []) {
+        if (!followedSet.has(relId)) relatedIds.add(relId);
+      }
+    }
+    return Array.from(relatedIds)
+      .map((id) => byId.get(id))
+      .filter((a): a is ArtistProfile => Boolean(a))
+      .slice(0, 8);
+  }, [followedArtists, resolvedAllArtistsPool, freeRecoRevision]);
+
+  const recommendedArtistsShelf = useMemo(() => {
+    const followedSet = new Set(followedArtists);
+    const similarSet = new Set(similarArtistsShelf.map((a) => a.id));
+    const pool = resolvedLanguageCatalog.artists.length > 0
+      ? resolvedLanguageCatalog.artists
+      : resolvedAllArtistsPool;
+    return pool
+      .filter((a) => !followedSet.has(a.id) && !similarSet.has(a.id))
+      .slice(0, 8);
+  }, [followedArtists, similarArtistsShelf, resolvedLanguageCatalog.artists, resolvedAllArtistsPool]);
 
   // Group artists cleanly by selected language when "My Languages" view is active
   const groupedArtistsByLanguage = useMemo(() => {
@@ -6345,6 +6827,7 @@ export function App() {
           ? filterTracksBySelectedLanguagesStrict(builtTracks, selectedLanguages)
           : builtTracks;
       if (newTracks.length === 0) return;
+      preloadArtwork(newTracks.map((t) => getInstantArtwork(t)));
       setCustomTracks((prev) => mergeUniqueTracks(newTracks, prev));
       showToast(`Added ${newTracks.length} newest songs to top of All Songs`);
     },
@@ -6363,6 +6846,7 @@ export function App() {
         genreLabel,
         Date.now()
       );
+      preloadArtwork([getInstantArtwork(track)]);
       setCustomTracks((prev) => mergeUniqueTracks([track], prev));
       handleSelectTrack(track);
       showToast(`Streaming "${track.title}"`);
@@ -6387,6 +6871,7 @@ export function App() {
           baseTs - idx
         )
       );
+      preloadArtwork(built.map((t) => getInstantArtwork(t)));
       setCustomTracks((prev) => mergeUniqueTracks(built, prev));
       if (!options?.silent) {
         showToast(
@@ -6405,6 +6890,7 @@ export function App() {
         ...buildTrackFromGlobalFreeMatch(item),
         addedAt: Date.now(),
       };
+      preloadArtwork([getInstantArtwork(track)]);
       setCustomTracks((prev) => mergeUniqueTracks([track], prev));
       handlePlayCopyrightFreeTrack(track, [track, ...copyrightFreeTracks]);
       showToast(`Streaming open-licensed "${track.title}"`);
@@ -7258,17 +7744,24 @@ export function App() {
     <div
       data-onboarding-completed={onboardingCompleted ? 'true' : 'false'}
       data-welcome-screen="false"
-      className="min-h-dvh kafal-canvas kafal-text-primary flex flex-col lg:flex-row lg:h-dvh lg:overflow-hidden"
+      className="relative min-h-dvh kafal-canvas kafal-text-primary flex flex-col lg:flex-row lg:h-dvh lg:overflow-hidden"
     >
+      {/* FULL-VIEWPORT REACTIVE AMBIENT LIGHT SYSTEM (5 orbs + rotating aurora + dual horizon washes synced to active song) */}
+      <AmbientLightStage
+        currentTrack={resolvedCurrentTrack}
+        isPlaying={isPlaying}
+        isDark={theme === 'nanda-devi-dark'}
+      />
+
       {/* MAIN APP COLUMN */}
-      <div className="flex-1 flex flex-col min-w-0 lg:h-dvh lg:overflow-y-auto">
-        {/* MINIMAL TRANSPARENT TOP BAR */}
+      <div className="relative z-10 flex-1 flex flex-col min-w-0 lg:h-dvh lg:overflow-y-auto">
+        {/* SOFT GLASS TOP BAR */}
         <header
-          className="sticky top-0 z-30 backdrop-blur-xl bg-white/80 dark:bg-[#09090B]/75 border-b border-black/[0.06] dark:border-white/[0.04]"
+          className="sticky top-0 z-30 kafal-soft-glass-header"
           style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
         >
           <div className="max-w-5xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
-            {/* Clean Kafal FM Wordmark */}
+            {/* Clean Kafal FM Wordmark + Minimal Emblem */}
             <button
               type="button"
               onClick={() => {
@@ -7276,12 +7769,18 @@ export function App() {
                 setSelectedArtist(null);
                 setExploreSubPanel('none');
               }}
-              className="flex items-baseline gap-2 min-w-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF3B5C] rounded-lg"
+              className="flex items-center gap-2.5 min-w-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF3B5C] rounded-lg"
             >
-              <span className="font-display font-bold text-xl tracking-tight text-[#09090B] dark:text-white leading-none whitespace-nowrap">
+              <span
+                aria-hidden="true"
+                className="w-8 h-8 rounded-full bg-gradient-to-br from-[#FF3B5C] via-[#FF6B81] to-[#A855F7] flex items-center justify-center shrink-0 shadow-[0_6px_18px_-4px_rgba(255,59,92,0.55)]"
+              >
+                <Sparkles className="w-4 h-4 text-white" />
+              </span>
+              <span className="font-display font-bold text-[19px] tracking-tight text-[#09090B] dark:text-white leading-none whitespace-nowrap">
                 Kafal FM
               </span>
-              <span className="font-devanagari text-xs font-semibold text-[#FF3B5C] leading-none whitespace-nowrap">
+              <span className="font-devanagari text-xs font-semibold text-[#FF3B5C] leading-none whitespace-nowrap hidden sm:inline">
                 काफल
               </span>
             </button>
@@ -7327,7 +7826,7 @@ export function App() {
                   window.setTimeout(() => searchInputRef.current?.focus(), 60);
                 }}
                 aria-label="Search songs, albums, and artists"
-                className="w-10 h-10 rounded-full bg-[#F7F7F8] dark:bg-[#141417] border border-black/[0.08] dark:border-white/[0.08] hover:border-black/20 dark:hover:border-white/20 flex items-center justify-center text-[#09090B] dark:text-white transition-colors cursor-pointer active:scale-95"
+                className="w-10 h-10 rounded-full kafal-glass-tile hover:border-[#FF3B5C]/45 flex items-center justify-center text-[#09090B] dark:text-white transition-all cursor-pointer active:scale-95"
               >
                 <Search className="w-[18px] h-[18px]" />
               </button>
@@ -7337,7 +7836,7 @@ export function App() {
           {/* Offline Notice (only when offline) */}
           {isOffline && (
             <div className="max-w-5xl mx-auto px-4 sm:px-6 pb-2">
-              <div className="px-4 py-1.5 rounded-xl bg-[#FF3B5C]/12 border border-[#FF3B5C]/30 text-[#E11D48] dark:text-[#FF6B81] text-xs font-semibold flex items-center justify-center gap-2">
+              <div className="px-4 py-1.5 rounded-xl bg-[#FF3B5C]/12 backdrop-blur-xl border border-[#FF3B5C]/30 text-[#E11D48] dark:text-[#FF6B81] text-xs font-semibold flex items-center justify-center gap-2">
                 <WifiOff className="w-3.5 h-3.5" />
                 <span>
                   Offline — {offlineEntriesList.length} saved Vault tracks ready.
@@ -7349,7 +7848,7 @@ export function App() {
           {/* Optional PWA Install Notice */}
           {(pwa.isInstallable || pwa.isIOS) && !pwa.isInstalled && !pwa.isDismissed && (
             <div className="max-w-5xl mx-auto px-4 sm:px-6 pb-2">
-              <div className="px-3.5 py-2 rounded-xl bg-[#F7F7F8] dark:bg-[#141417] border border-black/[0.08] dark:border-white/[0.06] flex items-center justify-between gap-2.5 text-xs">
+              <div className="px-3.5 py-2 rounded-xl kafal-glass-tile flex items-center justify-between gap-2.5 text-xs">
                 <span className="font-medium text-[#52525B] dark:text-[#A1A1AA] truncate">
                   {pwa.isInstallable
                     ? 'Install Kafal FM for lock-screen playback'
@@ -7560,14 +8059,14 @@ export function App() {
                 </div>
               ) : (
                 <>
-                  {/* 1. Full-Width Cinematic Spotlight Hero Card */}
+                  {/* 1. Side-by-Side Tall Portrait Spotlight Carousel */}
                   <SpotlightCarousel
                     tracks={spotlightTracks}
                     currentTrack={resolvedCurrentTrack}
                     isPlaying={isPlaying}
                     isDark={theme === 'nanda-devi-dark'}
-                    badgePrefix="SPOTLIGHT"
-                    sectionAriaLabel="Spotlight 2026"
+                    badgePrefix="Spotlight"
+                    sectionAriaLabel="Spotlight"
                     onSelectTrack={(track, q) => handleSelectTrack(track, q)}
                     onPlayPause={handlePlayPause}
                   />
@@ -7619,9 +8118,34 @@ export function App() {
                     onViewAllAlbums={() => setExploreSubPanel('albums')}
                   />
 
-                  {/* 3b. Personalized Discovery (Discover Weekly, Release Radar, 10 Song Shelves, 8 Album Shelves) */}
+                  {/* 3a. Soft-Glass Gemini AI Music Curator (Recommendations & AI-Created Albums) */}
+                  <AiCuratedGlassSection
+                    result={aiCuration}
+                    isLoading={isAiCurating}
+                    error={aiCurateError}
+                    currentTrackId={resolvedCurrentTrack?.id || null}
+                    isPlaying={isPlaying}
+                    hasSignals={hasAiSignals}
+                    onGenerate={() => {
+                      void handleGenerateAiCuration();
+                    }}
+                    onPlayTrack={(track, queue) =>
+                      handleSelectTrack(track, queue, undefined, 'selected-languages')
+                    }
+                    onSaveAlbum={handleSaveAiAlbum}
+                  />
+
+                  {/* 3b. Personalized Discovery (Release Radar, Song Shelves, Album Shelves) */}
                   <PersonalizedDiscoveryHub
-                    bundle={personalizationBundle}
+                    bundle={
+                      personalizationBundle.songShelves.length > 0
+                        ? personalizationBundle
+                        : cachedPersonalizationBundle || personalizationBundle
+                    }
+                    isLoading={
+                      personalizationBundle.songShelves.length === 0 &&
+                      !cachedPersonalizationBundle
+                    }
                     currentTrackId={resolvedCurrentTrack?.id || null}
                     isPlaying={isPlaying}
                     favorites={favorites}
@@ -8187,7 +8711,7 @@ export function App() {
           {/* TAB 2: ARTISTS (Matched Layout + Full ArtistProfileSheet)      */}
           {/* ============================================================== */}
           {activeTab === 'artists' && (
-            <div className="space-y-5 pb-36 animate-fade-in-up">
+            <div className="space-y-5 pb-44 animate-fade-in-up">
               {selectedArtist ? (
                 <ArtistProfileSheet
                   artist={selectedArtist}
@@ -8261,19 +8785,28 @@ export function App() {
                       </h2>
                     </div>
 
-                    <div className="relative w-full sm:w-64">
-                      <Search className="w-4 h-4 kafal-text-muted absolute left-3 top-1/2 -translate-y-1/2" />
+                    <div className="relative w-full sm:w-72">
+                      <Search className="w-4 h-4 kafal-text-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                       <input
                         type="text"
                         value={artistQuery}
                         onChange={(e) => setArtistQuery(e.target.value)}
-                        placeholder="Filter artists..."
-                        className="w-full pl-9 pr-8 py-2 rounded-xl kafal-card text-xs kafal-text-primary focus:outline-none focus:ring-2 focus:ring-[var(--accent-primary)]/40"
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && artistQuery.trim().length >= 2) {
+                            setRecentArtistSearches(
+                              saveRecentArtistSearch(artistQuery.trim())
+                            );
+                          }
+                        }}
+                        placeholder="Search any artist..."
+                        aria-label="Search any artist"
+                        className="w-full pl-9 pr-9 py-2.5 rounded-xl kafal-card text-xs kafal-text-primary focus:outline-none focus:ring-2 focus:ring-[var(--accent-primary)]/40"
                       />
                       {artistQuery && (
                         <button
                           type="button"
                           onClick={() => setArtistQuery('')}
+                          aria-label="Clear artist search"
                           className="absolute right-2.5 top-1/2 -translate-y-1/2 kafal-text-muted hover:kafal-text-primary cursor-pointer"
                         >
                           <X className="w-3.5 h-3.5" />
@@ -8281,6 +8814,35 @@ export function App() {
                       )}
                     </div>
                   </div>
+
+                  {/* Recent Artist Search Chips */}
+                  {!artistQuery.trim() && recentArtistSearches.length > 0 && (
+                    <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                      <span className="text-[11px] font-semibold kafal-text-muted shrink-0 pr-0.5">
+                        Recent:
+                      </span>
+                      {recentArtistSearches.map((term) => (
+                        <button
+                          key={term}
+                          type="button"
+                          onClick={() => setArtistQuery(term)}
+                          className="px-2.5 py-1 rounded-full kafal-elevated border border-[var(--border-hairline)] text-[11px] font-semibold kafal-text-secondary hover:kafal-text-primary whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          {term}
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          clearRecentArtistSearches();
+                          setRecentArtistSearches([]);
+                        }}
+                        className="text-[11px] font-semibold kafal-text-muted hover:kafal-accent-text whitespace-nowrap shrink-0 px-1.5 cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                    </div>
+                  )}
 
                   {/* Clean Top Toggle Pill: My Languages vs Explore All Languages */}
                   <div className="flex items-center justify-between gap-3 flex-wrap">
@@ -8383,6 +8945,227 @@ export function App() {
                     </div>
                   )}
 
+                  {/* Unified Live Search & Discovery immediately surfaced while searching */}
+                  {artistQuery.trim().length >= 2 && (
+                    <div className="space-y-3">
+                      {crossScopeArtistMatches.length > 0 && (
+                        <section className="space-y-2">
+                          <div className="flex items-center justify-between gap-2 px-0.5">
+                            <h3 className="font-display font-bold text-sm kafal-text-primary">
+                              Matches in Other Languages
+                            </h3>
+                            {artistScopeMode !== 'all' && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setArtistScopeMode('all');
+                                  setArtistLanguageFilter('all');
+                                }}
+                                className="text-[11px] font-bold kafal-accent-text hover:underline cursor-pointer"
+                              >
+                                Show All Languages
+                              </button>
+                            )}
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                            {crossScopeArtistMatches.map((artist) => {
+                              const isFollowing = followedArtists.includes(artist.id);
+                              return (
+                                <div
+                                  key={`cross-${artist.id}`}
+                                  className="kafal-card rounded-2xl p-3 flex items-center justify-between gap-3 border border-[var(--border-hairline)]"
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() => setSelectedArtist(artist)}
+                                    className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer"
+                                  >
+                                    <ArtistPortraitAvatar
+                                      artist={artist}
+                                      name={artist.name}
+                                      sizeClass="w-11 h-11"
+                                      roundedClass="rounded-full"
+                                    />
+                                    <div className="min-w-0">
+                                      <p className="font-display font-bold text-sm kafal-text-primary truncate">
+                                        {artist.name}
+                                      </p>
+                                      <p className="text-[11px] kafal-text-muted truncate">
+                                        {getArtistLanguageLabel(artist)}
+                                      </p>
+                                    </div>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => handleToggleFollowArtist(artist.id, e)}
+                                    className={`min-h-[34px] px-3 rounded-full text-xs font-bold flex items-center gap-1 shrink-0 cursor-pointer ${
+                                      isFollowing
+                                        ? 'kafal-highlight-bg'
+                                        : 'kafal-elevated border border-[var(--border-hairline)] kafal-text-primary'
+                                    }`}
+                                  >
+                                    <Heart className={`w-3.5 h-3.5 ${isFollowing ? 'fill-current' : ''}`} />
+                                    <span>{isFollowing ? 'Following' : 'Follow'}</span>
+                                  </button>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </section>
+                      )}
+
+                      <LiveArtistSearchResults
+                        query={artistQuery}
+                        existingArtists={allArtists}
+                        followedArtistIds={followedArtists}
+                        selectedLanguages={selectedLanguages}
+                        customLanguages={customLanguages}
+                        hasLocalMatches={
+                          filteredArtists.length > 0 || crossScopeArtistMatches.length > 0
+                        }
+                        onArtistDiscovered={(artist) => {
+                          setRecentDiscoveredArtists((prev) =>
+                            [artist, ...prev.filter((a) => a.id !== artist.id)].slice(0, 12)
+                          );
+                        }}
+                        onRecentSearchesChanged={setRecentArtistSearches}
+                        onFollowArtist={(artist) => {
+                          setCustomArtists((prev) =>
+                            mergeUniqueArtists(prev, [artist])
+                          );
+                          setFollowedArtists((prev) =>
+                            prev.includes(artist.id)
+                              ? prev.filter((id) => id !== artist.id)
+                              : [artist.id, ...prev]
+                          );
+                          setSelectedArtists(
+                            selectedArtists.includes(artist.id)
+                              ? selectedArtists
+                              : [...selectedArtists, artist.id]
+                          );
+                          showToast(
+                            followedArtists.includes(artist.id)
+                              ? `Unfollowed ${artist.name}`
+                              : `Following ${artist.name}`
+                          );
+                        }}
+                        onOpenArtist={(artist) => {
+                          setCustomArtists((prev) =>
+                            mergeUniqueArtists(prev, [artist])
+                          );
+                          setSelectedArtist(artist);
+                        }}
+                      />
+                    </div>
+                  )}
+
+                  {/* Real Data-Driven Discovery Shelves (hidden while searching) */}
+                  {!artistQuery.trim() && !artistOnlyFollowing && (
+                    <div className="space-y-4">
+                      {similarArtistsShelf.length > 0 && (
+                        <section className="space-y-2.5">
+                          <h3 className="font-display font-bold text-sm kafal-text-primary px-0.5">
+                            Similar to Artists You Follow
+                          </h3>
+                          <div className="flex gap-3 overflow-x-auto no-scrollbar pb-1">
+                            {similarArtistsShelf.map((artist) => (
+                              <button
+                                key={`sim-${artist.id}`}
+                                type="button"
+                                onClick={() => setSelectedArtist(artist)}
+                                className="w-24 shrink-0 flex flex-col items-center text-center gap-1.5 cursor-pointer group"
+                              >
+                                <ArtistPortraitAvatar
+                                  artist={artist}
+                                  name={artist.name}
+                                  sizeClass="w-16 h-16"
+                                  roundedClass="rounded-full"
+                                  ringClass="ring-2 ring-[var(--border-hairline)] group-hover:ring-[var(--accent-primary)] transition-all"
+                                />
+                                <span className="text-[11.5px] font-bold kafal-text-primary truncate w-full">
+                                  {artist.name}
+                                </span>
+                                <span className="text-[10px] kafal-text-muted truncate w-full">
+                                  {getArtistLanguageLabel(artist)}
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        </section>
+                      )}
+
+                      {recentDiscoveredArtists.length > 0 && (
+                        <section className="space-y-2.5">
+                          <h3 className="font-display font-bold text-sm kafal-text-primary px-0.5">
+                            Recently Discovered
+                          </h3>
+                          <div className="flex gap-3 overflow-x-auto no-scrollbar pb-1">
+                            {recentDiscoveredArtists.map((artist) => (
+                              <button
+                                key={`disc-${artist.id}`}
+                                type="button"
+                                onClick={() => {
+                                  setCustomArtists((prev) =>
+                                    mergeUniqueArtists(prev, [artist])
+                                  );
+                                  setSelectedArtist(artist);
+                                }}
+                                className="w-24 shrink-0 flex flex-col items-center text-center gap-1.5 cursor-pointer group"
+                              >
+                                <ArtistPortraitAvatar
+                                  artist={artist}
+                                  name={artist.name}
+                                  coverImageUrl={artist.photoUrl}
+                                  sizeClass="w-16 h-16"
+                                  roundedClass="rounded-full"
+                                  ringClass="ring-2 ring-[var(--border-hairline)] group-hover:ring-[var(--accent-primary)] transition-all"
+                                />
+                                <span className="text-[11.5px] font-bold kafal-text-primary truncate w-full">
+                                  {artist.name}
+                                </span>
+                                <span className="text-[10px] kafal-text-muted truncate w-full">
+                                  {getArtistLanguageLabel(artist)}
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        </section>
+                      )}
+
+                      {recommendedArtistsShelf.length > 0 && artistLanguageFilter === 'all' && (
+                        <section className="space-y-2.5">
+                          <h3 className="font-display font-bold text-sm kafal-text-primary px-0.5">
+                            Recommended in Your Languages
+                          </h3>
+                          <div className="flex gap-3 overflow-x-auto no-scrollbar pb-1">
+                            {recommendedArtistsShelf.map((artist) => (
+                              <button
+                                key={`rec-${artist.id}`}
+                                type="button"
+                                onClick={() => setSelectedArtist(artist)}
+                                className="w-24 shrink-0 flex flex-col items-center text-center gap-1.5 cursor-pointer group"
+                              >
+                                <ArtistPortraitAvatar
+                                  artist={artist}
+                                  name={artist.name}
+                                  sizeClass="w-16 h-16"
+                                  roundedClass="rounded-full"
+                                  ringClass="ring-2 ring-[var(--border-hairline)] group-hover:ring-[var(--accent-primary)] transition-all"
+                                />
+                                <span className="text-[11.5px] font-bold kafal-text-primary truncate w-full">
+                                  {artist.name}
+                                </span>
+                                <span className="text-[10px] kafal-text-muted truncate w-full">
+                                  {getArtistLanguageLabel(artist)}
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        </section>
+                      )}
+                    </div>
+                  )}
+
                   {/* Featured Top Artist Spotlight Card with "Play Artist Mix" CTA */}
                   {filteredArtists.length > 0 && (() => {
                     const spotlightArtist = filteredArtists[0];
@@ -8481,9 +9264,8 @@ export function App() {
 
                   {/* Artists Grid (Grouped by Language in "My Languages" Mode, Unified Grid in "Explore All") */}
                   {filteredArtists.length === 0 ? (
-                    artistOnlyFollowing &&
-                    scopedFollowedArtists.length === 0 &&
-                    !artistQuery.trim() ? (
+                    artistQuery.trim().length >= 2 ? null : artistOnlyFollowing &&
+                    scopedFollowedArtists.length === 0 ? (
                       <div className="kafal-card rounded-2xl p-8 text-center space-y-3">
                         <div className="w-12 h-12 mx-auto rounded-2xl kafal-elevated flex items-center justify-center">
                           <Heart className="w-5 h-5 kafal-accent-text" />
@@ -8647,9 +9429,9 @@ export function App() {
                                   </div>
 
                                   <span className="text-[10.5px] font-semibold kafal-text-muted kafal-tabular">
-                                    {meta?.monthlyListeners
-                                      ? `${meta.monthlyListeners} listeners`
-                                      : `${displayCount} songs`}
+                                    {displayCount > 0
+                                      ? `${displayCount} ${displayCount === 1 ? 'song' : 'songs'}`
+                                      : getArtistLanguageLabel(artist)}
                                   </span>
                                 </div>
                               );
@@ -8734,9 +9516,9 @@ export function App() {
                             </div>
 
                             <span className="text-[10.5px] font-semibold kafal-text-muted kafal-tabular">
-                              {meta?.monthlyListeners
-                                ? `${meta.monthlyListeners} listeners`
-                                : `${displayCount} songs`}
+                              {displayCount > 0
+                                ? `${displayCount} ${displayCount === 1 ? 'song' : 'songs'}`
+                                : getArtistLanguageLabel(artist)}
                             </span>
                           </div>
                         );
@@ -8745,40 +9527,7 @@ export function App() {
                   );
                   })()}
 
-                  {/* Live Search & Follow Any Artist from the Artists Tab */}
-                  <LiveArtistSearchResults
-                    query={artistQuery}
-                    existingArtists={allArtists}
-                    followedArtistIds={followedArtists}
-                    selectedLanguages={selectedLanguages}
-                    customLanguages={customLanguages}
-                    onFollowArtist={(artist) => {
-                      setCustomArtists((prev) =>
-                        mergeUniqueArtists(prev, [artist])
-                      );
-                      setFollowedArtists((prev) =>
-                        prev.includes(artist.id)
-                          ? prev.filter((id) => id !== artist.id)
-                          : [artist.id, ...prev]
-                      );
-                      setSelectedArtists(
-                        selectedArtists.includes(artist.id)
-                          ? selectedArtists
-                          : [...selectedArtists, artist.id]
-                      );
-                      showToast(
-                        followedArtists.includes(artist.id)
-                          ? `Unfollowed ${artist.name}`
-                          : `Following ${artist.name}`
-                      );
-                    }}
-                    onOpenArtist={(artist) => {
-                      setCustomArtists((prev) =>
-                        mergeUniqueArtists(prev, [artist])
-                      );
-                      setSelectedArtist(artist);
-                    }}
-                  />
+                  {/* Live catalog discovery is rendered above while searching so users never hit a dead end */}
 
                   {/* Fetch Songs for Any Artist or Genre directly from Artists Tab */}
                   <FetchSongsByArtistGenre
@@ -8809,6 +9558,7 @@ export function App() {
               <MediaPlayerScreen
                 preferredFocus={mediaPlayerFocus}
                 onOpenGlobalEqualizer={() => setIsEqualizerOpen(true)}
+                onPauseStreamingMusic={() => setIsPlaying(false)}
                 streamingLibrary={{
                   recentTracks: scopedRecentlyPlayedTracks,
                   likedTracks: scopedLikedTracks,
@@ -8833,7 +9583,7 @@ export function App() {
           {/* TAB 4: PROFILE & SETTINGS                                      */}
           {/* ============================================================== */}
           {activeTab === 'profile' && (
-            <div className="space-y-5 pb-36 animate-fade-in-up">
+            <div className="space-y-5 pb-44 animate-fade-in-up">
               {/* Top Segmented Switcher: Profile & Studio | Settings */}
               <div className="flex items-center justify-between gap-3 flex-wrap">
                 <div
@@ -9097,13 +9847,14 @@ export function App() {
                       });
                     }}
                     onAddTrack={(track) => {
-                      const stamped: Track = {
+                      const stamped: Track = attachInstantArtwork({
                         ...track,
                         addedAt:
                           typeof track.addedAt === 'number' && track.addedAt > 0
                             ? track.addedAt
                             : Date.now(),
-                      };
+                      });
+                      preloadArtwork([getInstantArtwork(stamped)]);
                       setCustomTracks((prev) => [stamped, ...prev]);
                     }}
                     onAddAlbum={(album) => {
@@ -9220,6 +9971,12 @@ export function App() {
           onPreviousTrack={handlePrevTrack}
           onDismissPlayer={handleDismissPlayer}
           onSeek={handleSeek}
+          onOpenSearch={() => {
+            setIsSearchOpen(true);
+            window.setTimeout(() => searchInputRef.current?.focus(), 60);
+          }}
+          isYouTubeFallbackActive={isYouTubeFallbackActive}
+          isDark={theme === 'nanda-devi-dark'}
         />
       </div>
 
@@ -9308,6 +10065,10 @@ export function App() {
         onOpenEqualizer={() => setIsEqualizerOpen(true)}
         onWebAudioEqActiveChange={setIsWebAudioEqActive}
         onStartArtistRadio={(t) => handleStartArtistRadio(t)}
+        moreLikeTracks={currentMoreLikeTracks}
+        onPlaySimilarTrack={(t, q) =>
+          handleSelectTrack(t, q, undefined, 'selected-languages')
+        }
         onPlayNext={handlePlayNext}
         onAddToQueue={(t) => handleAddToQueue(t)}
         onToggleTrackInPlaylist={handleToggleTrackInPlaylist}
@@ -9336,6 +10097,23 @@ export function App() {
         onToggleBackgroundPlay={handleToggleBackgroundPlay}
         onShareTrack={handleSharePlayerTrack}
         onStreamToast={showToast}
+        playbackTrigger={playbackTrigger}
+        onAutoSkipNext={() => handleNextTrack('auto-skip')}
+        onPlayerError={handlePlayerError}
+        onPlayMusicVideo={(videoTrack) => {
+          setIsPlaying(false);
+          setModalMusicVideoTrack(videoTrack);
+        }}
+        forceYouTubeFallback={forceYouTubeFallback}
+        isYouTubeFallbackActive={isYouTubeFallbackActive}
+        onYouTubeFallbackStateChange={(active) => {
+          setIsYouTubeFallbackActive(active);
+          setPlaybackMode(active ? 'youtube-fallback' : 'direct-audio');
+        }}
+        resolvedSourceLabel={resolvedSourceLabel}
+        onResolvedAudioSourceChange={handleResolvedAudioSourceChange}
+        manualVersionOverride={manualVersionOverride}
+        onOpenVersionPicker={(pickerTrack) => setVersionPickerTrack(pickerTrack)}
         onSelectArtist={(artistId) => {
           if (!resolvedCurrentTrack) return;
           const parsedTrack = parseTrackEntities(resolvedCurrentTrack);
@@ -9391,30 +10169,31 @@ export function App() {
         }}
       />
 
-      {/* SPOTLIGHT SEARCH MODAL */}
+      {/* FULL-SCREEN SEARCH & GENRE BROWSE VIEW */}
       {isSearchOpen && (
         <div
-          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-start justify-center p-3 sm:p-6 overflow-y-auto"
-          onClick={() => setIsSearchOpen(false)}
+          className="fixed inset-0 z-50 bg-white/62 dark:bg-[#0B0B12]/58 backdrop-blur-3xl backdrop-saturate-200 overflow-y-auto"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Search"
         >
-          <div
-            className="w-full max-w-2xl kafal-canvas rounded-3xl border border-[var(--border-ink)] shadow-2xl p-4 sm:p-5 space-y-4 my-4"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Search className="w-4 h-4 kafal-accent-text" />
-                <h3 className="font-display font-bold text-sm kafal-text-primary">
-                  Search Kafal FM, YouTube &amp; Free Indie Audio
+          <div className="w-full max-w-4xl mx-auto min-h-full px-4 sm:px-6 pt-5 pb-28 space-y-5">
+            <div className="flex items-center justify-between px-0.5">
+              <div className="min-w-0">
+                <h3 className="font-display font-black text-[30px] sm:text-[34px] leading-none tracking-[-0.03em] kafal-text-primary">
+                  Search
                 </h3>
+                <p className="text-[11px] font-medium kafal-text-muted mt-1">
+                  Kafal FM, YouTube &amp; Free Indie Audio
+                </p>
               </div>
               <button
                 type="button"
                 onClick={() => setIsSearchOpen(false)}
                 aria-label="Close search"
-                className="p-1.5 rounded-xl kafal-elevated kafal-text-secondary hover:kafal-text-primary cursor-pointer"
+                className="w-10 h-10 rounded-full flex items-center justify-center kafal-glass-tile kafal-text-primary hover:border-[#FF3B5C]/45 cursor-pointer transition-all shrink-0"
               >
-                <X className="w-4 h-4" />
+                <X className="w-4.5 h-4.5" />
               </button>
             </div>
 
@@ -9452,6 +10231,40 @@ export function App() {
               onSaveDiscoveredToLibrary={handleSaveTrackToLibrary}
               inputRef={searchInputRef}
             />
+
+            {/* Vibrant Genre & Style Browse Cards (Strict Exact Matching, Shown When Query Is Empty) */}
+            {searchQuery.trim().length === 0 && (
+              <SearchGenreBrowseGrid
+                tracks={modeTracks}
+                currentTrack={resolvedCurrentTrack}
+                isPlaying={isPlaying}
+                onPlayTrack={(track, queue) => {
+                  setIsShuffle(false);
+                  if (isCopyrightFreeTrack(track)) {
+                    handlePlayCopyrightFreeTrack(track, queue);
+                  } else {
+                    handleSelectTrack(track, queue);
+                  }
+                }}
+                onPlayPause={handlePlayPause}
+                onShuffleTracks={(list) => {
+                  if (list.length === 0) return;
+                  const shuffled = [...list];
+                  for (let i = shuffled.length - 1; i > 0; i--) {
+                    const j = Math.floor(Math.random() * (i + 1));
+                    [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+                  }
+                  setIsShuffle(true);
+                  const first = shuffled[0];
+                  if (isCopyrightFreeTrack(first)) {
+                    handlePlayCopyrightFreeTrack(first, shuffled);
+                  } else {
+                    handleSelectTrack(first, shuffled);
+                  }
+                }}
+                onSelectTrackClose={() => setIsSearchOpen(false)}
+              />
+            )}
 
             {/* Search-to-Playlist Intelligence: Instant Generated Playlists */}
             {searchQuery.trim().length >= 2 && searchGeneratedPlaylists.length > 0 && (
@@ -9631,6 +10444,20 @@ export function App() {
                         onStartArtistRadio={(e) =>
                           handleStartArtistRadio(track, e)
                         }
+                        hasPlaybackIssue={
+                          playbackIssuesTick >= 0 &&
+                          Boolean(getPlaybackIssue(track.id))
+                        }
+                        onTryYouTube={(e) => {
+                          e.stopPropagation();
+                          setIsSearchOpen(false);
+                          handleTryYouTubeFallback(track);
+                        }}
+                        onPickVersion={(e) => {
+                          e.stopPropagation();
+                          setIsSearchOpen(false);
+                          setVersionPickerTrack(track);
+                        }}
                       />
                     ))}
                   </div>
@@ -9732,6 +10559,10 @@ export function App() {
         onTogglePlayPause={handlePlayPause}
         onRefreshPlaylist={handleRefreshImportedPlaylist}
         onDeletePlaylist={handleDeleteImportedPlaylist}
+        onTryYouTubeTrack={(track, queue) => {
+          setActiveImportedPlaylist(null);
+          handleTryYouTubeFallback(track, queue);
+        }}
       />
 
       {/* ADD SONG MODAL */}
@@ -9739,13 +10570,14 @@ export function App() {
         isOpen={isAddSongOpen}
         onClose={() => setIsAddSongOpen(false)}
         onAddTrack={(track) => {
-          const stamped: Track = {
+          const stamped: Track = attachInstantArtwork({
             ...track,
             addedAt:
               typeof track.addedAt === 'number' && track.addedAt > 0
                 ? track.addedAt
                 : Date.now(),
-          };
+          });
+          preloadArtwork([getInstantArtwork(stamped)]);
           setCustomTracks((prev) => [stamped, ...prev]);
           handleSelectTrack(stamped);
           showToast(`Added "${stamped.title}" to catalog`);
@@ -10013,11 +10845,74 @@ export function App() {
         eqPreset={eqPreset}
         eqBands={eqBands}
         isWebAudioEqActive={isWebAudioEqActive}
+        isYouTubeFallbackActive={isYouTubeFallbackActive}
         currentTrackTitle={resolvedCurrentTrack?.title}
         onSelectPreset={handleSelectEqPreset}
         onChangeBand={handleChangeEqBand}
         onResetFlat={handleResetEqFlat}
         onClose={() => setIsEqualizerOpen(false)}
+      />
+
+      {/* EMBEDDED MUSIC VIDEO FALLBACK MODAL (for audio-unavailable songs) */}
+      {modalMusicVideoTrack && (
+        <MusicVideoPlayerModal
+          track={modalMusicVideoTrack}
+          queue={
+            activeQueue.filter((t) => Boolean(t.youtubeId)).length > 0
+              ? activeQueue.filter((t) => Boolean(t.youtubeId))
+              : [modalMusicVideoTrack]
+          }
+          onSelectTrack={(nextVidTrack) => setModalMusicVideoTrack(nextVidTrack)}
+          onClose={() => setModalMusicVideoTrack(null)}
+          onPauseBackgroundMusic={() => setIsPlaying(false)}
+        />
+      )}
+
+      {/* WRONG SONG? PICK VERSION SHEET */}
+      <VersionPickerSheet
+        track={versionPickerTrack}
+        preferredQuality={audioQuality}
+        currentSourceLabel={
+          versionPickerTrack?.id === resolvedCurrentTrack?.id
+            ? resolvedSourceLabel
+            : null
+        }
+        onClose={() => setVersionPickerTrack(null)}
+        onSelectCandidate={(pickedTrack: Track, candidate: UnifiedVersionCandidate) => {
+          setVersionPickerTrack(null);
+          clearFailedStreamUrls(pickedTrack.id);
+          if (resolvedCurrentTrack?.id !== pickedTrack.id) {
+            handleSelectTrack(pickedTrack);
+          } else {
+            setIsPlaying(true);
+          }
+          if (candidate.kind === 'audio' && candidate.audioResult) {
+            const locked = lockManualAudioCandidate(pickedTrack, candidate.audioResult);
+            setManualVersionOverride({
+              trackId: pickedTrack.id,
+              kind: 'audio',
+              audio: locked,
+              nonce: Date.now(),
+            });
+            showToast(
+              `Locked ${candidate.sourceLabel} version for "${pickedTrack.title}"`
+            );
+            return;
+          }
+          if (candidate.kind === 'youtube' && candidate.youtubeResult) {
+            const locked = lockManualYouTubeCandidate(
+              pickedTrack,
+              candidate.youtubeResult
+            );
+            setManualVersionOverride({
+              trackId: pickedTrack.id,
+              kind: 'youtube',
+              youtube: locked,
+              nonce: Date.now(),
+            });
+            showToast(`Locked YouTube version for "${pickedTrack.title}"`);
+          }
+        }}
       />
 
       {/* SUBTLE TOAST NOTIFICATION */}

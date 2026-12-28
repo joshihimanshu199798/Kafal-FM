@@ -14,7 +14,9 @@ import {
   ListPlus,
   Loader2,
   MapPin,
+  Maximize2,
   Moon,
+  MoreHorizontal,
   Music,
   Pause,
   Pencil,
@@ -30,6 +32,7 @@ import {
   Sliders,
   Sparkles,
   User,
+  Video,
   Volume2,
   X,
 } from 'lucide-react';
@@ -52,6 +55,11 @@ import {
   isValidTrackForLanguages,
 } from '../data/multiLanguageCatalog';
 import { PlaybackMode, YouTubePlayerEngine } from './YouTubePlayerEngine';
+import type {
+  ResolvedAudioStreamResult,
+  ResolvedStreamSource,
+} from '../services/audioResolver';
+import type { YouTubeFallbackResult } from '../services/youtubeFallback';
 import { PahadiMixResult } from '../utils/pahadiMix';
 import { SafeCoverImage } from './SafeCoverImage';
 import { ArtistPortraitAvatar } from './ArtistPortraitAvatar';
@@ -173,6 +181,8 @@ interface Dossier360SheetProps {
   onOpenEqualizer?: () => void;
   onWebAudioEqActiveChange?: (active: boolean) => void;
   onStartArtistRadio?: (track: Track) => void;
+  moreLikeTracks?: Track[];
+  onPlaySimilarTrack?: (track: Track, queue: Track[]) => void;
   onOpenFullScreen: () => void;
   onPlayNext: (track: Track) => void;
   onAddToQueue: (track: Track) => void;
@@ -188,6 +198,26 @@ interface Dossier360SheetProps {
   backgroundPlayEnabled?: boolean;
   onToggleBackgroundPlay?: () => void;
   onStreamToast?: (message: string) => void;
+  playbackTrigger?: 'user-tap' | 'natural-end' | 'auto-skip';
+  onAutoSkipNext?: () => void;
+  onPlayerError?: (context: string, detail?: unknown) => void;
+  onPlayMusicVideo?: (track: Track) => void;
+  forceYouTubeFallback?: { trackId: string; nonce: number } | null;
+  isYouTubeFallbackActive?: boolean;
+  onYouTubeFallbackStateChange?: (active: boolean) => void;
+  resolvedSourceLabel?: string | null;
+  onResolvedAudioSourceChange?: (info: {
+    source: ResolvedStreamSource | 'youtube-fallback' | null;
+    label: string | null;
+  }) => void;
+  manualVersionOverride?: {
+    trackId: string;
+    kind: 'audio' | 'youtube';
+    audio?: ResolvedAudioStreamResult;
+    youtube?: YouTubeFallbackResult;
+    nonce: number;
+  } | null;
+  onOpenVersionPicker?: (track: Track) => void;
 }
 
 const WAVEFORM_BAR_COUNT = 40;
@@ -330,6 +360,9 @@ export const Dossier360Sheet: React.FC<Dossier360SheetProps> = ({
   onOpenEqualizer,
   onWebAudioEqActiveChange,
   onStartArtistRadio,
+  moreLikeTracks = [],
+  onPlaySimilarTrack,
+  onOpenFullScreen,
   onPlayNext,
   onAddToQueue,
   onToggleTrackInPlaylist,
@@ -344,12 +377,28 @@ export const Dossier360Sheet: React.FC<Dossier360SheetProps> = ({
   backgroundPlayEnabled = true,
   onToggleBackgroundPlay,
   onStreamToast,
+  playbackTrigger = 'user-tap',
+  onAutoSkipNext,
+  onPlayerError,
+  onPlayMusicVideo,
+  forceYouTubeFallback = null,
+  isYouTubeFallbackActive = false,
+  onYouTubeFallbackStateChange,
+  resolvedSourceLabel = null,
+  onResolvedAudioSourceChange,
+  manualVersionOverride = null,
+  onOpenVersionPicker,
 }) => {
   const [activeTab, setActiveTab] = useState<DossierTabId>('queue');
   const [isOptionsOpen, setIsOptionsOpen] = useState<boolean>(false);
   const [isAudioOutputOpen, setIsAudioOutputOpen] = useState<boolean>(false);
   const [isSleepPopoverOpen, setIsSleepPopoverOpen] = useState<boolean>(false);
+  const [showYtVideoDrawer, setShowYtVideoDrawer] = useState<boolean>(false);
   const [customSleepInput, setCustomSleepInput] = useState<string>('25');
+
+  useEffect(() => {
+    setShowYtVideoDrawer(false);
+  }, [track?.id, isYouTubeFallbackActive]);
   const [isLyricsOpen, setIsLyricsOpen] = useState<boolean>(false);
   const [lyricsPayload, setLyricsPayload] = useState<TrackLyricsPayload | null>(null);
   const [isLyricsLoading, setIsLyricsLoading] = useState<boolean>(false);
@@ -421,10 +470,20 @@ export const Dossier360Sheet: React.FC<Dossier360SheetProps> = ({
     dspSettings.crossfadeSeconds > 0;
 
   const progress = usePlaybackProgress(isFullScreenOpen);
+  const isSameTrackProgress =
+    !progress.trackId || (track ? progress.trackId === track.id : false);
   const currentTime =
-    typeof propCurrentTime === 'number' ? propCurrentTime : progress.currentTime;
+    typeof propCurrentTime === 'number'
+      ? propCurrentTime
+      : isSameTrackProgress
+        ? progress.currentTime
+        : 0;
   const duration =
-    typeof propDuration === 'number' ? propDuration : progress.duration;
+    typeof propDuration === 'number'
+      ? propDuration
+      : isSameTrackProgress
+        ? progress.duration
+        : track?.durationSeconds || 240;
 
   const prefersReducedMotion = useReducedMotion();
   const dynamicTheme = useDynamicTrackTheme(track, isDark);
@@ -433,7 +492,7 @@ export const Dossier360Sheet: React.FC<Dossier360SheetProps> = ({
   const [sheetDragY, setSheetDragY] = useState<number>(0);
   const [isDraggingSheet, setIsDraggingSheet] = useState<boolean>(false);
   const sheetDragStartYRef = useRef<number | null>(null);
-  const sheetHeaderRef = useRef<HTMLElement | null>(null);
+  const sheetHeaderRef = useRef<HTMLDivElement | null>(null);
   const sheetScrollRef = useRef<HTMLDivElement | null>(null);
   const waveformRef = useRef<HTMLDivElement | null>(null);
   const isScrubbingRef = useRef<boolean>(false);
@@ -671,9 +730,30 @@ export const Dossier360Sheet: React.FC<Dossier360SheetProps> = ({
   const displayTrackTitle = parsedEntities.cleanTitle || track.title;
   const displayArtistSubtitle = parsedEntities.displayArtistLine || track.artist;
 
+  const displayAlbumLabel = (() => {
+    const rawAlbum = (track.album || '').trim();
+    const rawAlbumTitle = (track.albumTitle || '').trim();
+    if (rawAlbumTitle) {
+      // Prefer explicit single title (e.g. "Tension - Single") when track.album was mismatched
+      const rawTitleNorm = displayTrackTitle.trim().toLowerCase();
+      const albumTitleLow = rawAlbumTitle.toLowerCase();
+      const albumLow = rawAlbum.toLowerCase();
+      if (
+        albumTitleLow.includes(rawTitleNorm) &&
+        /\bsingle\b/i.test(rawAlbumTitle) &&
+        rawAlbum &&
+        !albumLow.includes(rawTitleNorm)
+      ) {
+        return rawAlbumTitle;
+      }
+      return rawAlbum || rawAlbumTitle;
+    }
+    return rawAlbum || `${displayTrackTitle} - Single`;
+  })();
+
   const headerSubtitle = !isUnmappedLanguage
-    ? `${trackLangLabel} · ${displayTrackTitle} - Single`
-    : `${displayTrackTitle} - Single`;
+    ? `${trackLangLabel} · ${displayAlbumLabel}`
+    : displayAlbumLabel;
 
   const activeLanguageLabel = (() => {
     if (selectedLanguages && selectedLanguages.length === 1) {
@@ -1006,6 +1086,10 @@ export const Dossier360Sheet: React.FC<Dossier360SheetProps> = ({
           onTimeUpdate={onTimeUpdate}
           onTrackEnded={onTrackEnded}
           onSkipNext={onNext}
+          onAutoSkipNext={onAutoSkipNext}
+          onPlayMusicVideo={onPlayMusicVideo}
+          playbackTrigger={playbackTrigger}
+          onPlayerError={onPlayerError}
           playbackMode={playbackMode}
           onPlaybackModeChange={onPlaybackModeChange}
           onResolvedPlayableVideoId={onResolvedPlayableVideoId}
@@ -1029,6 +1113,14 @@ export const Dossier360Sheet: React.FC<Dossier360SheetProps> = ({
           embeddedAudioMode={true}
           isSheetOpen={isFullScreenOpen}
           onStreamToast={onStreamToast}
+          forceYouTubeFallback={forceYouTubeFallback}
+          onFallbackStateChange={(active) => onYouTubeFallbackStateChange?.(active)}
+          onExpandFullPlayer={onOpenFullScreen}
+          onResolvedAudioSourceChange={onResolvedAudioSourceChange}
+          manualVersionOverride={manualVersionOverride}
+          onOpenVersionPicker={onOpenVersionPicker}
+          showYouTubeVideoDrawer={showYtVideoDrawer && isYouTubeFallbackActive}
+          onHideYouTubeVideoDrawer={() => setShowYtVideoDrawer(false)}
         />
       )}
 
@@ -1096,376 +1188,6 @@ export const Dossier360Sheet: React.FC<Dossier360SheetProps> = ({
         />
 
         {/* ================================================================= */}
-        {/* 1. TOP PLAYER HEADER (safe-area top + mobile swipe handle)        */}
-        {/*    Left: Collapse (v) | Center: Eyebrow + Subtitle | Right: Controls */}
-        {/* ================================================================= */}
-        <header
-          ref={sheetHeaderRef}
-          onTouchStart={handleHeaderTouchStart}
-          onTouchMove={handleHeaderTouchMove}
-          onTouchEnd={handleHeaderTouchEnd}
-          onTouchCancel={handleHeaderTouchEnd}
-          style={{
-            paddingTop: 'max(calc(env(safe-area-inset-top, 0px) + 8px), 12px)',
-          }}
-          className="relative z-30 w-full max-w-2xl mx-auto px-3.5 sm:px-5 pb-1.5 shrink-0 touch-none select-none"
-        >
-          {/* Subtle Swipe-Down Grab Handle */}
-          <div className="flex justify-center pb-2" aria-hidden="true">
-            <span className="w-10 h-1 rounded-full bg-[var(--text-muted)]/30" />
-          </div>
-
-          <div className="flex items-center justify-between gap-2">
-            {/* Left: Collapse ChevronDown Floating Island Capsule Button */}
-            <button
-              type="button"
-              onClick={onCloseFullScreen}
-              aria-label="Minimize to Mini Player"
-              title="Minimize to Mini Player"
-              style={{
-                backgroundColor: palette.controlBg,
-                borderColor: palette.controlBorder,
-                color: palette.primaryText,
-                boxShadow: 'var(--card-shadow)',
-              }}
-              className="w-11 h-11 rounded-full border backdrop-blur-xl flex items-center justify-center shrink-0 cursor-pointer kafal-press"
-            >
-              <ChevronDown className="w-5 h-5" />
-            </button>
-
-            {/* Center: Clean Editorial Eyebrow + Track Language Subtitle */}
-            <div className="min-w-0 flex-1 text-center px-1">
-              <p
-                style={{ color: palette.glacier }}
-                className="font-display text-[11px] sm:text-xs font-bold tracking-tight leading-tight truncate"
-              >
-                Kafal FM · Now Playing
-              </p>
-              <p
-                style={{ color: palette.secondaryText }}
-                className="text-[11.5px] sm:text-xs font-medium leading-snug truncate mt-0.5"
-              >
-                {headerSubtitle}
-              </p>
-            </div>
-
-            {/* Right: Floating Island Capsule Control Cluster (Sleep Timer, Audio Output, Menu) */}
-            <div className="relative flex items-center gap-1 sm:gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => {
-                  setIsAudioOutputOpen(false);
-                  setIsSleepPopoverOpen((prev) => !prev);
-                }}
-                aria-label={
-                  sleepTimerMode === 'off'
-                    ? 'Set sleep timer'
-                    : `Sleep timer active (${
-                        sleepTimerMode === 'end-of-song'
-                          ? 'End of current track'
-                          : sleepTimeRemainingSec !== null
-                            ? formatTime(sleepTimeRemainingSec)
-                            : `${sleepTimerMode} min`
-                      })`
-                }
-                aria-expanded={isSleepPopoverOpen}
-                title="Sleep timer"
-                style={{
-                  backgroundColor:
-                    sleepTimerMode !== 'off' || isSleepPopoverOpen
-                      ? palette.copperSoftBg
-                      : palette.controlBg,
-                  borderColor:
-                    sleepTimerMode !== 'off' || isSleepPopoverOpen
-                      ? palette.copper
-                      : palette.controlBorder,
-                  color:
-                    sleepTimerMode !== 'off' || isSleepPopoverOpen
-                      ? palette.copper
-                      : palette.primaryText,
-                  boxShadow: 'var(--card-shadow)',
-                }}
-                className={`min-h-[44px] rounded-full border backdrop-blur-xl flex items-center justify-center gap-1 shrink-0 cursor-pointer kafal-press ${
-                  sleepTimerMode !== 'off' ? 'px-2.5' : 'w-11 h-11'
-                }`}
-              >
-                <Moon className="w-[17px] h-[17px] shrink-0" />
-                {sleepTimerMode !== 'off' && (
-                  <span className="text-[11px] font-bold kafal-tabular whitespace-nowrap">
-                    {sleepTimerMode === 'end-of-song'
-                      ? 'Track'
-                      : sleepTimeRemainingSec !== null
-                        ? formatTime(sleepTimeRemainingSec)
-                        : `${sleepTimerMode}m`}
-                  </span>
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setIsSleepPopoverOpen(false);
-                  setIsAudioOutputOpen((prev) => !prev);
-                }}
-                aria-label="Audio output and playback mode"
-                aria-expanded={isAudioOutputOpen}
-                title="Audio output & quality"
-                style={{
-                  backgroundColor: isAudioOutputOpen
-                    ? palette.glacierSoftBg
-                    : palette.controlBg,
-                  borderColor: isAudioOutputOpen
-                    ? palette.glacierSoftBorder
-                    : palette.controlBorder,
-                  color: isAudioOutputOpen
-                    ? palette.glacier
-                    : palette.primaryText,
-                  boxShadow: 'var(--card-shadow)',
-                }}
-                className="w-11 h-11 rounded-full border backdrop-blur-xl flex items-center justify-center shrink-0 cursor-pointer kafal-press"
-              >
-                <Volume2 className="w-[18px] h-[18px]" />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setIsAudioOutputOpen(false);
-                  setIsSleepPopoverOpen(false);
-                  setIsOptionsOpen(true);
-                }}
-                aria-label="Queue and track menu"
-                title="Queue & track options"
-                style={{
-                  backgroundColor: palette.controlBg,
-                  borderColor: palette.controlBorder,
-                  color: palette.primaryText,
-                  boxShadow: 'var(--card-shadow)',
-                }}
-                className="w-11 h-11 rounded-full border backdrop-blur-xl flex items-center justify-center shrink-0 cursor-pointer kafal-press"
-              >
-                <ListMusic className="w-[18px] h-[18px]" />
-              </button>
-
-              {/* Sleep Timer Header Popover (Presets + End of Current Track + Custom Minutes) */}
-              <AnimatePresence>
-                {isSleepPopoverOpen && (
-                  <motion.div
-                    initial={{ opacity: 0, y: -6, scale: 0.96 }}
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    exit={{ opacity: 0, y: -6, scale: 0.96 }}
-                    transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-                    style={{
-                      backgroundColor: palette.sheetBg,
-                      borderColor: palette.sheetBorder,
-                      color: palette.primaryText,
-                      boxShadow: 'var(--capsule-shadow)',
-                    }}
-                    className="absolute right-0 top-12 w-[min(18rem,calc(100vw-1.75rem))] rounded-3xl border backdrop-blur-2xl p-4 space-y-3 z-40"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span
-                        style={{ color: palette.copper }}
-                        className="text-[11px] font-bold uppercase tracking-wider flex items-center gap-1.5"
-                      >
-                        <Moon className="w-3.5 h-3.5" />
-                        <span>Sleep Timer</span>
-                      </span>
-                      {sleepTimerMode !== 'off' && (
-                        <span
-                          style={{
-                            backgroundColor: palette.copperSoftBg,
-                            color: palette.copper,
-                          }}
-                          className="px-2 py-0.5 rounded-full text-[10.5px] font-bold kafal-tabular"
-                        >
-                          {sleepTimerMode === 'end-of-song'
-                            ? 'End of track'
-                            : sleepTimeRemainingSec !== null
-                              ? formatTime(sleepTimeRemainingSec)
-                              : `${sleepTimerMode}m`}
-                        </span>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => setIsSleepPopoverOpen(false)}
-                        aria-label="Close sleep timer menu"
-                        className="w-7 h-7 rounded-full flex items-center justify-center cursor-pointer"
-                        style={{ color: palette.secondaryText }}
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-
-                    <div className="grid grid-cols-3 gap-1.5">
-                      {(
-                        [
-                          { id: 'off', label: 'Off' },
-                          { id: 15, label: '15 min' },
-                          { id: 30, label: '30 min' },
-                          { id: 45, label: '45 min' },
-                          { id: 60, label: '60 min' },
-                          { id: 'end-of-song', label: 'End track' },
-                        ] as Array<{ id: SleepTimerMode; label: string }>
-                      ).map((opt) => {
-                        const active = sleepTimerMode === opt.id;
-                        return (
-                          <button
-                            key={String(opt.id)}
-                            type="button"
-                            onClick={() => {
-                              onSelectSleepTimer(opt.id);
-                              setIsSleepPopoverOpen(false);
-                            }}
-                            style={
-                              active
-                                ? {
-                                    backgroundColor: palette.copper,
-                                    color: palette.copperOnSolid,
-                                  }
-                                : {
-                                    backgroundColor: palette.controlBg,
-                                    color: palette.secondaryText,
-                                  }
-                            }
-                            className="min-h-[36px] px-2 rounded-xl text-[11px] font-bold cursor-pointer truncate"
-                          >
-                            {opt.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    <form
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        const mins = Math.round(Number(customSleepInput));
-                        if (!Number.isFinite(mins) || mins < 1 || mins > 240) {
-                          return;
-                        }
-                        onSelectSleepTimer(mins);
-                        setIsSleepPopoverOpen(false);
-                      }}
-                      className="pt-2 border-t flex items-center gap-1.5"
-                      style={{ borderColor: palette.controlBorder }}
-                    >
-                      <input
-                        type="number"
-                        min={1}
-                        max={240}
-                        step={1}
-                        value={customSleepInput}
-                        onChange={(e) => setCustomSleepInput(e.target.value)}
-                        aria-label="Custom sleep timer minutes"
-                        placeholder="Custom min"
-                        style={{
-                          backgroundColor: palette.controlBg,
-                          borderColor: palette.controlBorder,
-                          color: palette.primaryText,
-                        }}
-                        className="w-full min-h-[36px] px-2.5 rounded-xl border text-xs font-semibold kafal-tabular focus:outline-none"
-                      />
-                      <button
-                        type="submit"
-                        style={{
-                          backgroundColor: palette.glacier,
-                          color: palette.glacierOnSolid,
-                        }}
-                        className="min-h-[36px] px-3 rounded-xl text-xs font-bold shrink-0 cursor-pointer"
-                      >
-                        Set min
-                      </button>
-                    </form>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-
-              {/* Quick Audio Output Popover (Audio Disc / Video Mode / Lossless Quality) */}
-              <AnimatePresence>
-                {isAudioOutputOpen && (
-                  <motion.div
-                    initial={{ opacity: 0, y: -6, scale: 0.96 }}
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    exit={{ opacity: 0, y: -6, scale: 0.96 }}
-                    transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-                    style={{
-                      backgroundColor: palette.sheetBg,
-                      borderColor: palette.sheetBorder,
-                      color: palette.primaryText,
-                      boxShadow: 'var(--capsule-shadow)',
-                    }}
-                    className="absolute right-0 top-12 w-[min(16.5rem,calc(100vw-1.75rem))] rounded-3xl border backdrop-blur-2xl p-3.5 space-y-2.5 z-40"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span
-                        style={{ color: palette.glacier }}
-                        className="text-[11px] font-bold uppercase tracking-wider"
-                      >
-                        Audio Output
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setIsAudioOutputOpen(false)}
-                        aria-label="Close audio output menu"
-                        className="w-7 h-7 rounded-full flex items-center justify-center cursor-pointer"
-                        style={{ color: palette.secondaryText }}
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-
-                    <div className="flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold" style={{ backgroundColor: palette.glacierSoftBg, color: palette.glacier }}>
-                      <Headphones className="w-3.5 h-3.5 shrink-0" />
-                      <span>Native HTML5 Direct Audio</span>
-                    </div>
-
-                    <div
-                      className="pt-2 border-t flex items-center justify-between gap-2"
-                      style={{ borderColor: palette.controlBorder }}
-                    >
-                      <span
-                        style={{ color: palette.secondaryText }}
-                        className="text-[11px] font-semibold"
-                      >
-                        Quality
-                      </span>
-                      <div className="flex items-center gap-1">
-                        {(['192kbps', '320kbps'] as const).map((q) => {
-                          const active = audioQuality === q;
-                          return (
-                            <button
-                              key={q}
-                              type="button"
-                              onClick={() => onSelectAudioQuality(q)}
-                              style={
-                                active
-                                  ? {
-                                      backgroundColor: palette.glacierSoftBg,
-                                      color: palette.glacier,
-                                      borderColor: palette.glacierSoftBorder,
-                                    }
-                                  : {
-                                      backgroundColor: palette.controlBg,
-                                      color: palette.secondaryText,
-                                      borderColor: 'transparent',
-                                    }
-                              }
-                              className="px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer"
-                            >
-                              {q === '320kbps' ? 'Lossless' : 'Standard'}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-            </div>
-          </div>
-        </header>
-
-        {/* ================================================================= */}
         {/* MAIN SCROLLABLE EXPANDED NOW PLAYING STAGE + DOCKED QUEUE SHEET   */}
         {/* ================================================================= */}
         <div
@@ -1474,414 +1196,491 @@ export const Dossier360Sheet: React.FC<Dossier360SheetProps> = ({
             if (isAudioOutputOpen) setIsAudioOutputOpen(false);
             if (isSleepPopoverOpen) setIsSleepPopoverOpen(false);
           }}
-          className="relative z-10 flex-1 overflow-y-auto flex flex-col w-full max-w-2xl mx-auto"
+          className="relative z-10 flex-1 overflow-y-auto flex flex-col w-full max-w-lg mx-auto px-2.5 sm:px-4 gap-3"
+          style={{
+            paddingTop: 'max(calc(env(safe-area-inset-top, 0px) + 6px), 10px)',
+            paddingBottom:
+              'max(2rem, calc(env(safe-area-inset-bottom, 0px) + 1.5rem))',
+          }}
         >
-          {/* UPPER PLAYER HERO & CONTROLS */}
-          <div className="px-4 sm:px-6 pt-1 pb-5 space-y-3.5 sm:space-y-5 shrink-0">
-            {/* ============================================================= */}
-            {/* 2. CALM FULL-SIZE ALBUM ARTWORK SHOWCASE (<SafeCoverImage>)   */}
-            {/* ============================================================= */}
-            <div className="w-full flex flex-col items-center justify-center pt-1 pb-2 sm:py-3">
-              <div className="relative flex items-center justify-center">
-                {/* Subtle Ambient Cover Halo */}
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute -inset-6 rounded-[36px] blur-2xl opacity-70"
-                  style={{ background: palette.haloGradient }}
-                />
+          {/* =============================================================== */}
+          {/* 1. FULL-BLEED ROUNDED HERO ARTWORK WITH FROSTED CORNER CONTROLS */}
+          {/* =============================================================== */}
+          <div
+            ref={sheetHeaderRef}
+            onTouchStart={handleHeaderTouchStart}
+            onTouchMove={handleHeaderTouchMove}
+            onTouchEnd={handleHeaderTouchEnd}
+            onTouchCancel={handleHeaderTouchEnd}
+            className="relative w-full shrink-0 rounded-[32px] overflow-hidden bg-[var(--bg-elevated)] aspect-[4/4.35] max-h-[54dvh] min-h-[290px] ring-1 ring-black/[0.08] dark:ring-white/[0.06] touch-none select-none"
+            style={{
+              boxShadow: isDark
+                ? '0 26px 56px -18px rgba(0, 0, 0, 0.85)'
+                : '0 20px 44px -16px rgba(9, 9, 11, 0.22)',
+            }}
+          >
+            {/* Dynamic Cover Artwork */}
+            <motion.div
+              animate={
+                prefersReducedMotion
+                  ? undefined
+                  : { scale: isPlaying ? 1 : 0.985 }
+              }
+              transition={{ duration: 0.42, ease: [0.16, 1, 0.3, 1] }}
+              className="w-full h-full"
+            >
+              <SafeCoverImage
+                key={track.id}
+                trackId={track.id}
+                videoId={track.youtubeId}
+                src={track.thumbnailUrl}
+                title={displayTrackTitle}
+                artist={parsedEntities.primaryArtist}
+                alt={displayTrackTitle}
+                variant="hero"
+                loading="eager"
+                isActive={true}
+                isPlaying={isPlaying}
+                showEqualizer={false}
+                className="w-full h-full"
+                imgClassName="w-full h-full object-cover object-center"
+              />
+            </motion.div>
 
-                {/* Reactive Multi-Layer Ambient Cover Halo */}
-                <ArtworkReactiveHalo
-                  dynamicTheme={dynamicTheme}
-                  isDark={isDark}
-                  isPlaying={isPlaying}
-                  isVisible={isFullScreenOpen}
-                  shape="rounded"
-                  bpm={track.musicology?.bpm}
-                />
+            {/* Measured Top Corner Scrim so frosted controls stay legible on bright covers */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-black/45 via-black/15 to-transparent"
+            />
 
-                {/* Clean Rounded-Square Artwork Frame with Subtle Depth */}
-                <motion.div
-                  animate={
-                    prefersReducedMotion
-                      ? undefined
-                      : { scale: isPlaying ? 1 : 0.945 }
-                  }
-                  transition={{ duration: 0.38, ease: [0.16, 1, 0.3, 1] }}
-                  className="relative w-[clamp(228px,68vw,312px)] aspect-square rounded-[26px] overflow-hidden bg-[var(--bg-elevated)] ring-1 ring-black/[0.08] dark:ring-white/[0.08]"
-                  style={{
-                    boxShadow: isDark
-                      ? '0 28px 64px -16px rgba(0, 0, 0, 0.85), 0 0 38px -12px rgba(255, 59, 92, 0.24)'
-                      : '0 24px 48px -16px rgba(9, 9, 11, 0.22), 0 0 32px -12px rgba(225, 29, 72, 0.16)',
-                  }}
-                >
-                  <SafeCoverImage
-                    trackId={track.id}
-                    videoId={track.youtubeId}
-                    src={track.thumbnailUrl}
-                    title={displayTrackTitle}
-                    artist={parsedEntities.primaryArtist}
-                    alt={displayTrackTitle}
-                    variant="hero"
-                    loading="eager"
-                    isActive={true}
-                    isPlaying={isPlaying}
-                    showEqualizer={false}
-                    className="w-full h-full"
-                    imgClassName="w-full h-full object-cover object-center"
-                  />
-                </motion.div>
-              </div>
-            </div>
+            {/* Top Overlay Controls: Left Collapse Chevron · Right More (...) Menu */}
+            <div className="absolute inset-x-0 top-0 z-20 p-3.5 sm:p-4 flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={onCloseFullScreen}
+                aria-label="Minimize to Mini Player"
+                title="Minimize to Mini Player"
+                className="w-10 h-10 rounded-full bg-black/32 hover:bg-black/50 backdrop-blur-md text-white flex items-center justify-center shrink-0 cursor-pointer transition-colors kafal-press"
+              >
+                <ChevronDown className="w-5 h-5" />
+              </button>
 
-            {/* ============================================================= */}
-            {/* 3. CENTERED TRACK INFO, FULL-WIDTH WAVEFORM & TRANSPORT       */}
-            {/* ============================================================= */}
-            <div className="space-y-3.5 sm:space-y-4">
-              {/* Centered Track Title, Artist & Album Metadata */}
-              <div className="text-center space-y-1 px-1">
-                <h2
-                  style={{ color: palette.primaryText }}
-                  className="font-display text-[20px] min-[390px]:text-[22px] sm:text-2xl font-extrabold tracking-tight leading-snug break-words text-balance line-clamp-2"
-                >
-                  {displayTrackTitle}
-                </h2>
+              <div className="relative flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
                   onClick={() => {
-                    if (onSelectArtist && primaryArtistInCatalog) {
-                      onSelectArtist(primaryArtistProfile.id);
-                    } else {
-                      setActiveTab('biography');
-                    }
+                    setIsAudioOutputOpen(false);
+                    setIsSleepPopoverOpen(false);
+                    setIsOptionsOpen(true);
                   }}
-                  style={{ color: palette.secondaryText }}
-                  className="text-[13.5px] sm:text-sm font-semibold hover:underline cursor-pointer leading-snug break-words"
+                  aria-label="Track options and menu"
+                  title="Track options"
+                  className="w-10 h-10 rounded-full bg-black/32 hover:bg-black/50 backdrop-blur-md text-white flex items-center justify-center shrink-0 cursor-pointer transition-colors kafal-press"
                 >
-                  {displayArtistSubtitle}
+                  <MoreHorizontal className="w-5 h-5" />
                 </button>
-                <div className="pt-0.5 flex items-center justify-center gap-2 flex-wrap">
-                  <button
-                    type="button"
-                    onClick={() => onGoToAlbum(track)}
-                    style={{ color: palette.secondaryText }}
-                    className="inline-flex items-center gap-1.5 text-xs font-medium hover:underline cursor-pointer max-w-full"
-                    title="Open Album View"
-                  >
-                    <Disc3
-                      style={{ color: palette.glacier }}
-                      className="w-3.5 h-3.5 shrink-0"
-                    />
-                    <span className="truncate">
+              </div>
+            </div>
+          </div>
+
+          {/* =============================================================== */}
+          {/* 2. SLEEK ELEVATED ROUNDED CONTROL CARD                          */}
+          {/* =============================================================== */}
+          <div
+            style={{
+              backgroundColor: palette.sheetBg,
+              borderColor: palette.sheetBorder,
+            }}
+            className="w-full shrink-0 rounded-[28px] border px-4 sm:px-5 pt-4 sm:pt-5 pb-4 space-y-3.5 shadow-[0_14px_38px_-14px_rgba(9,9,11,0.14)] dark:shadow-[0_18px_46px_-14px_rgba(0,0,0,0.72)]"
+          >
+            {/* Row 1: Like Heart · Centered Title + Clean Metadata · Add/Options Icon */}
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={handleHeartToggle}
+                aria-label={
+                  isFavorite
+                    ? 'Remove from Liked Vault'
+                    : 'Save to Liked Vault'
+                }
+                aria-pressed={isFavorite}
+                title={isFavorite ? 'Liked' : 'Like'}
+                style={{
+                  color: isFavorite ? palette.glacier : palette.secondaryText,
+                }}
+                className="w-10 h-10 rounded-full flex items-center justify-center shrink-0 hover:bg-black/5 dark:hover:bg-white/[0.08] transition-colors cursor-pointer kafal-press"
+              >
+                <PulsingHeartIcon
+                  key={track.id}
+                  isLiked={isFavorite}
+                  className="w-[19px] h-[19px]"
+                />
+              </button>
+
+              <div className="min-w-0 flex-1 text-center">
+                <h2
+                  style={{ color: palette.primaryText }}
+                  className="font-display text-[19px] sm:text-[21px] font-bold tracking-tight leading-tight truncate"
+                >
+                  {displayTrackTitle}
+                </h2>
+                <div className="mt-1 flex items-center justify-center gap-1.5 text-[12.5px] font-medium min-w-0 flex-wrap">
+                  {!isUnmappedLanguage && (
+                    <>
                       <span
-                        style={{ color: palette.primaryText }}
-                        className="font-semibold"
+                        style={{ color: palette.secondaryText }}
+                        className="truncate max-w-[90px]"
                       >
-                        {track.album || track.albumTitle || 'Single'}
+                        {trackLangLabel}
                       </span>
-                    </span>
-                  </button>
-                  <SourceBadge track={track} />
-                </div>
-              </div>
-
-              {/* Full-Width Interactive Vertical-Bar Waveform Scrubber (40 Bars + Playhead + Bottom Times) */}
-              <div className="space-y-1 pt-0.5">
-                <div
-                  ref={waveformRef}
-                  role="slider"
-                  tabIndex={0}
-                  aria-label="Seek track position"
-                  aria-valuemin={0}
-                  aria-valuemax={Math.round(effectiveDuration)}
-                  aria-valuenow={Math.round(displayTime)}
-                  aria-valuetext={`${formatTime(displayTime)} of ${formatTime(effectiveDuration)}`}
-                  onPointerDown={handleWaveformPointerDown}
-                  onPointerMove={handleWaveformPointerMove}
-                  onPointerUp={handleWaveformPointerUp}
-                  onPointerCancel={handleWaveformPointerCancel}
-                  onKeyDown={handleWaveformKeyDown}
-                  className="relative w-full min-h-[46px] flex items-center justify-between gap-[2.5px] sm:gap-[3.5px] select-none touch-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] rounded-xl px-1"
-                >
-                  {waveformHeights.map((heightPct, idx) => {
-                    const isPlayed = idx < playedBarCount;
-                    const isActiveTip = idx === Math.max(0, playedBarCount - 1) && playedBarCount > 0;
-                    const playedGradientPosition =
-                      playedBarCount <= 1
-                        ? 0
-                        : idx / Math.max(1, playedBarCount - 1);
-                    const barColor = isPlayed
-                      ? lerpRgb(
-                          palette.glacierRgb,
-                          palette.copperRgb,
-                          playedGradientPosition
-                        )
-                      : palette.unplayedBar;
-
-                    return (
                       <span
-                        key={idx}
                         aria-hidden="true"
-                        className="flex-1 max-w-[4.5px] rounded-full transition-[background-color,transform] duration-150"
-                        style={{
-                          height: `${Math.round((heightPct / 100) * 34)}px`,
-                          backgroundColor: barColor,
-                          transform: isActiveTip && dragTime !== null ? 'scaleY(1.18)' : undefined,
-                        }}
-                      />
-                    );
-                  })}
-
-                  {/* Precision Playhead Needle */}
-                  <span
-                    aria-hidden="true"
-                    className="pointer-events-none absolute top-1.5 bottom-1.5 w-[2.5px] rounded-full transition-[left] duration-75"
-                    style={{
-                      left: `clamp(4px, ${Math.max(0, Math.min(100, progressRatio * 100))}%, calc(100% - 6px))`,
-                      background:
-                        'linear-gradient(180deg, var(--accent-primary) 0%, var(--accent-secondary) 100%)',
-                      boxShadow: isDark
-                        ? '0 0 10px rgba(255, 59, 92, 0.65)'
-                        : '0 0 8px rgba(225, 29, 72, 0.42)',
-                    }}
-                  />
-                </div>
-
-                <div className="flex items-center justify-between px-1">
-                  <span
-                    style={{ color: palette.secondaryText }}
-                    className="text-[11.5px] font-semibold kafal-tabular"
-                  >
-                    {formatTime(displayTime)}
-                  </span>
-                  <span
-                    style={{ color: palette.mutedText }}
-                    className="text-[11.5px] font-semibold kafal-tabular"
-                  >
-                    {formatTime(effectiveDuration)}
-                  </span>
-                </div>
-              </div>
-
-              {/* ============================================================= */}
-              {/* 4A. ERGONOMIC 5-BUTTON PRIMARY TRANSPORT BAR                  */}
-              {/*     Shuffle | Prev | 64px Violet Play/Pause | Next | Repeat   */}
-              {/* ============================================================= */}
-              <div className="flex items-center justify-between max-w-[348px] mx-auto w-full pt-0.5">
-                {/* Shuffle */}
-                <button
-                  type="button"
-                  onClick={onToggleShuffle}
-                  aria-label={isShuffle ? 'Disable shuffle' : 'Enable shuffle'}
-                  aria-pressed={isShuffle}
-                  title={isShuffle ? 'Shuffle: On' : 'Shuffle: Off'}
-                  style={{
-                    color: isShuffle ? palette.glacier : palette.secondaryText,
-                    backgroundColor: isShuffle
-                      ? palette.glacierSoftBg
-                      : 'transparent',
-                  }}
-                  className="relative w-11 h-11 rounded-full flex items-center justify-center transition-colors cursor-pointer kafal-press"
-                >
-                  <Shuffle className="w-[19px] h-[19px]" />
-                  {isShuffle && (
-                    <span
-                      aria-hidden="true"
-                      className="absolute bottom-1.5 w-1 h-1 rounded-full"
-                      style={{ backgroundColor: palette.glacier }}
-                    />
-                  )}
-                </button>
-
-                {/* Previous */}
-                <button
-                  type="button"
-                  onClick={onPrev}
-                  aria-label="Previous Track"
-                  title="Previous Track"
-                  style={{
-                    backgroundColor: palette.controlBg,
-                    borderColor: palette.controlBorder,
-                    color: palette.primaryText,
-                    boxShadow: 'var(--card-shadow)',
-                  }}
-                  className="w-12 h-12 rounded-full border backdrop-blur-xl flex items-center justify-center hover:border-[var(--accent-primary)]/45 transition-colors cursor-pointer kafal-press"
-                >
-                  <SkipBack className="w-5 h-5 fill-current" />
-                </button>
-
-                {/* Primary Play / Pause */}
-                <button
-                  type="button"
-                  onClick={onPlayPause}
-                  aria-label={isPlaying ? 'Pause' : 'Play'}
-                  title={isPlaying ? 'Pause' : 'Play'}
-                  style={{
-                    backgroundColor: palette.glacier,
-                    color: palette.glacierOnSolid,
-                    boxShadow: palette.playShadow,
-                  }}
-                  className="w-16 h-16 rounded-full flex items-center justify-center hover:brightness-110 transition-all cursor-pointer kafal-press"
-                >
-                  {isPlaying ? (
-                    <Pause className="w-7 h-7 fill-current" />
-                  ) : (
-                    <Play className="w-7 h-7 fill-current ml-0.5" />
-                  )}
-                </button>
-
-                {/* Next */}
-                <button
-                  type="button"
-                  onClick={onNext}
-                  aria-label="Next Track"
-                  title="Next Track"
-                  style={{
-                    backgroundColor: palette.controlBg,
-                    borderColor: palette.controlBorder,
-                    color: palette.primaryText,
-                    boxShadow: 'var(--card-shadow)',
-                  }}
-                  className="w-12 h-12 rounded-full border backdrop-blur-xl flex items-center justify-center hover:border-[var(--accent-primary)]/45 transition-colors cursor-pointer kafal-press"
-                >
-                  <SkipForward className="w-5 h-5 fill-current" />
-                </button>
-
-                {/* Repeat */}
-                <button
-                  type="button"
-                  onClick={handleRepeatButtonClick}
-                  aria-label={`Repeat mode: ${
-                    effectiveRepeatMode === 'off'
-                      ? 'Off'
-                      : effectiveRepeatMode === 'all'
-                        ? 'Repeat All'
-                        : 'Repeat One'
-                  }`}
-                  aria-pressed={effectiveRepeatMode !== 'off'}
-                  title={
-                    effectiveRepeatMode === 'off'
-                      ? 'Repeat: Off'
-                      : effectiveRepeatMode === 'all'
-                        ? 'Repeat: All'
-                        : 'Repeat: One'
-                  }
-                  style={{
-                    color:
-                      effectiveRepeatMode !== 'off'
-                        ? palette.glacier
-                        : palette.secondaryText,
-                    backgroundColor:
-                      effectiveRepeatMode !== 'off'
-                        ? palette.glacierSoftBg
-                        : 'transparent',
-                  }}
-                  className="relative w-11 h-11 rounded-full flex items-center justify-center transition-colors cursor-pointer kafal-press"
-                >
-                  {effectiveRepeatMode === 'one' ? (
-                    <Repeat1 className="w-[19px] h-[19px]" />
-                  ) : (
-                    <Repeat className="w-[19px] h-[19px]" />
-                  )}
-                  {effectiveRepeatMode !== 'off' && (
-                    <span
-                      aria-hidden="true"
-                      className="absolute bottom-1.5 w-1 h-1 rounded-full"
-                      style={{ backgroundColor: palette.glacier }}
-                    />
-                  )}
-                </button>
-              </div>
-
-              {/* Floating Island Utility Capsule: Like Heart · Lyrics · DSP / Sound */}
-              <div className="flex items-center justify-center pt-0.5">
-                <div className="kafal-island-capsule inline-flex items-center gap-1 p-1 rounded-full max-w-full">
-                  {/* Liked Heart */}
-                  <button
-                    type="button"
-                    onClick={handleHeartToggle}
-                    aria-label={
-                      isFavorite
-                        ? 'Remove from Liked Vault'
-                        : 'Save to Liked Vault'
-                    }
-                    aria-pressed={isFavorite}
-                    title={isFavorite ? 'Liked' : 'Like'}
-                    style={{
-                      color: isFavorite ? palette.copper : palette.secondaryText,
-                      backgroundColor: isFavorite
-                        ? palette.copperSoftBg
-                        : 'transparent',
-                    }}
-                    className="w-10 h-10 rounded-full flex items-center justify-center transition-colors cursor-pointer kafal-press shrink-0"
-                  >
-                    <PulsingHeartIcon
-                      key={track.id}
-                      isLiked={isFavorite}
-                      className="w-[18px] h-[18px]"
-                    />
-                  </button>
-
-                  <span
-                    aria-hidden="true"
-                    className="w-px h-5 bg-[var(--border-hairline)] shrink-0"
-                  />
-
-                  {/* Lyrics Drawer Trigger */}
-                  <button
-                    type="button"
-                    onClick={() => setIsLyricsOpen(true)}
-                    aria-label="Open Multilingual Lyrics, Phonetics & Notes"
-                    aria-expanded={isLyricsOpen}
-                    className={`min-h-[40px] px-3.5 sm:px-4 py-2 rounded-full text-xs font-bold inline-flex items-center gap-1.5 transition-all cursor-pointer kafal-press whitespace-nowrap shrink-0 ${
-                      isLyricsOpen
-                        ? 'bg-[var(--accent-primary)] text-white  shadow-xs'
-                        : 'kafal-text-primary hover:bg-[var(--bg-elevated)]/80'
-                    }`}
-                  >
-                    <Music className="w-3.5 h-3.5 shrink-0" />
-                    <span>Lyrics</span>
-                    {lyricsPayload && lyricsPayload.syncedLines.length > 0 && (
-                      <span className="text-[10.5px] font-bold opacity-80 hidden min-[370px]:inline">
-                        · Synced
+                        style={{ color: palette.mutedText }}
+                      >
+                        ·
                       </span>
-                    )}
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (onSelectArtist && primaryArtistInCatalog) {
+                        onSelectArtist(primaryArtistProfile.id);
+                      } else {
+                        setActiveTab('biography');
+                      }
+                    }}
+                    style={{ color: palette.secondaryText }}
+                    className="hover:underline cursor-pointer truncate max-w-[180px]"
+                  >
+                    {displayArtistSubtitle}
                   </button>
-
-                  {onOpenEqualizer && (
+                  {isYouTubeFallbackActive && (
                     <>
                       <span
                         aria-hidden="true"
-                        className="w-px h-5 bg-[var(--border-hairline)] shrink-0"
-                      />
+                        style={{ color: palette.mutedText }}
+                      >
+                        ·
+                      </span>
                       <button
                         type="button"
-                        onClick={onOpenEqualizer}
-                        aria-label={`Open Sound Studio DSP (${dspSettings.eqPreset})`}
-                        className={`min-h-[40px] px-3.5 sm:px-4 py-2 rounded-full text-xs font-bold inline-flex items-center gap-1.5 transition-all cursor-pointer kafal-press whitespace-nowrap shrink-0 ${
-                          isAnyDspCustomized
-                            ? 'bg-[var(--accent-primary)]/14 text-[var(--accent-primary)]'
-                            : 'kafal-text-primary hover:bg-[var(--bg-elevated)]/80'
-                        }`}
+                        onClick={() => setShowYtVideoDrawer((prev) => !prev)}
+                        title={showYtVideoDrawer ? 'Hide video' : 'Watch video'}
+                        aria-expanded={showYtVideoDrawer}
+                        className="inline-flex items-center gap-1 text-[11px] font-bold text-[#FF3B5C] hover:underline cursor-pointer whitespace-nowrap"
                       >
-                        <Sliders className="w-3.5 h-3.5 shrink-0" />
-                        <span>DSP / Sound</span>
-                        {dspStatus.corsFallbackActive ? (
-                          <ShieldAlert
-                            className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0"
-                            aria-label="Standard fallback active"
-                          />
-                        ) : isAnyDspCustomized ? (
-                          <span className="text-[10.5px] font-bold opacity-85 hidden sm:inline">
-                            · {dspSettings.eqPreset !== 'Custom' ? dspSettings.eqPreset : eqPreset}
-                          </span>
-                        ) : null}
+                        <Video className="w-3 h-3 shrink-0" />
+                        <span>{showYtVideoDrawer ? 'Hide Video' : 'YT Audio'}</span>
                       </button>
                     </>
                   )}
                 </div>
               </div>
+
+              <button
+                type="button"
+                onClick={() => setIsOptionsOpen(true)}
+                aria-label="Add to playlist or options"
+                title="Add to playlist & options"
+                style={{ color: palette.secondaryText }}
+                className="w-10 h-10 rounded-full flex items-center justify-center shrink-0 hover:bg-black/5 dark:hover:bg-white/[0.08] transition-colors cursor-pointer kafal-press"
+              >
+                <ListPlus className="w-[20px] h-[20px]" />
+              </button>
             </div>
+
+            {/* Row 2: Timestamps Above + Sleek Horizontal Scrubber with Glowing Thumb */}
+            <div className="space-y-1.5 pt-0.5">
+              <div className="flex items-center justify-between px-0.5">
+                <span
+                  style={{ color: palette.secondaryText }}
+                  className="text-[11.5px] font-semibold tabular-nums"
+                >
+                  {formatTime(displayTime)}
+                </span>
+                <span
+                  style={{ color: palette.secondaryText }}
+                  className="text-[11.5px] font-semibold tabular-nums"
+                >
+                  {formatTime(effectiveDuration)}
+                </span>
+              </div>
+
+              <div
+                ref={waveformRef}
+                role="slider"
+                tabIndex={0}
+                aria-label="Seek track position"
+                aria-valuemin={0}
+                aria-valuemax={Math.round(effectiveDuration)}
+                aria-valuenow={Math.round(displayTime)}
+                aria-valuetext={`${formatTime(displayTime)} of ${formatTime(effectiveDuration)}`}
+                onPointerDown={handleWaveformPointerDown}
+                onPointerMove={handleWaveformPointerMove}
+                onPointerUp={handleWaveformPointerUp}
+                onPointerCancel={handleWaveformPointerCancel}
+                onKeyDown={handleWaveformKeyDown}
+                className="relative w-full h-7 flex items-center select-none touch-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] rounded-full group"
+              >
+                {/* Unplayed Track Rail */}
+                <div
+                  className="relative w-full h-[4px] rounded-full overflow-hidden"
+                  style={{ backgroundColor: palette.unplayedBar }}
+                >
+                  <div
+                    className="h-full rounded-full transition-[width] duration-75"
+                    style={{
+                      width: `${Math.max(0, Math.min(100, progressRatio * 100))}%`,
+                      background: `linear-gradient(90deg, ${palette.glacier} 0%, ${palette.copper} 100%)`,
+                    }}
+                  />
+                </div>
+
+                {/* Tactile Circular Thumb Dot */}
+                <span
+                  aria-hidden="true"
+                  className={`pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full transition-transform duration-150 ${
+                    dragTime !== null ? 'scale-125' : 'group-hover:scale-110'
+                  }`}
+                  style={{
+                    left: `${Math.max(0, Math.min(100, progressRatio * 100))}%`,
+                    backgroundColor: palette.glacier,
+                    boxShadow: isDark
+                      ? '0 0 12px rgba(255, 59, 92, 0.7)'
+                      : '0 2px 8px rgba(225, 29, 72, 0.45)',
+                  }}
+                />
+              </div>
+            </div>
+
+            {/* Row 3: Signature 5-Button Pill Transport Cluster */}
+            <div className="flex items-center justify-between gap-2 max-w-[360px] mx-auto w-full pt-0.5">
+              {/* Shuffle */}
+              <button
+                type="button"
+                onClick={onToggleShuffle}
+                aria-label={isShuffle ? 'Disable shuffle' : 'Enable shuffle'}
+                aria-pressed={isShuffle}
+                title={isShuffle ? 'Shuffle: On' : 'Shuffle: Off'}
+                style={{
+                  color: isShuffle ? palette.glacier : palette.secondaryText,
+                }}
+                className="relative w-11 h-11 rounded-full flex items-center justify-center hover:bg-black/5 dark:hover:bg-white/[0.08] transition-colors cursor-pointer kafal-press"
+              >
+                <Shuffle className="w-[18px] h-[18px]" />
+                {isShuffle && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute bottom-1.5 w-1 h-1 rounded-full"
+                    style={{ backgroundColor: palette.glacier }}
+                  />
+                )}
+              </button>
+
+              {/* Previous */}
+              <button
+                type="button"
+                onClick={onPrev}
+                aria-label="Previous Track"
+                title="Previous Track"
+                style={{
+                  backgroundColor: isDark
+                    ? 'rgba(255, 255, 255, 0.08)'
+                    : 'rgba(9, 9, 11, 0.07)',
+                  color: palette.primaryText,
+                }}
+                className="w-12 h-12 rounded-full flex items-center justify-center hover:brightness-115 transition-all cursor-pointer kafal-press"
+              >
+                <SkipBack className="w-[18px] h-[18px] fill-current" />
+              </button>
+
+              {/* Signature Wide Rounded Pill Play / Pause */}
+              <button
+                type="button"
+                onClick={onPlayPause}
+                aria-label={isPlaying ? 'Pause' : 'Play'}
+                title={isPlaying ? 'Pause' : 'Play'}
+                style={{
+                  backgroundColor: isDark
+                    ? 'rgba(255, 255, 255, 0.14)'
+                    : '#09090B',
+                  color: '#FFFFFF',
+                }}
+                className="w-[78px] h-12 rounded-full flex items-center justify-center hover:brightness-115 transition-all cursor-pointer kafal-press shrink-0"
+              >
+                {isPlaying ? (
+                  <Pause className="w-[22px] h-[22px] fill-current" />
+                ) : (
+                  <Play className="w-[22px] h-[22px] fill-current ml-0.5" />
+                )}
+              </button>
+
+              {/* Next */}
+              <button
+                type="button"
+                onClick={onNext}
+                aria-label="Next Track"
+                title="Next Track"
+                style={{
+                  backgroundColor: isDark
+                    ? 'rgba(255, 255, 255, 0.08)'
+                    : 'rgba(9, 9, 11, 0.07)',
+                  color: palette.primaryText,
+                }}
+                className="w-12 h-12 rounded-full flex items-center justify-center hover:brightness-115 transition-all cursor-pointer kafal-press"
+              >
+                <SkipForward className="w-[18px] h-[18px] fill-current" />
+              </button>
+
+              {/* Repeat */}
+              <button
+                type="button"
+                onClick={handleRepeatButtonClick}
+                aria-label={`Repeat mode: ${
+                  effectiveRepeatMode === 'off'
+                    ? 'Off'
+                    : effectiveRepeatMode === 'all'
+                      ? 'Repeat All'
+                      : 'Repeat One'
+                }`}
+                aria-pressed={effectiveRepeatMode !== 'off'}
+                title={
+                  effectiveRepeatMode === 'off'
+                    ? 'Repeat: Off'
+                    : effectiveRepeatMode === 'all'
+                      ? 'Repeat: All'
+                      : 'Repeat: One'
+                }
+                style={{
+                  color:
+                    effectiveRepeatMode !== 'off'
+                      ? palette.glacier
+                      : palette.secondaryText,
+                }}
+                className="relative w-11 h-11 rounded-full flex items-center justify-center hover:bg-black/5 dark:hover:bg-white/[0.08] transition-colors cursor-pointer kafal-press"
+              >
+                {effectiveRepeatMode === 'one' ? (
+                  <Repeat1 className="w-[18px] h-[18px]" />
+                ) : (
+                  <Repeat className="w-[18px] h-[18px]" />
+                )}
+                {effectiveRepeatMode !== 'off' && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute bottom-1.5 w-1 h-1 rounded-full"
+                    style={{ backgroundColor: palette.glacier }}
+                  />
+                )}
+              </button>
+            </div>
+          </div>
+
+          {/* =============================================================== */}
+          {/* 3. PEEKED ROUNDED LYRICS CARD (MATCHES SCREENSHOT BOTTOM CARD)  */}
+          {/* =============================================================== */}
+          <div
+            style={{
+              backgroundColor: palette.sheetBg,
+              borderColor: palette.sheetBorder,
+            }}
+            className="w-full shrink-0 rounded-[26px] border px-5 py-3 flex items-center justify-between gap-3"
+          >
+            <button
+              type="button"
+              onClick={() => setIsLyricsOpen(true)}
+              className="flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer"
+            >
+              <span
+                style={{ color: palette.primaryText }}
+                className="font-display text-[15px] font-bold tracking-tight"
+              >
+                Lyrics
+              </span>
+              {lyricsPayload && lyricsPayload.syncedLines.length > 0 && (
+                <span
+                  style={{ color: palette.mutedText }}
+                  className="text-xs font-medium"
+                >
+                  · Synced
+                </span>
+              )}
+              {!isYouTubeFallbackActive && resolvedSourceLabel && (
+                <span
+                  style={{ color: palette.mutedText }}
+                  className="text-xs font-medium hidden sm:inline"
+                >
+                  · {resolvedSourceLabel}
+                </span>
+              )}
+            </button>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {onOpenEqualizer && (
+                <button
+                  type="button"
+                  onClick={onOpenEqualizer}
+                  aria-label="Open Sound Studio DSP"
+                  title="Sound Studio & EQ"
+                  style={{
+                    backgroundColor: isAnyDspCustomized
+                      ? palette.glacierSoftBg
+                      : isDark
+                        ? 'rgba(255, 255, 255, 0.08)'
+                        : 'rgba(9, 9, 11, 0.07)',
+                    color: isAnyDspCustomized
+                      ? palette.glacier
+                      : palette.primaryText,
+                  }}
+                  className="w-9 h-9 rounded-full flex items-center justify-center cursor-pointer transition-colors kafal-press"
+                >
+                  <Sliders className="w-4 h-4" />
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setIsLyricsOpen(true)}
+                aria-label="Expand lyrics"
+                title="Expand lyrics"
+                style={{
+                  backgroundColor: isDark
+                    ? 'rgba(255, 255, 255, 0.08)'
+                    : 'rgba(9, 9, 11, 0.07)',
+                  color: palette.primaryText,
+                }}
+                className="w-9 h-9 rounded-full flex items-center justify-center cursor-pointer transition-colors kafal-press"
+              >
+                <Maximize2 className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          {/* Quiet utility row when user wants to switch version or open album */}
+          <div className="flex items-center justify-center gap-3 text-[11.5px] font-medium px-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => onGoToAlbum(track)}
+              style={{ color: palette.secondaryText }}
+              className="hover:underline cursor-pointer truncate max-w-[55%]"
+            >
+              {displayAlbumLabel}
+            </button>
+            {onOpenVersionPicker && (
+              <>
+                <span aria-hidden="true" style={{ color: palette.mutedText }}>
+                  ·
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onOpenVersionPicker(track)}
+                  style={{ color: palette.secondaryText }}
+                  className="hover:text-[#FF3B5C] cursor-pointer whitespace-nowrap"
+                >
+                  Pick version
+                </button>
+              </>
+            )}
           </div>
 
           {/* =============================================================== */}
@@ -1896,7 +1695,7 @@ export const Dossier360Sheet: React.FC<Dossier360SheetProps> = ({
               paddingBottom:
                 'max(2.25rem, calc(env(safe-area-inset-bottom, 0px) + 1.75rem))',
             }}
-            className="flex-1 rounded-t-[30px] border-t px-4 sm:px-5 pt-3.5 flex flex-col gap-4 shadow-[0_-14px_38px_-14px_rgba(17,24,39,0.14)] dark:shadow-[0_-16px_44px_-14px_rgba(0,0,0,0.68)]"
+            className="flex-1 rounded-[28px] border px-4 sm:px-5 pt-3.5 flex flex-col gap-4"
           >
             {/* Subtle Sheet Pull Indicator */}
             <div className="flex justify-center -mt-0.5" aria-hidden="true">
@@ -2026,6 +1825,72 @@ export const Dossier360Sheet: React.FC<Dossier360SheetProps> = ({
                   </button>
                 </div>
 
+                {/* More like {song} — horizontal carousel right inside Media Player */}
+                {moreLikeTracks.length > 0 && onPlaySimilarTrack && (
+                  <div className="pt-2.5 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <p
+                        className="text-xs font-bold tracking-tight truncate"
+                        style={{ color: palette.primaryText }}
+                      >
+                        More like {track.title}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onStartArtistRadio
+                            ? onStartArtistRadio(track)
+                            : onGeneratePahadiMix(true)
+                        }
+                        className="text-[11px] font-semibold hover:underline whitespace-nowrap cursor-pointer"
+                        style={{ color: palette.copper }}
+                      >
+                        Song radio
+                      </button>
+                    </div>
+                    <div className="flex gap-2.5 overflow-x-auto no-scrollbar snap-x pb-1">
+                      {moreLikeTracks.slice(0, 8).map((sim) => (
+                        <button
+                          key={`dossier-sim-${sim.id}`}
+                          type="button"
+                          onClick={() =>
+                            onPlaySimilarTrack(sim, [track, ...moreLikeTracks])
+                          }
+                          className="w-[82px] shrink-0 snap-start text-left cursor-pointer group"
+                        >
+                          <div className="aspect-square w-full rounded-xl overflow-hidden bg-black/15">
+                            <SafeCoverImage
+                              key={sim.id}
+                              trackId={sim.id}
+                              videoId={sim.youtubeId}
+                              src={sim.thumbnailUrl}
+                              title={sim.title}
+                              artist={sim.artist}
+                              alt={sim.title}
+                              loading="lazy"
+                              variant="tile"
+                              className="w-full h-full"
+                              imgClassName="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                            />
+                          </div>
+                          <p
+                            className="text-[11px] font-semibold truncate mt-1 leading-tight"
+                            style={{ color: palette.primaryText }}
+                          >
+                            {sim.title}
+                          </p>
+                          <p
+                            className="text-[10px] truncate leading-tight"
+                            style={{ color: palette.secondaryText }}
+                          >
+                            {sim.artist}
+                          </p>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 {/* Smart Shuffle Toggle Bar (weaves 1 fresh similarArtist/mood pick after every 3 tracks) */}
                 {onToggleSmartShuffle && (
                   <button
@@ -2101,6 +1966,7 @@ export const Dossier360Sheet: React.FC<Dossier360SheetProps> = ({
                 >
                   <div className="flex items-center gap-3 min-w-0 flex-1">
                     <SafeCoverImage
+                      key={track.id}
                       trackId={track.id}
                       videoId={track.youtubeId}
                       src={track.thumbnailUrl}
@@ -2396,6 +2262,7 @@ export const Dossier360Sheet: React.FC<Dossier360SheetProps> = ({
                             className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer"
                           >
                             <SafeCoverImage
+                              key={qt.id}
                               trackId={qt.id}
                               videoId={qt.youtubeId}
                               src={qt.thumbnailUrl}
@@ -2667,7 +2534,7 @@ export const Dossier360Sheet: React.FC<Dossier360SheetProps> = ({
                               style={{ color: palette.primaryText }}
                               className="font-semibold"
                             >
-                              {track.album || track.albumTitle || parsedEntities.labelOrChannel}
+                              {displayAlbumLabel}
                             </span>
                           </button>
                         ) : (
@@ -2863,6 +2730,7 @@ export const Dossier360Sheet: React.FC<Dossier360SheetProps> = ({
                               >
                                 <div className="flex items-center gap-3 min-w-0 flex-1">
                                   <SafeCoverImage
+                                    key={at.id}
                                     trackId={at.id}
                                     videoId={at.youtubeId}
                                     src={at.thumbnailUrl}
@@ -3531,6 +3399,8 @@ export const Dossier360Sheet: React.FC<Dossier360SheetProps> = ({
         onStartTrackRadio={() =>
           onStartArtistRadio ? onStartArtistRadio(track) : onGeneratePahadiMix(true)
         }
+        moreLikeTracks={moreLikeTracks}
+        onPlaySimilarTrack={onPlaySimilarTrack}
         onGoToArtist={() => {
           if (onSelectArtist) {
             onSelectArtist(primaryArtistProfile.id);

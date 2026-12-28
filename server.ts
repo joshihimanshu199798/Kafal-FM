@@ -612,6 +612,154 @@ async function startServer() {
     res.json({ results });
   });
 
+  // Fast Server-Side JioSaavn Search Proxy (uses official api.php + song.generateAuthToken -> CORS-enabled aac.saavncdn.com)
+  app.get('/api/jiosaavn-search', async (req, res) => {
+    const rawQ = String(req.query.query || req.query.q || '').trim().slice(0, 180);
+    const limit = Math.min(12, Math.max(1, Number(req.query.limit) || 8));
+    if (!rawQ) {
+      res.json({ data: { results: [] } });
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5500);
+    try {
+      const searchUrl =
+        `https://www.jiosaavn.com/api.php?__call=search.getResults` +
+        `&q=${encodeURIComponent(rawQ)}&_format=json&_marker=0&api_version=4&ctx=web6dot0&n=${limit}`;
+      const upstream = await fetch(searchUrl, {
+        signal: controller.signal,
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+          Accept: 'application/json, text/plain, */*',
+        },
+      });
+      if (!upstream.ok) {
+        res.json({ data: { results: [] } });
+        return;
+      }
+
+      const json = (await upstream.json()) as {
+        results?: Array<{
+          id?: string;
+          title?: string;
+          subtitle?: string;
+          image?: string;
+          language?: string;
+          year?: string;
+          more_info?: {
+            music?: string;
+            album?: string;
+            duration?: string | number;
+            encrypted_media_url?: string;
+            '320kbps'?: string;
+            artistMap?: {
+              primary_artists?: Array<{ name?: string }>;
+            };
+          };
+        }>;
+      };
+
+      const rows = Array.isArray(json?.results) ? json.results.slice(0, limit) : [];
+
+      const enriched = await Promise.all(
+        rows.map(async (item) => {
+          const enc = item.more_info?.encrypted_media_url?.trim();
+          if (!enc) return null;
+
+          let basePath = '';
+          try {
+            const authResp = await fetch(
+              `https://www.jiosaavn.com/api.php?__call=song.generateAuthToken` +
+                `&url=${encodeURIComponent(enc)}&bitrate=320&api_version=4&_format=json&ctx=web6dot0&_marker=0`,
+              {
+                signal: controller.signal,
+                headers: {
+                  'User-Agent':
+                    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+                  Accept: 'application/json',
+                },
+              }
+            );
+            if (!authResp.ok) return null;
+            const authJson = (await authResp.json()) as { auth_url?: string };
+            const rawAuthUrl = String(authJson?.auth_url || '').trim();
+            if (!rawAuthUrl) return null;
+            basePath = rawAuthUrl
+              .split('?')[0]
+              .replace(/^http:\/\//i, 'https://')
+              .replace(/\/\/web\.saavncdn\.com\//i, '//aac.saavncdn.com/');
+          } catch {
+            return null;
+          }
+
+          if (!basePath || !basePath.includes('aac.saavncdn.com')) return null;
+
+          const makeQualityUrl = (kbps: string) =>
+            basePath.replace(/_(?:12|48|96|160|320)\.mp4$/i, `_${kbps}.mp4`);
+
+          const rawImg = String(item.image || '')
+            .replace(/^http:\/\//i, 'https://')
+            .trim();
+          const img500 = rawImg.replace(/-(?:50x50|150x150)\./i, '-500x500.');
+          const img150 = rawImg.replace(/-(?:50x50|500x500)\./i, '-150x150.');
+
+          const primaryArtistsArr = Array.isArray(item.more_info?.artistMap?.primary_artists)
+            ? item.more_info!.artistMap!.primary_artists!.map((a) => ({
+                name: String(a?.name || '').trim(),
+              })).filter((a) => Boolean(a.name))
+            : [];
+
+          const fallbackArtist = String(
+            item.more_info?.music ||
+              String(item.subtitle || '').split(' - ')[0] ||
+              ''
+          ).trim();
+
+          return {
+            id: String(item.id || ''),
+            name: String(item.title || ''),
+            title: String(item.title || ''),
+            duration: Number(item.more_info?.duration || 0) || 0,
+            language: String(item.language || ''),
+            year: String(item.year || ''),
+            album: item.more_info?.album ? { name: String(item.more_info.album) } : undefined,
+            primaryArtists:
+              primaryArtistsArr.length > 0
+                ? primaryArtistsArr.map((a) => a.name).join(', ')
+                : fallbackArtist,
+            artists: {
+              primary:
+                primaryArtistsArr.length > 0
+                  ? primaryArtistsArr
+                  : fallbackArtist
+                    ? [{ name: fallbackArtist }]
+                    : [],
+            },
+            image: rawImg
+              ? [
+                  { quality: '150x150', url: img150 },
+                  { quality: '500x500', url: img500 },
+                ]
+              : [],
+            downloadUrl: [
+              { quality: '96kbps', url: makeQualityUrl('96') },
+              { quality: '160kbps', url: makeQualityUrl('160') },
+              { quality: '320kbps', url: makeQualityUrl('320') },
+            ],
+          };
+        })
+      );
+
+      res.json({ data: { results: enriched.filter(Boolean) } });
+    } catch {
+      res.json({ data: { results: [] } });
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
   // Same-origin YouTube Autocomplete Suggestions Proxy (replaces unsafe cross-origin JSONP <script> tags)
   app.get('/api/yt-suggest', async (req, res) => {
     const rawQ = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 120) : '';
@@ -650,6 +798,307 @@ async function startServer() {
       res.json({ suggestions });
     } catch {
       res.json({ suggestions: [] });
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // Free Recommendation Enrichment Proxies (7-day server cache, CORS-safe, zero keys)
+  // - Deezer public API (no key): related artists & artist top tracks
+  // - iTunes Search/Lookup API (no key): album full track lists
+  // ---------------------------------------------------------------------------
+  const RECO_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+  const recoEnrichCache = new Map<string, { timestamp: number; payload: unknown }>();
+
+  const readRecoCache = (key: string): unknown | null => {
+    const entry = recoEnrichCache.get(key);
+    if (!entry) return null;
+    if (Date.now() - entry.timestamp > RECO_CACHE_TTL_MS) {
+      recoEnrichCache.delete(key);
+      return null;
+    }
+    return entry.payload;
+  };
+
+  const writeRecoCache = (key: string, payload: unknown): void => {
+    if (recoEnrichCache.size > 800) {
+      const oldest = recoEnrichCache.keys().next().value;
+      if (oldest) recoEnrichCache.delete(oldest);
+    }
+    recoEnrichCache.set(key, { timestamp: Date.now(), payload });
+  };
+
+  const sanitizeQueryParam = (val: unknown, maxLen = 120): string =>
+    String(val ?? '')
+      .replace(/[\u0000-\u001F\u007F]/g, '')
+      .trim()
+      .slice(0, maxLen);
+
+  app.get('/api/reco/deezer-artist', async (req, res) => {
+    const name = sanitizeQueryParam(req.query.name, 100);
+    if (!name || name.length < 2) {
+      res.json({ artist: null, relatedArtists: [], topTracks: [] });
+      return;
+    }
+    const cacheKey = `dz-art:${name.toLowerCase()}`;
+    const cached = readRecoCache(cacheKey);
+    if (cached) {
+      res.json(cached);
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 7000);
+    try {
+      const searchUrl = `https://api.deezer.com/search/artist?q=${encodeURIComponent(
+        name
+      )}&limit=3`;
+      const sRes = await fetch(searchUrl, {
+        signal: controller.signal,
+        headers: { 'User-Agent': 'KafalFM/2.6 (Recommendation-Enrich)' },
+      });
+      if (!sRes.ok) {
+        res.json({ artist: null, relatedArtists: [], topTracks: [], transientError: true });
+        return;
+      }
+      const sJson = (await sRes.json()) as {
+        data?: Array<{
+          id?: number;
+          name?: string;
+          picture_medium?: string;
+          picture_big?: string;
+          nb_fan?: number;
+        }>;
+      };
+      const first = Array.isArray(sJson?.data) ? sJson.data[0] : null;
+      if (!first?.id) {
+        const empty = { artist: null, relatedArtists: [], topTracks: [] };
+        writeRecoCache(cacheKey, empty);
+        res.json(empty);
+        return;
+      }
+
+      const artistId = Math.floor(Number(first.id));
+      const [relRes, topRes] = await Promise.allSettled([
+        fetch(`https://api.deezer.com/artist/${artistId}/related?limit=12`, {
+          signal: controller.signal,
+          headers: { 'User-Agent': 'KafalFM/2.6 (Recommendation-Enrich)' },
+        }),
+        fetch(`https://api.deezer.com/artist/${artistId}/top?limit=10`, {
+          signal: controller.signal,
+          headers: { 'User-Agent': 'KafalFM/2.6 (Recommendation-Enrich)' },
+        }),
+      ]);
+
+      let relatedArtists: Array<{ name: string; imageUrl?: string; fans?: number }> = [];
+      if (relRes.status === 'fulfilled' && relRes.value.ok) {
+        const rJson = (await relRes.value.json()) as {
+          data?: Array<{ name?: string; picture_medium?: string; nb_fan?: number }>;
+        };
+        relatedArtists = (rJson?.data || [])
+          .filter((a) => typeof a?.name === 'string' && a.name.trim().length > 0)
+          .slice(0, 12)
+          .map((a) => ({
+            name: String(a.name).trim(),
+            imageUrl: typeof a.picture_medium === 'string' ? a.picture_medium : undefined,
+            fans: typeof a.nb_fan === 'number' ? a.nb_fan : undefined,
+          }));
+      }
+
+      let topTracks: Array<{
+        title: string;
+        artist: string;
+        albumTitle?: string;
+        durationSeconds?: number;
+        coverUrl?: string;
+      }> = [];
+      if (topRes.status === 'fulfilled' && topRes.value.ok) {
+        const tJson = (await topRes.value.json()) as {
+          data?: Array<{
+            title?: string;
+            duration?: number;
+            artist?: { name?: string };
+            album?: { title?: string; cover_medium?: string; cover_big?: string };
+          }>;
+        };
+        topTracks = (tJson?.data || [])
+          .filter((t) => typeof t?.title === 'string' && t.title.trim().length > 0)
+          .slice(0, 10)
+          .map((t) => ({
+            title: String(t.title).trim(),
+            artist: String(t.artist?.name || first.name || name).trim(),
+            albumTitle: typeof t.album?.title === 'string' ? t.album.title : undefined,
+            durationSeconds:
+              typeof t.duration === 'number' && t.duration > 0 ? t.duration : undefined,
+            coverUrl:
+              typeof t.album?.cover_big === 'string'
+                ? t.album.cover_big
+                : typeof t.album?.cover_medium === 'string'
+                  ? t.album.cover_medium
+                  : undefined,
+          }));
+      }
+
+      const payload = {
+        artist: {
+          id: artistId,
+          name: String(first.name || name).trim(),
+          imageUrl: first.picture_big || first.picture_medium || undefined,
+          fans: typeof first.nb_fan === 'number' ? first.nb_fan : undefined,
+        },
+        relatedArtists,
+        topTracks,
+      };
+      writeRecoCache(cacheKey, payload);
+      res.json(payload);
+    } catch {
+      res.json({ artist: null, relatedArtists: [], topTracks: [], transientError: true });
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
+  app.get('/api/reco/itunes-album', async (req, res) => {
+    const collectionIdRaw = sanitizeQueryParam(req.query.collectionId, 32);
+    const collectionId = /^\d+$/.test(collectionIdRaw) ? collectionIdRaw : '';
+    const title = sanitizeQueryParam(req.query.title, 120);
+    const artist = sanitizeQueryParam(req.query.artist, 100);
+    if (!collectionId && !title) {
+      res.json({ album: null, tracks: [] });
+      return;
+    }
+    const cacheKey = collectionId
+      ? `it-alb-id:${collectionId}`
+      : `it-alb:${artist.toLowerCase()}:${title.toLowerCase()}`;
+    const cached = readRecoCache(cacheKey);
+    if (cached) {
+      res.json(cached);
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 7000);
+    try {
+      let resolvedId = collectionId;
+      let albumMeta: {
+        collectionId?: number;
+        collectionName?: string;
+        artistName?: string;
+        releaseDate?: string;
+        artworkUrl100?: string;
+        primaryGenreName?: string;
+      } | null = null;
+
+      if (!resolvedId) {
+        const searchTerm = `${title} ${artist}`.trim();
+        const sUrl = `https://itunes.apple.com/search?entity=album&country=IN&limit=5&term=${encodeURIComponent(
+          searchTerm
+        )}`;
+        const sRes = await fetch(sUrl, {
+          signal: controller.signal,
+          headers: { 'User-Agent': 'KafalFM/2.6 (Album-Lookup)' },
+        });
+        if (sRes.ok) {
+          const sJson = (await sRes.json()) as {
+            results?: Array<{
+              collectionId?: number;
+              collectionName?: string;
+              artistName?: string;
+              releaseDate?: string;
+              artworkUrl100?: string;
+              primaryGenreName?: string;
+            }>;
+          };
+          const normTitle = title.toLowerCase();
+          const normArtist = artist.toLowerCase();
+          const candidates = Array.isArray(sJson?.results) ? sJson.results : [];
+          const exact =
+            candidates.find(
+              (c) =>
+                c.collectionName?.toLowerCase() === normTitle &&
+                (!normArtist || c.artistName?.toLowerCase().includes(normArtist))
+            ) ||
+            candidates.find((c) =>
+              c.collectionName?.toLowerCase().includes(normTitle)
+            ) ||
+            candidates[0];
+          if (exact?.collectionId) {
+            resolvedId = String(exact.collectionId);
+            albumMeta = exact;
+          }
+        }
+      }
+
+      if (!resolvedId) {
+        const empty = { album: null, tracks: [] };
+        writeRecoCache(cacheKey, empty);
+        res.json(empty);
+        return;
+      }
+
+      const lUrl = `https://itunes.apple.com/lookup?id=${encodeURIComponent(
+        resolvedId
+      )}&entity=song&country=IN&limit=60`;
+      const lRes = await fetch(lUrl, {
+        signal: controller.signal,
+        headers: { 'User-Agent': 'KafalFM/2.6 (Album-Lookup)' },
+      });
+      if (!lRes.ok) {
+        res.json({ album: null, tracks: [], transientError: true });
+        return;
+      }
+      const lJson = (await lRes.json()) as {
+        results?: Array<{
+          wrapperType?: string;
+          collectionId?: number;
+          collectionName?: string;
+          artistName?: string;
+          trackName?: string;
+          trackNumber?: number;
+          trackTimeMillis?: number;
+          releaseDate?: string;
+          artworkUrl100?: string;
+          primaryGenreName?: string;
+        }>;
+      };
+      const rows = Array.isArray(lJson?.results) ? lJson.results : [];
+      const colRow = rows.find((r) => r.wrapperType === 'collection') || albumMeta;
+      const trackRows = rows
+        .filter((r) => r.wrapperType === 'track' && typeof r.trackName === 'string')
+        .map((r, idx) => ({
+          title: String(r.trackName).trim(),
+          artist: String(r.artistName || colRow?.artistName || artist).trim(),
+          trackNumber: typeof r.trackNumber === 'number' ? r.trackNumber : idx + 1,
+          durationSeconds:
+            typeof r.trackTimeMillis === 'number' && r.trackTimeMillis > 0
+              ? Math.round(r.trackTimeMillis / 1000)
+              : undefined,
+        }));
+
+      const rawArt = colRow?.artworkUrl100 || '';
+      const coverUrl = rawArt ? rawArt.replace(/100x100bb/i, '600x600bb') : undefined;
+      const year = colRow?.releaseDate
+        ? Number(String(colRow.releaseDate).slice(0, 4)) || undefined
+        : undefined;
+
+      const payload = {
+        album: colRow
+          ? {
+              collectionId: String(resolvedId),
+              title: String(colRow.collectionName || title).trim(),
+              artist: String(colRow.artistName || artist).trim(),
+              releaseYear: year,
+              genre: colRow.primaryGenreName || undefined,
+              coverUrl,
+            }
+          : null,
+        tracks: trackRows,
+      };
+      writeRecoCache(cacheKey, payload);
+      res.json(payload);
+    } catch {
+      res.json({ album: null, tracks: [], transientError: true });
     } finally {
       clearTimeout(timer);
     }
@@ -708,13 +1157,32 @@ async function startServer() {
   });
 
   // Cached iTunes Search/Lookup Proxies & Multi-Source High-Res Square Artwork Resolver
+  interface ArtworkCandidateResult {
+    url: string;
+    title: string;
+    artist: string;
+    album: string;
+    source: string;
+    score: number;
+  }
+  interface RejectedArtworkLog {
+    source: string;
+    albumTitle: string;
+    artist: string;
+    candidateAlbum: string;
+    candidateArtist: string;
+    candidateUrl?: string;
+    titleSimilarity: number;
+    artistSimilarity: number;
+    reason: string;
+  }
   const artworkSearchCache = new Map<
     string,
-    { timestamp: number; candidates: Array<{ url: string; title: string; artist: string; album: string; source: string; score: number }> }
+    { timestamp: number; candidates: ArtworkCandidateResult[]; rejected?: RejectedArtworkLog[] }
   >();
   const artworkSearchInFlight = new Map<
     string,
-    Promise<Array<{ url: string; title: string; artist: string; album: string; source: string; score: number }>>
+    Promise<{ candidates: ArtworkCandidateResult[]; rejected: RejectedArtworkLog[] }>
   >();
   const itunesProxyCache = new Map<
     string,
@@ -748,6 +1216,77 @@ async function startServer() {
       if (tokB.has(w)) hits += 1;
     }
     return hits / Math.max(tokA.length, tokB.size);
+  };
+
+  const normalizeStrictAlbumText = (raw: string): string =>
+    String(raw || '')
+      .normalize('NFKC')
+      .toLowerCase()
+      .replace(/\([^)]*\)|\[[^\]]*\]/g, ' ')
+      .replace(/\s*-\s*(single|ep|deluxe|edition|explicit)\s*$/gi, ' ')
+      .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const strictDiceBigramSim = (a: string, b: string): number => {
+    if (!a || !b) return 0;
+    if (a === b) return 1;
+    const build = (s: string) => {
+      const padded = ` ${s} `;
+      const arr: string[] = [];
+      for (let i = 0; i < padded.length - 1; i += 1) {
+        arr.push(padded.slice(i, i + 2));
+      }
+      return arr;
+    };
+    const bgA = build(a);
+    const bgB = build(b);
+    if (bgA.length === 0 || bgB.length === 0) return 0;
+    const counts = new Map<string, number>();
+    for (const g of bgB) counts.set(g, (counts.get(g) || 0) + 1);
+    let hits = 0;
+    for (const g of bgA) {
+      const c = counts.get(g) || 0;
+      if (c > 0) {
+        hits += 1;
+        counts.set(g, c - 1);
+      }
+    }
+    return (2 * hits) / (bgA.length + bgB.length);
+  };
+
+  const computeStrictAlbumSim = (a: string, b: string): number => {
+    const na = normalizeStrictAlbumText(a);
+    const nb = normalizeStrictAlbumText(b);
+    if (!na || !nb) return 0;
+    if (na === nb) return 1;
+    const tokA = new Set(na.split(' ').filter(Boolean));
+    const tokB = new Set(nb.split(' ').filter(Boolean));
+    if (tokA.size === 0 || tokB.size === 0) return 0;
+    let inter = 0;
+    for (const t of tokA) if (tokB.has(t)) inter += 1;
+    const union = tokA.size + tokB.size - inter;
+    const jaccard = union > 0 ? inter / union : 0;
+    const dice = strictDiceBigramSim(na, nb);
+    return Number((jaccard * 0.55 + dice * 0.45).toFixed(4));
+  };
+
+  const computeStrictAlbumArtistSim = (expected: string, candidate: string): number => {
+    const whole = computeStrictAlbumSim(expected, candidate);
+    if (whole >= 0.8) return whole;
+    const splitParts = (s: string) =>
+      String(s || '')
+        .split(/\s*(?:,|&|feat\.?|ft\.?|with|\/|\+)\s*/i)
+        .map((p) => p.trim())
+        .filter(Boolean);
+    let best = whole;
+    for (const ep of splitParts(expected)) {
+      for (const cp of splitParts(candidate)) {
+        const s = computeStrictAlbumSim(ep, cp);
+        if (s > best) best = s;
+      }
+    }
+    return best;
   };
 
   const isBannerOrCompilationAlbum = (
@@ -836,7 +1375,7 @@ async function startServer() {
     const cleanArtist = genericArtist ? '' : artist;
     const searchTerm = `${title} ${cleanArtist}`.trim();
     if (!searchTerm) {
-      res.json({ candidates: [] });
+      res.json({ candidates: [], rejected: [] });
       return;
     }
 
@@ -851,24 +1390,18 @@ async function startServer() {
             ) >= 0.7)
       );
 
-    const cacheKey = `${kind}|${title.toLowerCase()}|${cleanArtist.toLowerCase()}`;
+    const cacheKey = `v3:${kind}|${title.toLowerCase()}|${cleanArtist.toLowerCase()}`;
     const cached = artworkSearchCache.get(cacheKey);
     if (cached && Date.now() - cached.timestamp < ARTWORK_CACHE_TTL_MS) {
-      res.json({ candidates: cached.candidates });
+      res.json({ candidates: cached.candidates, rejected: cached.rejected || [] });
       return;
     }
 
     let pending = artworkSearchInFlight.get(cacheKey);
     if (!pending) {
       pending = (async () => {
-        const collected: Array<{
-          url: string;
-          title: string;
-          artist: string;
-          album: string;
-          source: string;
-          score: number;
-        }> = [];
+        const collected: ArtworkCandidateResult[] = [];
+        const rejected: RejectedArtworkLog[] = [];
 
         const scoreAndPush = (params: {
           rawUrl?: string;
@@ -881,6 +1414,87 @@ async function startServer() {
         }) => {
           const url = upgradeServerSquareUrl(params.rawUrl);
           if (!url || !/^https:\/\//i.test(url)) return;
+
+          if (isAlbumKind) {
+            const candidateAlbumName = String(params.albumName || params.itemTitle || '').trim();
+            const candidateArtistName = String(params.itemArtist || '').trim();
+            const titleSim = computeStrictAlbumSim(title, candidateAlbumName);
+            const artistSim = cleanArtist
+              ? computeStrictAlbumArtistSim(cleanArtist, candidateArtistName)
+              : 0;
+
+            if (!title || !cleanArtist || titleSim < 0.8 || artistSim < 0.8) {
+              const reason = !cleanArtist
+                ? 'missing artist for strict album match'
+                : titleSim < 0.8 && artistSim < 0.8
+                  ? 'album title and artist below 0.8 similarity'
+                  : titleSim < 0.8
+                    ? 'album title below 0.8 similarity'
+                    : 'artist below 0.8 similarity';
+              rejected.push({
+                source: params.source,
+                albumTitle: title,
+                artist: cleanArtist || artist,
+                candidateAlbum: candidateAlbumName,
+                candidateArtist: candidateArtistName,
+                candidateUrl: url,
+                titleSimilarity: titleSim,
+                artistSimilarity: artistSim,
+                reason,
+              });
+              console.warn(
+                `[RejectedAlbumCover] source=${params.source} album=${JSON.stringify(
+                  title
+                )} artist=${JSON.stringify(cleanArtist || artist)} candidateAlbum=${JSON.stringify(
+                  candidateAlbumName
+                )} candidateArtist=${JSON.stringify(
+                  candidateArtistName
+                )} titleSim=${titleSim.toFixed(2)} artistSim=${artistSim.toFixed(2)} reason=${reason}`
+              );
+              return;
+            }
+
+            if (
+              isBannerOrCompilationAlbum(
+                params.albumName,
+                params.itemArtist,
+                title
+              )
+            ) {
+              rejected.push({
+                source: params.source,
+                albumTitle: title,
+                artist: cleanArtist,
+                candidateAlbum: candidateAlbumName,
+                candidateArtist: candidateArtistName,
+                candidateUrl: url,
+                titleSimilarity: titleSim,
+                artistSimilarity: artistSim,
+                reason: 'compilation or banner release',
+              });
+              console.warn(
+                `[RejectedAlbumCover] source=${params.source} album=${JSON.stringify(
+                  title
+                )} artist=${JSON.stringify(cleanArtist)} candidateAlbum=${JSON.stringify(
+                  candidateAlbumName
+                )} candidateArtist=${JSON.stringify(
+                  candidateArtistName
+                )} reason=compilation_or_banner`
+              );
+              return;
+            }
+
+            collected.push({
+              url,
+              title: String(params.itemTitle || candidateAlbumName || title),
+              artist: String(candidateArtistName || cleanArtist),
+              album: candidateAlbumName,
+              source: params.source,
+              score: titleSim * 0.52 + artistSim * 0.48 + (params.bonus || 0),
+            });
+            return;
+          }
+
           if (
             isBannerOrCompilationAlbum(
               params.albumName,
@@ -891,9 +1505,7 @@ async function startServer() {
             return;
           }
 
-          const targetTitle = isAlbumKind
-            ? params.albumName || params.itemTitle || ''
-            : params.itemTitle || params.albumName || '';
+          const targetTitle = params.itemTitle || params.albumName || '';
           const titleScore =
             title && !isArtistNamedMix && !params.isArtistPortrait
               ? Math.max(
@@ -905,21 +1517,26 @@ async function startServer() {
             ? artworkTokenOverlap(cleanArtist, params.itemArtist || '')
             : 0.6;
 
-          if (title && !isArtistNamedMix && !params.isArtistPortrait && titleScore < (isMixOrArtist ? 0.3 : 0.4)) {
+          const minTitleScore = isMixOrArtist ? 0.35 : 0.65;
+          const minArtistScore = isMixOrArtist ? 0.42 : 0.56;
+          if (title && !isArtistNamedMix && !params.isArtistPortrait && titleScore < minTitleScore) {
             return;
           }
-          if (cleanArtist && artistScore < 0.34) return;
+          if (cleanArtist && artistScore < minArtistScore) return;
 
-          let combined = titleScore * 0.55 + artistScore * 0.45 + (params.bonus || 0);
+          const noisePattern = /\b(remix|lofi|lo-fi|slowed|reverb|karaoke|instrumental|8d|mashup|cover|nightcore|sped up|ramleela|ramlila|abhinandan|status|reaction)\b/i;
+          const candidateMeta = `${params.itemTitle || ''} ${params.albumName || ''}`;
+          const queryMeta = `${title} ${cleanArtist}`;
+          if (!isMixOrArtist && noisePattern.test(candidateMeta) && !noisePattern.test(queryMeta)) {
+            return;
+          }
+
+          let combined = titleScore * 0.58 + artistScore * 0.42 + (params.bonus || 0);
+          if (titleScore >= 0.95 && (!cleanArtist || artistScore >= 0.85)) {
+            combined += 0.25;
+          }
           if (/\s-\s*(single|ep)$/i.test(params.albumName || '')) {
             combined += 0.12;
-          }
-          if (
-            /\b(remix|lofi|slowed|reverb|karaoke|instrumental|8d|mashup|cover)\b/i.test(
-              `${params.itemTitle || ''} ${params.albumName || ''}`
-            )
-          ) {
-            combined -= 0.28;
           }
           collected.push({
             url,
@@ -965,9 +1582,13 @@ async function startServer() {
         const itunesUrl = `https://itunes.apple.com/search?term=${encodeURIComponent(
           effectiveSearchTerm
         )}&media=music&entity=${isAlbumKind || isArtistNamedMix ? 'album' : 'song'}&country=IN&limit=12`;
-        const saavnUrl = `https://jiosaavn-api-privatecvc2.vercel.app/search/songs?query=${encodeURIComponent(
-          effectiveSearchTerm
-        )}&limit=10`;
+        const saavnUrl = isAlbumKind
+          ? `https://jiosaavn-api-privatecvc2.vercel.app/search/albums?query=${encodeURIComponent(
+              effectiveSearchTerm
+            )}&limit=10`
+          : `https://jiosaavn-api-privatecvc2.vercel.app/search/songs?query=${encodeURIComponent(
+              effectiveSearchTerm
+            )}&limit=10`;
 
         const [dzRes, dzArtistRes, itRes, svRes] = await Promise.allSettled([
           runWithTimeout<{
@@ -1004,6 +1625,7 @@ async function startServer() {
                     name?: string;
                     title?: string;
                     primaryArtists?: string;
+                    artist?: string;
                     artists?: { primary?: Array<{ name?: string }> };
                     album?: { name?: string };
                     image?: Array<{ quality?: string; url?: string; link?: string }> | string;
@@ -1013,6 +1635,7 @@ async function startServer() {
                   name?: string;
                   title?: string;
                   primaryArtists?: string;
+                  artist?: string;
                   artists?: { primary?: Array<{ name?: string }> };
                   album?: { name?: string };
                   image?: Array<{ quality?: string; url?: string; link?: string }> | string;
@@ -1021,6 +1644,7 @@ async function startServer() {
               name?: string;
               title?: string;
               primaryArtists?: string;
+              artist?: string;
               artists?: { primary?: Array<{ name?: string }> };
               album?: { name?: string };
               image?: Array<{ quality?: string; url?: string; link?: string }> | string;
@@ -1059,7 +1683,7 @@ async function startServer() {
               itemArtist: item.artist?.name,
               albumName: isAlbumKind ? item.title : item.album?.title,
               source: 'deezer',
-              bonus: 0.08, // Crisp 1000x1000 official square art
+              bonus: 0.08,
             });
           }
         }
@@ -1068,7 +1692,7 @@ async function startServer() {
           for (const item of itRes.value.results) {
             scoreAndPush({
               rawUrl: item.artworkUrl100 || item.artworkUrl60,
-              itemTitle: item.trackName,
+              itemTitle: item.trackName || item.collectionName,
               itemArtist: item.artistName,
               albumName: item.collectionName,
               source: 'itunes',
@@ -1099,14 +1723,37 @@ async function startServer() {
                 ) || item.image[item.image.length - 1];
               imgUrl = hi?.url || hi?.link || '';
             }
+            const extractArtistField = (val: unknown): string => {
+              if (!val) return '';
+              if (typeof val === 'string') return val;
+              if (Array.isArray(val)) {
+                return val
+                  .map((entry) =>
+                    typeof entry === 'string'
+                      ? entry
+                      : entry && typeof entry === 'object'
+                        ? String((entry as { name?: string }).name || '')
+                        : ''
+                  )
+                  .filter(Boolean)
+                  .join(', ');
+              }
+              if (typeof val === 'object') {
+                const obj = val as { name?: string; primary?: unknown };
+                if (obj.name) return String(obj.name);
+                if (obj.primary) return extractArtistField(obj.primary);
+              }
+              return '';
+            };
             const artistStr =
-              item.primaryArtists ||
-              (item.artists?.primary || []).map((a) => a.name || '').join(', ');
+              extractArtistField(item.artists?.primary) ||
+              extractArtistField(item.primaryArtists) ||
+              extractArtistField(item.artist);
             scoreAndPush({
               rawUrl: imgUrl,
               itemTitle: item.name || item.title,
               itemArtist: artistStr,
-              albumName: item.album?.name,
+              albumName: isAlbumKind ? item.name || item.title : item.album?.name,
               source: 'jiosaavn',
               bonus: 0.04,
             });
@@ -1114,7 +1761,7 @@ async function startServer() {
         }
 
         collected.sort((a, b) => b.score - a.score);
-        const deduped: typeof collected = [];
+        const deduped: ArtworkCandidateResult[] = [];
         const seenUrls = new Set<string>();
         for (const c of collected) {
           const norm = c.url.split('?')[0].toLowerCase();
@@ -1128,21 +1775,23 @@ async function startServer() {
           const oldest = artworkSearchCache.keys().next().value;
           if (oldest) artworkSearchCache.delete(oldest);
         }
+        // Cache ONLY verified matches
         if (deduped.length > 0) {
           artworkSearchCache.set(cacheKey, {
             timestamp: Date.now(),
             candidates: deduped,
+            rejected: rejected.slice(0, 12),
           });
         }
-        return deduped;
+        return { candidates: deduped, rejected };
       })().finally(() => {
         artworkSearchInFlight.delete(cacheKey);
       });
       artworkSearchInFlight.set(cacheKey, pending);
     }
 
-    const candidates = await pending;
-    res.json({ candidates });
+    const result = await pending;
+    res.json({ candidates: result.candidates, rejected: result.rejected });
   });
 
   // Backup iTunes Song/Artist Search & Lookup Proxies (with 12h TTL memory cache to prevent rate limits)
@@ -1705,7 +2354,7 @@ async function startServer() {
       : seedArtist
         ? [
             {
-              languageId: effectiveLanguages[0],
+              languageId: '',
               query: `"${seedArtist}" (${labelHint} OR "official audio") ${targetYear} -jukebox -mashup -nonstop -shorts -status -subscribe`,
             },
           ]
@@ -3178,13 +3827,19 @@ Return ONLY a valid JSON object (no markdown commentary outside the JSON) matchi
       }
     }
 
+    const isCreditsDepleted = /402|prepayment credits|credits are depleted|billing/i.test(
+      lastErrorMessage
+    );
+    const isQuotaExceeded =
+      lastErrorMessage.includes('429') ||
+      lastErrorMessage.includes('RESOURCE_EXHAUSTED');
+
     res.status(200).json({
       enriched: false,
-      quotaExceeded:
-        lastErrorMessage.includes('429') ||
-        lastErrorMessage.includes('RESOURCE_EXHAUSTED'),
-      error:
-        'Gemini API quota reached. Using built-in 360° Pahadi encyclopedia data. You can select a billing-enabled API key in Settings > Secrets for higher limits.',
+      quotaExceeded: isQuotaExceeded,
+      error: isCreditsDepleted
+        ? 'AI Studio prepayment credits are depleted. Add funds in AI Studio Billing or update your key in Settings > Secrets. Showing built-in 360° Pahadi encyclopedia data.'
+        : 'Gemini API quota reached. Using built-in 360° Pahadi encyclopedia data. You can select a billing-enabled API key in Settings > Secrets for higher limits.',
       dossier: null,
       sources: [],
     });
@@ -3347,6 +4002,7 @@ ${JSON.stringify(compactCatalog)}`;
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err || 'Gemini API error');
+      const isCreditsDepleted = /402|prepayment credits|credits are depleted|billing/i.test(msg);
       const isAuthErr =
         msg.includes('PERMISSION_DENIED') ||
         msg.includes('API_KEY_INVALID') ||
@@ -3354,13 +4010,21 @@ ${JSON.stringify(compactCatalog)}`;
         msg.includes('400');
       const isQuotaErr = msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED');
 
-      res.status(isAuthErr ? 403 : isQuotaErr ? 429 : 502).json({
-        code: isAuthErr ? 'AUTH_ERROR' : isQuotaErr ? 'QUOTA_ERROR' : 'UPSTREAM_ERROR',
-        error: isAuthErr
-          ? 'Gemini API authentication failed. Please check or update your API key in Settings > Secrets.'
-          : isQuotaErr
-          ? 'Gemini API quota exceeded. Please try again shortly or check your billing-enabled API key in Settings > Secrets.'
-          : 'Unable to generate AI mood playlist right now. Please try again shortly.',
+      res.status(isCreditsDepleted ? 402 : isAuthErr ? 403 : isQuotaErr ? 429 : 502).json({
+        code: isCreditsDepleted
+          ? 'BILLING_ERROR'
+          : isAuthErr
+            ? 'AUTH_ERROR'
+            : isQuotaErr
+              ? 'QUOTA_ERROR'
+              : 'UPSTREAM_ERROR',
+        error: isCreditsDepleted
+          ? 'AI Studio prepayment credits are depleted. Add funds in AI Studio Billing (aistudio.google.com/billing) or update your key in Settings > Secrets.'
+          : isAuthErr
+            ? 'Gemini API authentication failed. Please check or update your API key in Settings > Secrets.'
+            : isQuotaErr
+              ? 'Gemini API quota exceeded. Please try again shortly or check your billing-enabled API key in Settings > Secrets.'
+              : 'Unable to generate AI mood playlist right now. Please try again shortly.',
       });
     }
   });
@@ -3372,6 +4036,227 @@ ${JSON.stringify(compactCatalog)}`;
     res.setHeader('Pragma', 'no-cache');
     res.setHeader('Expires', '0');
     next();
+  });
+
+  // -----------------------------------------------------------------------
+  // AI MUSIC CURATOR (Gemini Interactions API — gemini-helium)
+  // Analyzes liked, listened, and searched signals and curates strictly
+  // from real catalog candidate IDs (zero hallucinated tracks, zero overlap).
+  // -----------------------------------------------------------------------
+  app.post('/api/ai/curate', async (req, res) => {
+    const ai = getGenAIClient();
+    if (!ai) {
+      res.status(503).json({
+        error: 'Gemini API key is not configured on the server. Add GEMINI_API_KEY in Settings > Secrets to enable AI curation.',
+      });
+      return;
+    }
+
+    try {
+      const body = (req.body || {}) as {
+        likedSongs?: Array<{ title?: string; artist?: string; genre?: string; language?: string }>;
+        recentListens?: Array<{ title?: string; artist?: string; genre?: string; language?: string }>;
+        searchQueries?: string[];
+        activeLanguages?: string[];
+        candidates?: Array<{ id: string; title: string; artist: string; genre?: string; language?: string }>;
+      };
+
+      const candidates = Array.isArray(body.candidates)
+        ? body.candidates
+            .filter((c) => c && typeof c.id === 'string' && typeof c.title === 'string')
+            .slice(0, 90)
+        : [];
+
+      if (candidates.length < 4) {
+        res.status(400).json({
+          error: 'Not enough catalog tracks available for AI curation.',
+        });
+        return;
+      }
+
+      const validIds = new Set(candidates.map((c) => c.id));
+      const liked = (body.likedSongs || []).slice(0, 15);
+      const listens = (body.recentListens || []).slice(0, 15);
+      const searches = (body.searchQueries || []).filter((s) => typeof s === 'string' && s.trim()).slice(0, 12);
+      const languages = (body.activeLanguages || []).filter((l) => typeof l === 'string' && l.trim()).slice(0, 6);
+
+      const promptLines = [
+        `Active languages: ${languages.join(', ') || 'All'}.`,
+        liked.length > 0
+          ? `Liked songs:\n${liked.map((s) => `- ${s.title} by ${s.artist} (${s.genre || 'Music'}, ${s.language || ''})`).join('\n')}`
+          : 'Liked songs: (none yet)',
+        listens.length > 0
+          ? `Recently listened:\n${listens.map((s) => `- ${s.title} by ${s.artist} (${s.genre || 'Music'}, ${s.language || ''})`).join('\n')}`
+          : 'Recently listened: (none yet)',
+        searches.length > 0
+          ? `Recent searches: ${searches.join(', ')}`
+          : 'Recent searches: (none yet)',
+        '',
+        'Available playable catalog (ONLY choose IDs from this exact list):',
+        ...candidates.map(
+          (c) => `${c.id} | ${c.title} — ${c.artist} | ${c.genre || 'Music'} | ${c.language || ''}`
+        ),
+        '',
+        'Task:',
+        '1. Write a concise 1-sentence taste reading (max 18 words) summarizing their mood and sound.',
+        '2. Pick 6 to 10 recommended songs using exact IDs from the catalog above, each with a crisp 3–6 word reason grounded in their likes/searches/listens.',
+        '3. Create 2 cohesive themed albums (each 4 to 7 songs, strictly disjoint — NEVER reuse any song ID already placed in recommendations or in the other album!). Give each album a memorable, stylish title, a short subtitle, and a mood label.',
+      ];
+
+      const interaction = await ai.interactions.create({
+        model: 'gemini-helium',
+        input: promptLines.join('\n'),
+        system_instruction:
+          'You are Kafal FM’s music curator. Only reference exact track IDs provided in the catalog list. Keep album titles poetic, concise, and matching the exact language and genre vibe of the songs inside. Never repeat a track ID across recommendations and albums.',
+        store: false,
+        generation_config: {
+          thinking_level: 'low',
+        },
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              summary: {
+                type: 'string',
+                description: 'A crisp 1-sentence insight into the listener taste.',
+              },
+              recommendations: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    id: { type: 'string' },
+                    reason: { type: 'string' },
+                  },
+                  required: ['id', 'reason'],
+                },
+              },
+              albums: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    title: { type: 'string' },
+                    subtitle: { type: 'string' },
+                    mood: { type: 'string' },
+                    trackIds: {
+                      type: 'array',
+                      items: { type: 'string' },
+                    },
+                  },
+                  required: ['title', 'subtitle', 'mood', 'trackIds'],
+                },
+              },
+            },
+            required: ['summary', 'recommendations', 'albums'],
+          },
+        },
+      });
+
+      const rawText = interaction.output_text?.trim() || '';
+      const parsed = extractJsonBlock(rawText) || (() => {
+        try {
+          return JSON.parse(rawText);
+        } catch {
+          return null;
+        }
+      })();
+
+      if (!parsed || typeof parsed !== 'object') {
+        res.status(502).json({
+          error: 'AI curator returned an unexpected format. Please try refreshing.',
+        });
+        return;
+      }
+
+      // Strictly enforce catalog-only IDs and zero overlap across recommendations + albums
+      const usedIds = new Set<string>();
+      const rawRecs = Array.isArray((parsed as { recommendations?: unknown }).recommendations)
+        ? ((parsed as { recommendations: Array<{ id?: string; reason?: string }> }).recommendations)
+        : [];
+      const recommendations: Array<{ id: string; reason: string }> = [];
+      for (const r of rawRecs) {
+        if (!r || typeof r.id !== 'string') continue;
+        if (!validIds.has(r.id) || usedIds.has(r.id)) continue;
+        usedIds.add(r.id);
+        recommendations.push({
+          id: r.id,
+          reason: typeof r.reason === 'string' && r.reason.trim() ? r.reason.trim().slice(0, 60) : 'Tailored to your taste',
+        });
+        if (recommendations.length >= 10) break;
+      }
+
+      const rawAlbums = Array.isArray((parsed as { albums?: unknown }).albums)
+        ? ((parsed as { albums: Array<{ title?: string; subtitle?: string; mood?: string; trackIds?: string[] }> }).albums)
+        : [];
+      const albums: Array<{ title: string; subtitle: string; mood: string; trackIds: string[] }> = [];
+      for (const alb of rawAlbums) {
+        if (!alb || typeof alb.title !== 'string' || !Array.isArray(alb.trackIds)) continue;
+        const cleanTrackIds: string[] = [];
+        for (const tid of alb.trackIds) {
+          if (typeof tid !== 'string' || !validIds.has(tid) || usedIds.has(tid)) continue;
+          usedIds.add(tid);
+          cleanTrackIds.push(tid);
+          if (cleanTrackIds.length >= 8) break;
+        }
+        if (cleanTrackIds.length >= 3) {
+          albums.push({
+            title: alb.title.trim().slice(0, 48),
+            subtitle: typeof alb.subtitle === 'string' ? alb.subtitle.trim().slice(0, 80) : 'Curated from your listening taste',
+            mood: typeof alb.mood === 'string' ? alb.mood.trim().slice(0, 28) : 'Curated',
+            trackIds: cleanTrackIds,
+          });
+        }
+        if (albums.length >= 3) break;
+      }
+
+      const summary =
+        typeof (parsed as { summary?: unknown }).summary === 'string'
+          ? (parsed as { summary: string }).summary.trim().slice(0, 140)
+          : 'Curated from your liked songs, searches, and listening history.';
+
+      res.json({
+        summary,
+        recommendations,
+        albums,
+        generatedAt: Date.now(),
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to generate AI recommendations right now.';
+      const isCreditsDepleted = /402|prepayment credits|credits are depleted|billing/i.test(msg);
+      const isQuota = /429|RESOURCE_EXHAUSTED|quota/i.test(msg);
+      const isKeyErr = /403|401|API_KEY_INVALID|PERMISSION_DENIED/i.test(msg);
+      const status = isCreditsDepleted ? 402 : isQuota ? 429 : isKeyErr ? 403 : 502;
+
+      if (isCreditsDepleted) {
+        console.warn('[AI Curator] Prepayment credits depleted (HTTP 402).');
+      } else if (isQuota) {
+        console.warn('[AI Curator] Rate/quota limit reached (HTTP 429).');
+      } else if (isKeyErr) {
+        console.warn('[AI Curator] Invalid or unauthorized API key (HTTP 403).');
+      } else {
+        console.warn('[AI Curator] Upstream request failed:', msg);
+      }
+
+      res.status(status).json({
+        code: isCreditsDepleted
+          ? 'BILLING_ERROR'
+          : isQuota
+            ? 'QUOTA_ERROR'
+            : isKeyErr
+              ? 'AUTH_ERROR'
+              : 'UPSTREAM_ERROR',
+        error: isCreditsDepleted
+          ? 'AI Studio prepayment credits are depleted. Add funds in AI Studio Billing (aistudio.google.com/billing) or update your key in Settings > Secrets.'
+          : isQuota
+            ? 'Gemini quota reached. Try again shortly or upgrade your key in Settings > Secrets.'
+            : isKeyErr
+              ? 'Please verify your GEMINI_API_KEY in Settings > Secrets.'
+              : 'AI curator could not complete right now. Please try again.',
+      });
+    }
   });
 
   if (process.env.NODE_ENV !== 'production') {
