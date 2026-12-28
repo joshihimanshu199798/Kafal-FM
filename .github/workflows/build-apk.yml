@@ -43,7 +43,9 @@ jobs:
             npx cap init "Kafal FM" "com.joshihimanshu199798.kafalfm" --web-dir "dist"
           fi
 
-          if [ ! -d "android" ]; then
+          if [ ! -f "android/gradlew" ]; then
+            echo "android/gradlew missing — recreating full Capacitor Android project..."
+            rm -rf android
             npx cap add android
           fi
 
