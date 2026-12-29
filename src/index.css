@@ -3,107 +3,112 @@
 @custom-variant dark (&:where(.dark, .dark *, [data-theme="obsidian"], [data-theme="obsidian"] *));
 
 /* ==========================================================================
-   KAFAL FM (काफल) — WHITE & OBSIDIAN PULSE DESIGN SYSTEM
-   Two cohesive themes sharing the signature #FF3B5C coral-crimson accent:
-     - White (Light) : #FFFFFF canvas · #F7F7F8 surfaces · #09090B text
-     - Obsidian Pulse (Dark) : #09090B canvas · #141417 surfaces · #FFFFFF text
+   KAFAL FM — SWISS AUDIO RACK · GRAPHITE STUDIO & ACID MINT
+   Two cohesive flat hairline modes sharing the #10B981 Acid Mint accent:
+     - Graphite Light    : #F0F4F2 canvas · #FFFFFF surface · #0B1210 ink
+     - Graphite Obsidian : #080A09 canvas · #131715 surface · #F3F7F5 ink
    ========================================================================== */
 
 :root,
 html,
 [data-theme="white"] {
   color-scheme: light;
-  --bg-canvas: #FFFFFF;
-  --bg-card: #F7F7F8;
-  --bg-surface: #F7F7F8;
-  --bg-elevated: #EFEFF1;
-  --bg-active-card: #FFF1F3;
-  --text-primary: #09090B;
-  --text-secondary: #52525B;
-  --text-muted: #71717A;
-  --accent-primary: #FF3B5C;
-  --accent-secondary: #E11D48;
-  --accent-text: #E11D48;
-  --accent-warm: #E11D48;
-  --accent-highlight: #FF3B5C;
-  --accent-sync-fg: #E11D48;
-  --border-hairline: rgba(9, 9, 11, 0.08);
-  --border-ink: rgba(9, 9, 11, 0.14);
-  --card-shadow: 0 10px 28px -12px rgba(9, 9, 11, 0.10);
-  --pill-shadow: 0 8px 22px -6px rgba(255, 59, 92, 0.34);
-  --capsule-shadow: 0 18px 40px -12px rgba(9, 9, 11, 0.14), 0 0 0 1px rgba(9, 9, 11, 0.08);
-  --glass-bg: rgba(255, 255, 255, 0.56);
-  --glass-card-bg: rgba(255, 255, 255, 0.46);
-  --glass-tile-bg: rgba(255, 255, 255, 0.50);
-  --glass-mini-bg: rgba(255, 255, 255, 0.58);
-  --glass-sheet-bg: rgba(255, 255, 255, 0.72);
-  --glass-row-bg: rgba(255, 255, 255, 0.34);
-  --glass-row-hover: rgba(255, 255, 255, 0.56);
-  --glass-card-border: rgba(255, 255, 255, 0.85);
-  --glass-card-stroke: rgba(255, 255, 255, 0.72);
-  --glass-card-outer-stroke: rgba(9, 9, 11, 0.08);
-  --glass-card-highlight: inset 0 1px 1px rgba(255, 255, 255, 0.96), inset 0 -1px 0 rgba(255, 255, 255, 0.45), 0 16px 38px -14px rgba(9, 9, 11, 0.14), 0 0 0 1px rgba(9, 9, 11, 0.05);
-  --glass-mini-shadow: inset 0 1.5px 1px rgba(255, 255, 255, 0.98), inset 0 -1px 0 rgba(255, 255, 255, 0.5), 0 20px 44px -14px rgba(9, 9, 11, 0.22), 0 0 0 1px rgba(9, 9, 11, 0.06);
-  --nav-pill-bg: rgba(255, 255, 255, 0.56);
-  --ambient-orb-1: rgba(255, 59, 92, 0.28);
-  --ambient-orb-2: rgba(168, 85, 247, 0.24);
-  --ambient-orb-3: rgba(56, 189, 248, 0.22);
-  --scrubber-track: rgba(9, 9, 11, 0.14);
-  --feature-pill-bg: rgba(255, 255, 255, 0.52);
-  --feature-pill-border: rgba(255, 255, 255, 0.75);
-  --radius-card: 22px;
-  --pad-card: 16px;
+  --bg-canvas: #F0F4F2;
+  --bg-surface: #FFFFFF;
+  --bg-card: #FFFFFF;
+  --bg-elevated: rgba(255, 255, 255, 0.88);
+  --bg-active-card: rgba(16, 185, 129, 0.10);
+  --text-primary: #0B1210;
+  --text-secondary: #51605A;
+  --text-muted: #6A7972;
+  --accent: #10B981;
+  --accent-glow: #34D399;
+  --accent-primary: #10B981;
+  --accent-secondary: #059669;
+  --accent-text: #047857;
+  --accent-warm: #059669;
+  --accent-highlight: #10B981;
+  --accent-sync-fg: #047857;
+  --border-hairline: rgba(15, 23, 20, 0.09);
+  --border-ink: rgba(15, 23, 20, 0.15);
+  --card-shadow: none;
+  --pill-shadow: none;
+  --capsule-shadow: 0 -1px 0 rgba(15, 23, 20, 0.09);
+  --glass-bg: rgba(240, 244, 242, 0.94);
+  --glass-card-bg: #FFFFFF;
+  --glass-tile-bg: #FFFFFF;
+  --glass-mini-bg: rgba(255, 255, 255, 0.96);
+  --glass-sheet-bg: #FFFFFF;
+  --glass-row-bg: transparent;
+  --glass-row-hover: rgba(15, 23, 20, 0.04);
+  --glass-card-border: rgba(15, 23, 20, 0.09);
+  --glass-card-stroke: rgba(15, 23, 20, 0.09);
+  --glass-card-outer-stroke: rgba(15, 23, 20, 0.09);
+  --glass-card-highlight: none;
+  --glass-mini-shadow: none;
+  --nav-pill-bg: rgba(255, 255, 255, 0.96);
+  --ambient-orb-1: rgba(16, 185, 129, 0.14);
+  --ambient-orb-2: rgba(52, 211, 153, 0.10);
+  --ambient-orb-3: rgba(15, 23, 20, 0.05);
+  --scrubber-track: rgba(15, 23, 20, 0.14);
+  --feature-pill-bg: rgba(15, 23, 20, 0.04);
+  --feature-pill-border: rgba(15, 23, 20, 0.10);
+  --radius-card: 10px;
+  --pad-card: 14px;
   --font-body: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-display: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --heading-tracking: -0.025em;
-  --motion-snap: 160ms;
-  --dialect-garhwali-bg: #FF3B5C;
-  --dialect-kumaoni-bg: #E11D48;
-  --dialect-jaunsari-bg: #FF3B5C;
-  --dialect-all-bg: #FF3B5C;
+  --font-mono: "JetBrains Mono", "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+  --heading-tracking: -0.02em;
+  --motion-snap: 140ms;
+  --dialect-garhwali-bg: #10B981;
+  --dialect-kumaoni-bg: #059669;
+  --dialect-jaunsari-bg: #10B981;
+  --dialect-all-bg: #10B981;
 }
 
 .dark,
 [data-theme="obsidian"] {
   color-scheme: dark;
-  --bg-canvas: #09090B;
-  --bg-card: #141417;
-  --bg-surface: #141417;
-  --bg-elevated: #1C1C21;
-  --bg-active-card: #1E1518;
-  --text-primary: #FFFFFF;
-  --text-secondary: #A1A1AA;
-  --text-muted: #71717A;
-  --accent-primary: #FF3B5C;
-  --accent-secondary: #FF6B81;
-  --accent-text: #FF5C78;
-  --accent-warm: #FF3B5C;
-  --accent-highlight: #FF3B5C;
-  --accent-sync-fg: #FF3B5C;
-  --border-hairline: rgba(255, 255, 255, 0.06);
-  --border-ink: rgba(255, 255, 255, 0.12);
-  --card-shadow: 0 12px 32px -12px rgba(0, 0, 0, 0.65);
-  --pill-shadow: 0 8px 22px -6px rgba(255, 59, 92, 0.36);
-  --capsule-shadow: 0 20px 44px -12px rgba(0, 0, 0, 0.8), 0 0 0 1px rgba(255, 255, 255, 0.06);
-  --glass-bg: rgba(16, 16, 22, 0.48);
-  --glass-card-bg: rgba(26, 26, 36, 0.42);
-  --glass-tile-bg: rgba(28, 28, 38, 0.44);
-  --glass-mini-bg: rgba(22, 22, 32, 0.52);
-  --glass-sheet-bg: rgba(18, 18, 26, 0.74);
-  --glass-row-bg: rgba(255, 255, 255, 0.04);
-  --glass-row-hover: rgba(255, 255, 255, 0.10);
-  --glass-card-border: rgba(255, 255, 255, 0.18);
-  --glass-card-stroke: rgba(255, 255, 255, 0.14);
-  --glass-card-outer-stroke: rgba(255, 255, 255, 0.10);
-  --glass-card-highlight: inset 0 1px 0.5px rgba(255, 255, 255, 0.22), inset 0 -1px 0 rgba(255, 255, 255, 0.04), 0 18px 44px -16px rgba(0, 0, 0, 0.78), 0 0 0 1px rgba(255, 255, 255, 0.06);
-  --glass-mini-shadow: inset 0 1.5px 1px rgba(255, 255, 255, 0.26), inset 0 -1px 0 rgba(255, 255, 255, 0.05), 0 24px 52px -12px rgba(0, 0, 0, 0.88), 0 0 0 1px rgba(255, 255, 255, 0.08);
-  --nav-pill-bg: rgba(18, 18, 26, 0.54);
-  --ambient-orb-1: rgba(255, 59, 92, 0.34);
-  --ambient-orb-2: rgba(139, 92, 246, 0.28);
-  --ambient-orb-3: rgba(14, 165, 233, 0.22);
-  --scrubber-track: rgba(255, 255, 255, 0.16);
-  --feature-pill-bg: rgba(255, 255, 255, 0.09);
-  --feature-pill-border: rgba(255, 255, 255, 0.16);
+  --bg-canvas: #080A09;
+  --bg-surface: #131715;
+  --bg-card: #131715;
+  --bg-elevated: rgba(19, 23, 21, 0.86);
+  --bg-active-card: rgba(16, 185, 129, 0.11);
+  --text-primary: #F3F7F5;
+  --text-secondary: #8A9992;
+  --text-muted: #6E7D76;
+  --accent: #10B981;
+  --accent-glow: #34D399;
+  --accent-primary: #10B981;
+  --accent-secondary: #34D399;
+  --accent-text: #34D399;
+  --accent-warm: #34D399;
+  --accent-highlight: #10B981;
+  --accent-sync-fg: #34D399;
+  --border-hairline: rgba(255, 255, 255, 0.09);
+  --border-ink: rgba(255, 255, 255, 0.15);
+  --card-shadow: none;
+  --pill-shadow: none;
+  --capsule-shadow: 0 -1px 0 rgba(255, 255, 255, 0.09);
+  --glass-bg: rgba(8, 10, 9, 0.94);
+  --glass-card-bg: #131715;
+  --glass-tile-bg: #131715;
+  --glass-mini-bg: rgba(19, 23, 21, 0.96);
+  --glass-sheet-bg: #111513;
+  --glass-row-bg: transparent;
+  --glass-row-hover: rgba(255, 255, 255, 0.04);
+  --glass-card-border: rgba(255, 255, 255, 0.09);
+  --glass-card-stroke: rgba(255, 255, 255, 0.09);
+  --glass-card-outer-stroke: rgba(255, 255, 255, 0.09);
+  --glass-card-highlight: none;
+  --glass-mini-shadow: none;
+  --nav-pill-bg: rgba(19, 23, 21, 0.96);
+  --ambient-orb-1: rgba(16, 185, 129, 0.18);
+  --ambient-orb-2: rgba(52, 211, 153, 0.12);
+  --ambient-orb-3: rgba(255, 255, 255, 0.04);
+  --scrubber-track: rgba(255, 255, 255, 0.14);
+  --feature-pill-bg: rgba(255, 255, 255, 0.05);
+  --feature-pill-border: rgba(255, 255, 255, 0.09);
 }
 
 /* ==========================================================================
@@ -137,6 +142,18 @@ body {
   font-family: "Noto Sans Devanagari", "Plus Jakarta Sans", sans-serif;
 }
 
+.font-editorial-script {
+  font-family: var(--font-display);
+  font-style: normal;
+  letter-spacing: -0.03em;
+}
+
+.font-mono,
+.kafal-mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
 .kafal-tabular {
   font-variant-numeric: tabular-nums;
 }
@@ -146,122 +163,86 @@ body {
 }
 
 .kafal-card {
-  background-color: var(--glass-card-bg);
-  border: 1px solid var(--glass-card-stroke);
-  box-shadow: var(--glass-card-highlight);
-  backdrop-filter: blur(28px) saturate(190%);
-  -webkit-backdrop-filter: blur(28px) saturate(190%);
-  transition: background-color var(--motion-snap) ease, border-color var(--motion-snap) ease, box-shadow var(--motion-snap) ease, transform var(--motion-snap) ease;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  transition: background-color var(--motion-snap) ease, border-color var(--motion-snap) ease, transform var(--motion-snap) ease;
 }
 
 .kafal-card-active {
-  background: linear-gradient(135deg, rgba(255, 59, 92, 0.16) 0%, var(--glass-card-bg) 100%);
-  border: 1px solid rgba(255, 59, 92, 0.52);
-  box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.34), 0 16px 38px -12px rgba(255, 59, 92, 0.36);
-  backdrop-filter: blur(28px) saturate(195%);
-  -webkit-backdrop-filter: blur(28px) saturate(195%);
+  background-color: rgba(16, 185, 129, 0.10);
+  border: 1px solid rgba(16, 185, 129, 0.48);
 }
 
 .kafal-elevated {
-  background-color: var(--glass-tile-bg);
-  backdrop-filter: blur(18px) saturate(165%);
-  -webkit-backdrop-filter: blur(18px) saturate(165%);
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
 }
 
 .bg-surface,
 .kafal-surface {
-  background-color: var(--glass-sheet-bg);
-  backdrop-filter: blur(32px) saturate(190%);
-  -webkit-backdrop-filter: blur(32px) saturate(190%);
+  background-color: var(--bg-surface);
 }
 
-/* Soft Frosted Glass Surface System */
+/* Flat Hairline Swiss Audio Rack Surfaces (zero backdrop-filter blur on list rows) */
 .kafal-glass {
-  background-color: var(--glass-bg);
-  backdrop-filter: blur(32px) saturate(195%);
-  -webkit-backdrop-filter: blur(32px) saturate(195%);
+  background-color: var(--bg-surface);
+  border-color: var(--border-hairline);
 }
 
 .kafal-soft-glass {
-  background: linear-gradient(145deg, rgba(255, 255, 255, 0.16) 0%, transparent 55%), var(--glass-card-bg);
-  border: 1px solid var(--glass-card-stroke);
-  box-shadow: var(--glass-card-highlight);
-  backdrop-filter: blur(30px) saturate(200%);
-  -webkit-backdrop-filter: blur(30px) saturate(200%);
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
 }
 
 .kafal-soft-glass-header {
-  background-color: var(--glass-bg);
-  border-bottom: 1px solid var(--glass-card-stroke);
-  box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.08), 0 8px 28px -18px rgba(9, 9, 11, 0.28);
-  backdrop-filter: blur(34px) saturate(205%);
-  -webkit-backdrop-filter: blur(34px) saturate(205%);
+  background-color: var(--bg-canvas);
+  border-bottom: 1px solid var(--border-hairline);
 }
 
-/* Liquid Glass Mini Player */
+/* Flat Hairline Docked Mini-Player Strip */
 .kafal-glass-mini {
-  background: linear-gradient(135deg, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0.04) 55%), var(--glass-mini-bg);
-  border: 1px solid var(--glass-card-border);
-  box-shadow: var(--glass-mini-shadow);
-  backdrop-filter: blur(38px) saturate(220%);
-  -webkit-backdrop-filter: blur(38px) saturate(220%);
+  background-color: var(--bg-surface);
+  border-top: 1px solid var(--border-hairline);
 }
 
-/* Frosted Glass Tile (Quick Picks, Filters, Chips, Cards) */
+/* Flat Hairline Tile (Quick Picks, Filters, Chips, Cards) */
 .kafal-glass-tile {
-  background: linear-gradient(145deg, rgba(255, 255, 255, 0.16) 0%, transparent 65%), var(--glass-tile-bg);
-  border: 1px solid var(--glass-card-stroke);
-  box-shadow: var(--glass-card-highlight);
-  backdrop-filter: blur(26px) saturate(185%);
-  -webkit-backdrop-filter: blur(26px) saturate(185%);
-  transition: background-color var(--motion-snap) ease, border-color var(--motion-snap) ease, box-shadow var(--motion-snap) ease, transform var(--motion-snap) ease;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  transition: background-color var(--motion-snap) ease, border-color var(--motion-snap) ease, transform var(--motion-snap) ease;
 }
 
-/* Frosted Glass Track Row */
+/* Crisp Hairline Track Row (zero backdrop-filter blur during scroll) */
 .kafal-glass-track-row {
-  background-color: var(--glass-row-bg);
-  border: 1px solid var(--glass-card-stroke);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
-  backdrop-filter: blur(22px) saturate(175%);
-  -webkit-backdrop-filter: blur(22px) saturate(175%);
-  transition: background-color var(--motion-snap) ease, border-color var(--motion-snap) ease, box-shadow var(--motion-snap) ease, transform var(--motion-snap) ease;
+  background-color: transparent;
+  border-bottom: 1px solid var(--border-hairline);
+  transition: background-color var(--motion-snap) ease;
 }
 
 .kafal-glass-track-row:hover {
   background-color: var(--glass-row-hover);
-  border-color: var(--glass-card-border);
 }
 
 .kafal-glass-track-row-active {
-  background: linear-gradient(110deg, rgba(255, 59, 92, 0.16) 0%, var(--glass-tile-bg) 100%);
-  border: 1px solid rgba(255, 59, 92, 0.45);
-  box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.24), 0 12px 26px -14px rgba(255, 59, 92, 0.34);
-  backdrop-filter: blur(24px) saturate(190%);
-  -webkit-backdrop-filter: blur(24px) saturate(190%);
+  background-color: rgba(16, 185, 129, 0.10);
+  border-bottom: 1px solid rgba(16, 185, 129, 0.35);
 }
 
-/* Frosted Glass Artist Portrait Card */
+/* Flat Hairline Artist Portrait Card */
 .kafal-glass-artist {
-  background: linear-gradient(160deg, rgba(255, 255, 255, 0.18) 0%, transparent 60%), var(--glass-tile-bg);
-  border: 1px solid var(--glass-card-stroke);
-  box-shadow: var(--glass-card-highlight);
-  backdrop-filter: blur(26px) saturate(190%);
-  -webkit-backdrop-filter: blur(26px) saturate(190%);
-  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1), border-color 160ms ease, box-shadow 160ms ease;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), border-color 140ms ease;
 }
 
 .kafal-glass-artist:hover {
-  border-color: rgba(255, 59, 92, 0.48);
-  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.35), 0 16px 34px -14px rgba(255, 59, 92, 0.28);
+  border-color: rgba(16, 185, 129, 0.45);
 }
 
-/* Frosted Glass Popover / Context Menu / Sheet */
+/* Crisp Flat Hairline Sheet */
 .kafal-glass-sheet {
-  background-color: var(--glass-sheet-bg);
-  border: 1px solid var(--glass-card-border);
-  box-shadow: var(--glass-mini-shadow);
-  backdrop-filter: blur(36px) saturate(210%);
-  -webkit-backdrop-filter: blur(36px) saturate(210%);
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
 }
 
 /* Full-viewport Reactive Ambient Light Stage (GPU-composited only) */
@@ -315,11 +296,8 @@ body {
 
 .kafal-island-capsule,
 .kafal-nav-pill {
-  background-color: var(--nav-pill-bg);
-  border: 1px solid var(--glass-card-stroke);
-  box-shadow: var(--glass-card-highlight);
-  backdrop-filter: blur(30px) saturate(195%);
-  -webkit-backdrop-filter: blur(30px) saturate(195%);
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
 }
 
 .kafal-safe-header {
@@ -327,15 +305,13 @@ body {
 }
 
 .kafal-bottom-dock {
-  background-color: var(--glass-bg);
-  backdrop-filter: blur(24px) saturate(160%);
-  -webkit-backdrop-filter: blur(24px) saturate(160%);
+  background-color: var(--bg-canvas);
   border-top: 1px solid var(--border-hairline);
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
 .kafal-main-clearance {
-  padding-bottom: calc(11.5rem + env(safe-area-inset-bottom, 0px));
+  padding-bottom: calc(9.5rem + env(safe-area-inset-bottom, 0px));
 }
 
 .kafal-hairline {
@@ -409,25 +385,25 @@ body {
 }
 
 .kafal-sync-pill {
-  background-color: rgba(255, 59, 92, 0.12);
+  background-color: rgba(16, 185, 129, 0.12);
   color: var(--accent-text);
-  border: 1px solid rgba(255, 59, 92, 0.28);
+  border: 1px solid rgba(16, 185, 129, 0.28);
 }
 
 .kafal-sync-dot {
-  background-color: var(--accent-primary);
+  background-color: var(--accent);
 }
 
 .kafal-amber-pill {
-  background-color: rgba(255, 59, 92, 0.10);
+  background-color: rgba(16, 185, 129, 0.10);
   color: var(--accent-text);
-  border: 1px solid rgba(255, 59, 92, 0.24);
+  border: 1px solid rgba(16, 185, 129, 0.24);
 }
 
 .kafal-tab-active {
-  background-color: rgba(255, 59, 92, 0.12);
+  background-color: rgba(16, 185, 129, 0.12);
   color: var(--accent-text);
-  border: 1px solid rgba(255, 59, 92, 0.28);
+  border: 1px solid rgba(16, 185, 129, 0.28);
 }
 
 /* ==========================================================================
@@ -437,7 +413,7 @@ body {
 .kafal-dialect-kumaoni,
 .kafal-dialect-jaunsari,
 .kafal-dialect-all {
-  background-color: rgba(255, 59, 92, 0.14);
+  background-color: rgba(16, 185, 129, 0.14);
   color: var(--accent-text);
 }
 
@@ -446,8 +422,8 @@ body {
    ========================================================================== */
 .kafal-lyric-active {
   color: var(--text-primary);
-  background-color: rgba(255, 59, 92, 0.10);
-  border-radius: 12px;
+  background-color: rgba(16, 185, 129, 0.12);
+  border-radius: 8px;
 }
 
 .kafal-lyric-active-sub {
@@ -491,10 +467,9 @@ input[type="range"].kafal-range::-webkit-slider-thumb {
   width: 14px;
   height: 14px;
   border-radius: 9999px;
-  background: #FF3B5C;
-  border: 2px solid #FFFFFF;
+  background: var(--accent);
+  border: 2px solid var(--bg-surface);
   margin-top: -5px;
-  box-shadow: 0 2px 8px rgba(255, 59, 92, 0.5);
 }
 
 /* ==========================================================================
@@ -683,6 +658,55 @@ input[type="range"].kafal-range::-webkit-slider-thumb {
   animation: kafalMarquee var(--marquee-duration, 9s) linear infinite alternate;
 }
 
+@keyframes kafalHeroSheen {
+  0% {
+    transform: translate3d(-135%, 0, 0) skewX(-20deg);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.72;
+  }
+  100% {
+    transform: translate3d(185%, 0, 0) skewX(-20deg);
+    opacity: 0;
+  }
+}
+
+.kafal-hero-sheen {
+  animation: kafalHeroSheen 760ms cubic-bezier(0.22, 1, 0.36, 1) 1 both;
+  will-change: transform, opacity;
+}
+
+@keyframes kafalKnobHalo {
+  0%, 100% {
+    transform: scale(0.96) translateZ(0);
+    opacity: 0.36;
+  }
+  50% {
+    transform: scale(1.13) translateZ(0);
+    opacity: 0.78;
+  }
+}
+
+.kafal-knob-halo-playing {
+  animation: kafalKnobHalo 2.4s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+@keyframes kafalEqWaveE {
+  0%, 100% { transform: scaleY(0.28); }
+  35% { transform: scaleY(0.95); }
+  75% { transform: scaleY(0.46); }
+}
+
+.kafal-eq-playing .kafal-eq-wave-5 { animation: kafalEqWaveE calc(0.7s * var(--eq-tempo, 1)) ease-in-out infinite; }
+.kafal-eq-paused .kafal-eq-wave-5 { transform: scaleY(0.22); }
+
+@keyframes kafal-hero-art-fade {
+  0% { opacity: 0.48; transform: scale(1.03) translate3d(0, 0, 0); }
+  100% { opacity: 1; transform: scale(1) translate3d(0, 0, 0); }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-fade-in-up,
   .animate-fade-slide-up,
@@ -703,7 +727,9 @@ input[type="range"].kafal-range::-webkit-slider-thumb {
   .kafal-ambient-aurora,
   .kafal-cover-halo-pulse,
   .kafal-ambient-ring-spin,
-  .kafal-marquee-animate {
+  .kafal-marquee-animate,
+  .kafal-hero-sheen,
+  .kafal-knob-halo-playing {
     animation: none !important;
   }
 }

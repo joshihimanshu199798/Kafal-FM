@@ -755,7 +755,7 @@ export class AudioDspEngine {
       const timer = window.setTimeout(() => {
         // Do not hang forever if network is slow — let caller decide or fall back
         finish(el.readyState >= 1);
-      }, 6500);
+      }, 3800);
 
       el.addEventListener('loadedmetadata', onReady);
       el.addEventListener('canplay', onReady);

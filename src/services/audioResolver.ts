@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core';
 import { Track } from '../data/tracks';
 import { getTrackLanguageLabel } from '../data/multiLanguageCatalog';
 import { parseTrackEntities } from '../utils/trackMetadataParser';
@@ -92,8 +93,8 @@ const MANUAL_LOCK_META_KEY = 'kafal_manual_version_meta_v2';
 const IN_MEMORY_MAX_ENTRIES = 120;
 const JIOSAAVN_CACHE_TTL_MS = 10 * 60 * 1000; // 10 min in-memory only (never persisted)
 const AUDIUS_CACHE_TTL_MS = 20 * 60 * 1000; // 20 min in-memory only (never persisted)
-const TIER1_BUDGET_MS = 5500;
-const TIER2_TIMEOUT_MS = 4500;
+const TIER1_BUDGET_MS = 4500;
+const TIER2_TIMEOUT_MS = 3800;
 const AUDIUS_APP_NAME = 'KafalFM';
 
 // Strictly in-memory ephemeral URL cache — raw stream URLs are NEVER written to localStorage or IndexedDB
@@ -110,13 +111,31 @@ function purgeLegacyStreamUrlCacheOnce(): void {
   }
 }
 
-const JIOSAAVN_SEARCH_MIRRORS: Array<(query: string) => string> = [
-  (q) => `/api/jiosaavn-search?query=${encodeURIComponent(q)}&limit=8`,
-  (q) =>
-    `https://jiosaavn-api-privatecvc2.vercel.app/search/songs?query=${encodeURIComponent(q)}&limit=10`,
-  (q) =>
-    `https://saavn.dev/api/search/songs?query=${encodeURIComponent(q)}&limit=10`,
-];
+function getActiveSaavnMirrors(): Array<(query: string) => string> {
+  const isNative = (() => {
+    try {
+      return Capacitor.isNativePlatform();
+    } catch {
+      return false;
+    }
+  })();
+
+  const publicMirrors: Array<(query: string) => string> = [
+    (q) =>
+      `https://jiosaavn-api-privatecvc2.vercel.app/search/songs?query=${encodeURIComponent(q)}&limit=10`,
+    (q) =>
+      `https://saavn.dev/api/search/songs?query=${encodeURIComponent(q)}&limit=10`,
+  ];
+
+  // Relative /api/jiosaavn-search does not exist inside Capacitor Android APK WebView
+  if (isNative) {
+    return publicMirrors;
+  }
+  return [
+    (q) => `/api/jiosaavn-search?query=${encodeURIComponent(q)}&limit=8`,
+    ...publicMirrors,
+  ];
+}
 
 const inFlightResolutions = new Map<
   string,
@@ -146,6 +165,15 @@ function toSafeHttpsUrl(value?: string | null): string {
     return trimmed;
   }
   return '';
+}
+
+export function isShortPreviewAudioUrl(value?: string | null): boolean {
+  if (!value || typeof value !== 'string') return false;
+  const trimmed = value.trim();
+  if (!trimmed) return false;
+  return /audio-ssl\.itunes\.apple\.com|mzstatic\.com.*(?:aac\.p\.m4a|preview)|p\.scdn\.co\/mp3-preview|cdns-preview-|dzcdn\.net\/.*preview|deezer\.com.*preview|\/preview\.(?:mp3|m4a)/i.test(
+    trimmed
+  );
 }
 
 export function supportsCorsAudioStream(streamUrl: string | null | undefined): boolean {
@@ -478,18 +506,71 @@ async function searchSaavnCandidates(
 
   const collected: VerifiedAudioCandidate[] = [];
   const seenUrls = new Set<string>();
+  const mirrors = getActiveSaavnMirrors();
+
+  const scoreMirrorResults = (
+    results: RawSaavnSongResult[]
+  ): VerifiedAudioCandidate[] => {
+    const hits: VerifiedAudioCandidate[] = [];
+    for (const item of results) {
+      const dl = pickBestSaavnDownloadUrl(item.downloadUrl, preferredQuality);
+      if (!dl || seenUrls.has(dl.url)) continue;
+      const evalRes = scoreSaavnCandidate(
+        item,
+        cleanTitle,
+        primaryArtist,
+        langLabel,
+        targetDurationSeconds
+      );
+      if (!evalRes.accepted) continue;
+      const durationNum = Number(item.duration || 0);
+      if (
+        Number.isFinite(durationNum) &&
+        durationNum > 0 &&
+        durationNum <= 38 &&
+        (!targetDurationSeconds || targetDurationSeconds >= 50)
+      ) {
+        continue;
+      }
+      seenUrls.add(dl.url);
+      const artworkUrl = pickBestSaavnArtwork(item.image);
+      const matchedTitle = decodeHtmlEntities(item.name || item.title || cleanTitle);
+      const matchedArtist = extractSaavnArtistNames(item) || primaryArtist;
+      hits.push({
+        id: `saavn:${item.id || dl.url}`,
+        streamUrl: dl.url,
+        source: 'jiosaavn',
+        quality: dl.quality || preferredQuality,
+        artworkUrl: artworkUrl || undefined,
+        title: matchedTitle,
+        artist: matchedArtist,
+        matchedTitle,
+        matchedArtist,
+        score: evalRes.score,
+        timestamp: Date.now(),
+        durationSeconds:
+          Number.isFinite(durationNum) && durationNum > 0
+            ? Math.round(durationNum)
+            : undefined,
+      });
+    }
+    return hits.sort((a, b) => b.score - a.score);
+  };
 
   for (const query of queries) {
     if (!query) continue;
-    for (const buildUrl of JIOSAAVN_SEARCH_MIRRORS) {
-      const elapsed = Date.now() - startedAt;
-      const remainingBudget = TIER1_BUDGET_MS - elapsed;
-      if (remainingBudget <= 250) break;
+    const elapsed = Date.now() - startedAt;
+    const remainingBudget = TIER1_BUDGET_MS - elapsed;
+    if (remainingBudget <= 250) break;
 
+    const perMirrorTimeout = Math.min(3500, remainingBudget);
+
+    // Race all available mirrors concurrently — first healthy mirror with a verified match wins immediately
+    const mirrorPromises = mirrors.map(async (buildUrl) => {
       const json = await fetchJsonWithTimeout<{
         data?: { results?: RawSaavnSongResult[] };
         results?: RawSaavnSongResult[];
-      }>(buildUrl(query), Math.min(4800, remainingBudget));
+      }>(buildUrl(query), perMirrorTimeout);
 
       const results = Array.isArray(json?.data?.results)
         ? json.data.results
@@ -497,49 +578,22 @@ async function searchSaavnCandidates(
           ? json.results
           : null;
 
-      if (!results) continue;
-      if (results.length === 0) break;
-
-      for (const item of results) {
-        const dl = pickBestSaavnDownloadUrl(item.downloadUrl, preferredQuality);
-        if (!dl || seenUrls.has(dl.url)) continue;
-        const evalRes = scoreSaavnCandidate(
-          item,
-          cleanTitle,
-          primaryArtist,
-          langLabel,
-          targetDurationSeconds
-        );
-        if (!evalRes.accepted) continue;
-        seenUrls.add(dl.url);
-        const artworkUrl = pickBestSaavnArtwork(item.image);
-        const durationNum = Number(item.duration || 0);
-        const matchedTitle = decodeHtmlEntities(item.name || item.title || cleanTitle);
-        const matchedArtist = extractSaavnArtistNames(item) || primaryArtist;
-        collected.push({
-          id: `saavn:${item.id || dl.url}`,
-          streamUrl: dl.url,
-          source: 'jiosaavn',
-          quality: dl.quality || preferredQuality,
-          artworkUrl: artworkUrl || undefined,
-          title: matchedTitle,
-          artist: matchedArtist,
-          matchedTitle,
-          matchedArtist,
-          score: evalRes.score,
-          timestamp: Date.now(),
-          durationSeconds:
-            Number.isFinite(durationNum) && durationNum > 0
-              ? Math.round(durationNum)
-              : undefined,
-        });
+      if (!results || results.length === 0) {
+        throw new Error('mirror-empty');
       }
+      const verified = scoreMirrorResults(results);
+      if (verified.length === 0) {
+        throw new Error('mirror-no-verified-match');
+      }
+      return verified;
+    });
 
-      // Mirror responded cleanly; stop trying redundant mirrors for this query
-      break;
-    }
-    if (collected.length > 0 && collected[0].score >= 0.85) {
-      break;
+    try {
+      const firstHits = await Promise.any(mirrorPromises);
+      collected.push(...firstHits);
+      if (collected.length > 0) break;
+    } catch {
+      // Try next query (title-only, still strictly scored on title + artist + duration)
     }
   }
 
@@ -629,6 +683,14 @@ async function searchAudiusCandidates(
         }
       );
       if (!breakdown.accepted) continue;
+      if (
+        typeof item.duration === 'number' &&
+        item.duration > 0 &&
+        item.duration <= 38 &&
+        (!targetDurationSeconds || targetDurationSeconds >= 50)
+      ) {
+        continue;
+      }
       seenIds.add(item.id);
       const artworkUrl = toSafeHttpsUrl(
         item.artwork?.['480x480'] ||
@@ -761,10 +823,11 @@ export async function resolveTrackAudioStream(
         };
       }
     } else if (
-      rawUrl.startsWith('blob:') ||
-      rawUrl.startsWith('data:audio/') ||
-      rawUrl.startsWith('http://') ||
-      rawUrl.startsWith('https://')
+      (rawUrl.startsWith('blob:') ||
+        rawUrl.startsWith('data:audio/') ||
+        rawUrl.startsWith('http://') ||
+        rawUrl.startsWith('https://')) &&
+      !isShortPreviewAudioUrl(rawUrl)
     ) {
       const safe = toSafeHttpsUrl(rawUrl) || rawUrl;
       return {
@@ -818,47 +881,78 @@ export async function resolveTrackAudioStream(
 
     clearAudioResolutionDiagnostics(track.id);
 
-    // Race primary (JioSaavn) and open fallback (Audius) concurrently with Promise.any()
-    // so a slow or failing primary mirror never stalls playback start.
-    const primaryRace = resolveFromJioSaavnTier1(
-      cleanTitle,
-      primaryArtist,
-      langLabel,
-      preferredQuality,
-      track.durationSeconds,
-      options?.forceQueryTitle
-    ).then((res) => {
-      if (!res?.streamUrl) {
-        recordAudioTierFailure(
-          track.id,
-          'jiosaavn',
-          `JioSaavn returned no strict verified match for "${cleanTitle}" by "${primaryArtist}"`
+    const withRaceTimeout = <T,>(promise: Promise<T>, label: string, ms = 3500): Promise<T> => {
+      return new Promise<T>((resolve, reject) => {
+        const timer = globalThis.setTimeout(() => {
+          recordAudioTierFailure(
+            track.id,
+            label === 'jiosaavn' ? 'jiosaavn' : 'audius',
+            `${label} timed out after ${ms}ms`
+          );
+          reject(new Error(`${label}-timeout-${ms}ms`));
+        }, ms);
+        promise.then(
+          (val) => {
+            globalThis.clearTimeout(timer);
+            resolve(val);
+          },
+          (err) => {
+            globalThis.clearTimeout(timer);
+            reject(err);
+          }
         );
-        throw new Error('jiosaavn-miss');
-      }
-      return res;
-    });
+      });
+    };
 
-    const fallbackRace = resolveFromAudiusTier2(
-      cleanTitle,
-      primaryArtist,
-      track.durationSeconds,
-      options?.forceQueryTitle
-    ).then((res) => {
-      if (!res?.streamUrl) {
-        recordAudioTierFailure(
-          track.id,
-          'audius',
-          `Audius returned no strict verified match for "${cleanTitle}" by "${primaryArtist}"`
-        );
-        throw new Error('audius-miss');
-      }
-      return res;
-    });
+    // Race primary (JioSaavn) and open fallback (Audius) concurrently with Promise.any()
+    // so the fastest full-length audio source wins immediately.
+    const primaryRace = withRaceTimeout(
+      resolveFromJioSaavnTier1(
+        cleanTitle,
+        primaryArtist,
+        langLabel,
+        preferredQuality,
+        track.durationSeconds,
+        options?.forceQueryTitle
+      ).then((res) => {
+        if (!res?.streamUrl) {
+          recordAudioTierFailure(
+            track.id,
+            'jiosaavn',
+            `JioSaavn returned no strict verified match for "${cleanTitle}" by "${primaryArtist}"`
+          );
+          throw new Error('jiosaavn-miss');
+        }
+        return res;
+      }),
+      'jiosaavn',
+      2600
+    );
+
+    const fallbackRace = withRaceTimeout(
+      resolveFromAudiusTier2(
+        cleanTitle,
+        primaryArtist,
+        track.durationSeconds,
+        options?.forceQueryTitle
+      ).then((res) => {
+        if (!res?.streamUrl) {
+          recordAudioTierFailure(
+            track.id,
+            'audius',
+            `Audius returned no strict verified match for "${cleanTitle}" by "${primaryArtist}"`
+          );
+          throw new Error('audius-miss');
+        }
+        return res;
+      }),
+      'audius',
+      2600
+    );
 
     try {
       const winner = await Promise.any([primaryRace, fallbackRace]);
-      if (winner?.streamUrl) {
+      if (winner?.streamUrl && !isShortPreviewAudioUrl(winner.streamUrl)) {
         clearAudioResolutionDiagnostics(track.id);
         const now = Date.now();
         writeStreamCacheEntry(cacheKey, {
@@ -869,26 +963,15 @@ export async function resolveTrackAudioStream(
         return winner;
       }
     } catch {
-      // Both primary and fallback missed — fall through to previewUrl if present
+      // Both primary and fallback missed or timed out — fall through to full-length YouTube player.
     }
 
-    // Last-resort preview URL if both full-track endpoints returned no match
-    const previewSafe = toSafeHttpsUrl(track.previewUrl);
-    if (previewSafe) {
-      return {
-        streamUrl: previewSafe,
-        source: 'preview',
-        quality: 'preview',
-        artworkUrl: track.thumbnailUrl,
-        title: cleanTitle,
-        artist: primaryArtist,
-        durationSeconds: track.durationSeconds,
-      };
-    }
+    // Never return a 30-second preview clip here; return null so YouTubePlayerEngine
+    // plays the FULL-LENGTH song immediately via the 0-opacity background YouTube player.
     recordAudioTierFailure(
       track.id,
       'preview',
-      'No previewUrl fallback available on track'
+      'No full-length direct stream matched — using full YouTube background audio'
     );
 
     return null;

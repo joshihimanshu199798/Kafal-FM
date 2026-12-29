@@ -24,6 +24,7 @@ import {
 } from '../utils/playbackIssuesStore';
 import { SafeCoverImage } from './SafeCoverImage';
 import { AnimatedEqualizerIcon } from './AnimatedEqualizerIcon';
+import { useProgressiveList } from '../hooks/useProgressiveList';
 
 interface ImportedPlaylistDetailSheetProps {
   playlist: ImportedPlaylistRecord | null;
@@ -114,6 +115,12 @@ export const ImportedPlaylistDetailSheet: React.FC<
       return hay.includes(normalizedFilter);
     });
   }, [playableTracks, normalizedFilter]);
+
+  const progressiveTracks = useProgressiveList(indexedFilteredTracks, {
+    initialCount: 40,
+    stepCount: 40,
+    resetKey: `${playlist?.id || ''}|${normalizedFilter}`,
+  });
 
   const isPlaylistCurrentlyActive = Boolean(
     currentTrackId && playableTracks.some((t) => t.id === currentTrackId)
@@ -376,119 +383,136 @@ export const ImportedPlaylistDetailSheet: React.FC<
                   </button>
                 </div>
               ) : (
-                indexedFilteredTracks.map(({ track, originalIndex }) => {
-                  const isCurrent = currentTrackId === track.id;
-                  // Reading issuesTick keeps unplayable status reactive
-                  const issue = issuesTick >= 0 ? getPlaybackIssue(track.id) : null;
-                  return (
-                    <div
-                      key={`${playlist.id}-row-${track.id}-${originalIndex}`}
-                      onClick={() => {
-                        if (isCurrent) {
-                          onTogglePlayPause();
-                        } else {
-                          onPlayTrack(track, playableTracks);
-                        }
-                      }}
-                      role="button"
-                      tabIndex={0}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          if (isCurrent) onTogglePlayPause();
-                          else onPlayTrack(track, playableTracks);
-                        }
-                      }}
-                      className={`w-full min-h-[60px] px-2.5 py-2 rounded-2xl flex items-center gap-3 text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] ${
-                        isCurrent
-                          ? 'bg-[#FF3B5C]/16'
-                          : 'hover:bg-[var(--bg-elevated)]/75'
-                      }`}
-                    >
-                      {/* Preserved Original Track Number or Animated Equalizer */}
-                      <div className="w-7 shrink-0 flex items-center justify-center">
-                        {isCurrent ? (
-                          <AnimatedEqualizerIcon
-                            isPlaying={isPlaying}
-                            size="sm"
-                            barClassName="bg-[#FF3B5C]"
-                          />
-                        ) : (
-                          <span className="text-xs font-semibold kafal-text-muted kafal-tabular">
-                            {originalIndex + 1}
-                          </span>
-                        )}
-                      </div>
-
-                      {/* Square Track Cover */}
-                      <div className="w-11 h-11 aspect-square rounded-xl overflow-hidden shrink-0 bg-[var(--bg-elevated)] border border-[var(--border-hairline)]">
-                        <SafeCoverImage
-                          trackId={track.id}
-                          src={track.thumbnailUrl || playlist.coverUrl}
-                          title={track.title}
-                          artist={track.artist}
-                          fallbackQueryTitle={track.title}
-                          artworkKind="track"
-                          alt={track.title}
-                          variant="tile"
-                          className="w-full h-full aspect-square"
-                          imgClassName="w-full h-full object-cover object-center"
-                        />
-                      </div>
-
-                      {/* Title & Artist */}
-                      <div className="min-w-0 flex-1">
-                        <p
-                          className={`font-display text-sm font-bold truncate leading-snug ${
-                            isCurrent
-                              ? 'text-[#FF3B5C]'
-                              : 'kafal-text-primary'
-                          }`}
-                        >
-                          {track.title}
-                        </p>
-                        <p className="text-xs kafal-text-secondary truncate leading-snug mt-0.5">
-                          {track.artist}
-                        </p>
-                      </div>
-
-                      {/* Duration + Optional Try YouTube + Play Indicator */}
-                      <div className="flex items-center gap-2 shrink-0">
-                        {issue && onTryYouTubeTrack && (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onTryYouTubeTrack(track, playableTracks);
-                            }}
-                            title="Play with YouTube Music fallback"
-                            className="min-h-[28px] px-2.5 py-1 rounded-full bg-[#FF3B5C]/15 border border-[#FF3B5C]/35 hover:bg-[#FF3B5C]/25 text-[#FF3B5C] text-[10px] font-bold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer transition-colors"
-                          >
-                            <Youtube className="w-3 h-3 shrink-0" />
-                            <span>Try YouTube</span>
-                          </button>
-                        )}
-                        <span className="text-xs font-medium kafal-text-muted kafal-tabular">
-                          {formatTrackDuration(track.durationSeconds)}
-                        </span>
-                        <span
-                          aria-hidden="true"
-                          className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors ${
-                            isCurrent
-                              ? 'bg-[#FF3B5C] text-white '
-                              : 'bg-[var(--bg-elevated)] kafal-text-secondary'
-                          }`}
-                        >
-                          {isCurrent && isPlaying ? (
-                            <Pause className="w-3.5 h-3.5 fill-current" />
+                <>
+                  {progressiveTracks.visibleItems.map(({ track, originalIndex }) => {
+                    const isCurrent = currentTrackId === track.id;
+                    // Reading issuesTick keeps unplayable status reactive
+                    const issue = issuesTick >= 0 ? getPlaybackIssue(track.id) : null;
+                    return (
+                      <div
+                        key={`${playlist.id}-row-${track.id}-${originalIndex}`}
+                        onClick={() => {
+                          if (isCurrent) {
+                            onTogglePlayPause();
+                          } else {
+                            onPlayTrack(track, playableTracks);
+                          }
+                        }}
+                        role="button"
+                        tabIndex={0}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            if (isCurrent) onTogglePlayPause();
+                            else onPlayTrack(track, playableTracks);
+                          }
+                        }}
+                        className={`w-full min-h-[60px] px-2.5 py-2 rounded-2xl flex items-center gap-3 text-left transition-colors cursor-pointer [content-visibility:auto] [contain-intrinsic-size:0_64px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] ${
+                          isCurrent
+                            ? 'bg-[#FF3B5C]/16'
+                            : 'hover:bg-[var(--bg-elevated)]/75'
+                        }`}
+                      >
+                        {/* Preserved Original Track Number or Animated Equalizer */}
+                        <div className="w-7 shrink-0 flex items-center justify-center">
+                          {isCurrent ? (
+                            <AnimatedEqualizerIcon
+                              isPlaying={isPlaying}
+                              size="sm"
+                              barClassName="bg-[#FF3B5C]"
+                            />
                           ) : (
-                            <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+                            <span className="text-xs font-semibold kafal-text-muted kafal-tabular">
+                              {originalIndex + 1}
+                            </span>
                           )}
-                        </span>
+                        </div>
+
+                        {/* Square Track Cover */}
+                        <div className="w-11 h-11 aspect-square rounded-xl overflow-hidden shrink-0 bg-[var(--bg-elevated)] border border-[var(--border-hairline)]">
+                          <SafeCoverImage
+                            trackId={track.id}
+                            src={track.thumbnailUrl || playlist.coverUrl}
+                            title={track.title}
+                            artist={track.artist}
+                            fallbackQueryTitle={track.title}
+                            artworkKind="track"
+                            loading="lazy"
+                            alt={track.title}
+                            variant="tile"
+                            className="w-full h-full aspect-square"
+                            imgClassName="w-full h-full object-cover object-center"
+                          />
+                        </div>
+
+                        {/* Title & Artist */}
+                        <div className="min-w-0 flex-1">
+                          <p
+                            className={`font-display text-sm font-bold truncate leading-snug ${
+                              isCurrent
+                                ? 'text-[#FF3B5C]'
+                                : 'kafal-text-primary'
+                            }`}
+                          >
+                            {track.title}
+                          </p>
+                          <p className="text-xs kafal-text-secondary truncate leading-snug mt-0.5">
+                            {track.artist}
+                          </p>
+                        </div>
+
+                        {/* Duration + Optional Try YouTube + Play Indicator */}
+                        <div className="flex items-center gap-2 shrink-0">
+                          {issue && onTryYouTubeTrack && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onTryYouTubeTrack(track, playableTracks);
+                              }}
+                              title="Play with YouTube Music fallback"
+                              className="min-h-[28px] px-2.5 py-1 rounded-full bg-[#FF3B5C]/15 border border-[#FF3B5C]/35 hover:bg-[#FF3B5C]/25 text-[#FF3B5C] text-[10px] font-bold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer transition-colors"
+                            >
+                              <Youtube className="w-3 h-3 shrink-0" />
+                              <span>Try YouTube</span>
+                            </button>
+                          )}
+                          <span className="text-xs font-medium kafal-text-muted kafal-tabular">
+                            {formatTrackDuration(track.durationSeconds)}
+                          </span>
+                          <span
+                            aria-hidden="true"
+                            className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors ${
+                              isCurrent
+                                ? 'bg-[#FF3B5C] text-white '
+                                : 'bg-[var(--bg-elevated)] kafal-text-secondary'
+                            }`}
+                          >
+                            {isCurrent && isPlaying ? (
+                              <Pause className="w-3.5 h-3.5 fill-current" />
+                            ) : (
+                              <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+                            )}
+                          </span>
+                        </div>
                       </div>
+                    );
+                  })}
+                  {progressiveTracks.hasMore && (
+                    <div
+                      ref={progressiveTracks.sentinelRef}
+                      className="py-3 flex justify-center"
+                    >
+                      <button
+                        type="button"
+                        onClick={progressiveTracks.loadMore}
+                        className="min-h-[38px] px-5 py-1.5 rounded-full kafal-feature-pill text-xs font-bold cursor-pointer kafal-press"
+                      >
+                        Load more ({progressiveTracks.remainingCount} remaining)
+                      </button>
                     </div>
-                  );
-                })
+                  )}
+                </>
               )}
             </div>
           </motion.div>

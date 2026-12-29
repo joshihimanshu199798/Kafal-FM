@@ -44,12 +44,27 @@ export interface ImportPlaylistCompletePayload {
   importKind: 'playlist' | 'recommendations';
 }
 
+export interface ImportPlaylistBatchPayload {
+  playlistId: string;
+  playlistName: string;
+  description: string;
+  moodTags?: string[];
+  trackIds: string[];
+  newCustomTracks: Track[];
+  sourceApp: ImportSourceApp;
+  spotifyId?: string;
+  sourceUrl?: string;
+  coverUrl?: string;
+  batchTracks: Track[];
+}
+
 interface ImportPlaylistModalProps {
   isOpen: boolean;
   onClose: () => void;
   allTracks: Track[];
   selectedLanguages: LanguageId[];
   tasteDna?: TasteDnaProfile;
+  onImportBatch?: (payload: ImportPlaylistBatchPayload) => Promise<void> | void;
   onImportComplete: (payload: ImportPlaylistCompletePayload) => void;
 }
 
@@ -67,6 +82,7 @@ export const ImportPlaylistModal: React.FC<ImportPlaylistModalProps> = ({
   allTracks,
   selectedLanguages,
   tasteDna,
+  onImportBatch,
   onImportComplete,
 }) => {
   const prefersReducedMotion = useReducedMotion();
@@ -94,7 +110,16 @@ export const ImportPlaylistModal: React.FC<ImportPlaylistModalProps> = ({
     useState(true);
   const [alsoLikeImported, setAlsoLikeImported] = useState(false);
   const [fetchStage, setFetchStage] = useState<0 | 1 | 2>(0);
+  const [fetchProgressText, setFetchProgressText] = useState<string | null>(null);
   const [previewFilter, setPreviewFilter] = useState<'all' | 'matched' | 'new'>('all');
+  const [previewVisibleCount, setPreviewVisibleCount] = useState(40);
+  const [batchImportState, setBatchImportState] = useState<{
+    active: boolean;
+    saved: number;
+    total: number;
+    batchIndex: number;
+    totalBatches: number;
+  } | null>(null);
 
   useEffect(() => {
     if (!isFetchingUrl) {
@@ -119,7 +144,10 @@ export const ImportPlaylistModal: React.FC<ImportPlaylistModalProps> = ({
     setDraftDesc('');
     setExcludedIndices(new Set());
     setIsFetchingUrl(false);
+    setFetchProgressText(null);
     setPreviewFilter('all');
+    setPreviewVisibleCount(40);
+    setBatchImportState(null);
   };
 
   const applyParsedCandidate = (parsed: ImportedPlaylistCandidate) => {
@@ -147,9 +175,13 @@ export const ImportPlaylistModal: React.FC<ImportPlaylistModalProps> = ({
     const spotifyId = extractSpotifyPlaylistId(cleanUrl);
     if (spotifyId) {
       setIsFetchingUrl(true);
+      setFetchProgressText('Connecting to Spotify...');
       setErrorMessage(null);
       try {
-        const res = await fetchAndImportSpotifyPlaylist(cleanUrl);
+        const res = await fetchAndImportSpotifyPlaylist(cleanUrl, {
+          batchSize: 50,
+          onProgress: (p) => setFetchProgressText(p.message),
+        });
         if (!res.ok) {
           setErrorMessage(res.userMessage);
           return;
@@ -420,8 +452,8 @@ export const ImportPlaylistModal: React.FC<ImportPlaylistModalProps> = ({
     trackMatchFlags.length - matchedTotalCount
   );
 
-  const handleConfirmImport = () => {
-    if (!candidate || !resolutionPreview) return;
+  const handleConfirmImport = async () => {
+    if (!candidate || !resolutionPreview || batchImportState?.active) return;
     const finalName =
       draftName.trim() || candidate.name || 'Imported Playlist';
 
@@ -442,12 +474,74 @@ export const ImportPlaylistModal: React.FC<ImportPlaylistModalProps> = ({
       ? extractSpotifyPlaylistId(candidate.sourceUrl) || undefined
       : undefined;
 
+    const finalDesc =
+      draftDesc.trim() ||
+      candidate.description ||
+      `Imported from ${formatSourceAppLabel(candidate.sourceApp)}`;
+    const playlistId = extractedSpotifyId
+      ? `sp-pl-${extractedSpotifyId}`
+      : `custom-pl-${Date.now()}`;
+    const newCustomIdSet = new Set(resolutionPreview.newCustomTracks.map((t) => t.id));
+
+    // Persist large playlists in safe batches of 40 tracks so IndexedDB stays fast and partial imports never drop
+    const BATCH_SIZE = 40;
+    const totalBatches = Math.max(1, Math.ceil(combinedTracks.length / BATCH_SIZE));
+    if (onImportBatch && combinedTracks.length > BATCH_SIZE) {
+      const accumulatedTrackIds: string[] = [];
+      const accumulatedTracks: Track[] = [];
+      setBatchImportState({
+        active: true,
+        saved: 0,
+        total: combinedTracks.length,
+        batchIndex: 0,
+        totalBatches,
+      });
+
+      for (let i = 0; i < combinedTracks.length; i += BATCH_SIZE) {
+        const chunk = combinedTracks.slice(i, i + BATCH_SIZE);
+        const batchIndex = Math.floor(i / BATCH_SIZE) + 1;
+        accumulatedTracks.push(...chunk);
+        accumulatedTrackIds.push(...chunk.map((t) => t.id));
+        const chunkCustom = chunk.filter((t) => newCustomIdSet.has(t.id));
+
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          try {
+            await onImportBatch({
+              playlistId,
+              playlistName: finalName,
+              description: finalDesc,
+              moodTags: candidate.moodTags,
+              trackIds: [...accumulatedTrackIds],
+              newCustomTracks: chunkCustom,
+              sourceApp: candidate.sourceApp,
+              spotifyId: extractedSpotifyId,
+              sourceUrl: candidate.sourceUrl,
+              coverUrl: candidate.coverUrl || combinedTracks[0]?.thumbnailUrl,
+              batchTracks: [...accumulatedTracks],
+            });
+            break;
+          } catch {
+            if (attempt === 0) {
+              await new Promise((r) => globalThis.setTimeout(r, 250));
+            }
+          }
+        }
+
+        setBatchImportState({
+          active: true,
+          saved: accumulatedTracks.length,
+          total: combinedTracks.length,
+          batchIndex,
+          totalBatches,
+        });
+        await new Promise((r) => globalThis.setTimeout(r, 0));
+      }
+      setBatchImportState(null);
+    }
+
     onImportComplete({
       playlistName: finalName,
-      description:
-        draftDesc.trim() ||
-        candidate.description ||
-        `Imported from ${formatSourceAppLabel(candidate.sourceApp)}`,
+      description: finalDesc,
       sourceApp: candidate.sourceApp,
       coverUrl: candidate.coverUrl || combinedTracks[0]?.thumbnailUrl,
       sourceUrl: candidate.sourceUrl,
@@ -629,11 +723,12 @@ export const ImportPlaylistModal: React.FC<ImportPlaylistModalProps> = ({
                         <div className="flex items-center justify-between text-xs font-semibold">
                           <span className="kafal-text-primary flex items-center gap-2">
                             <Loader2 className="w-3.5 h-3.5 animate-spin text-[#FF3B5C]" />
-                            {fetchStage === 0
-                              ? 'Connecting to source...'
-                              : fetchStage === 1
-                                ? 'Reading playlist tracklist...'
-                                : 'Matching catalog & artwork...'}
+                            {fetchProgressText ||
+                              (fetchStage === 0
+                                ? 'Connecting to source...'
+                                : fetchStage === 1
+                                  ? 'Reading playlist tracklist...'
+                                  : 'Matching catalog & artwork...')}
                           </span>
                           <span className="text-[11px] text-[#FF3B5C] kafal-tabular">
                             {fetchStage === 0 ? '30%' : fetchStage === 1 ? '65%' : '90%'}
@@ -862,73 +957,102 @@ export const ImportPlaylistModal: React.FC<ImportPlaylistModalProps> = ({
                     </div>
                   )}
 
-                  {/* Preview List */}
+                  {/* Chunked Preview List (first 40 rows + Load more for 60fps imports) */}
                   <div className="divide-y divide-[var(--border-hairline)]/60 max-h-56 overflow-y-auto border border-[var(--border-hairline)] rounded-2xl px-2">
-                    {candidate.tracks.map((tr, idx) => {
-                      const isCatalogMatch = Boolean(trackMatchFlags[idx]);
-                      if (previewFilter === 'matched' && !isCatalogMatch) return null;
-                      if (previewFilter === 'new' && isCatalogMatch) return null;
-                      const included = !excludedIndices.has(idx);
+                    {(() => {
+                      const filteredEntries = candidate.tracks
+                        .map((tr, idx) => ({
+                          tr,
+                          idx,
+                          isCatalogMatch: Boolean(trackMatchFlags[idx]),
+                        }))
+                        .filter(({ isCatalogMatch }) => {
+                          if (previewFilter === 'matched' && !isCatalogMatch) return false;
+                          if (previewFilter === 'new' && isCatalogMatch) return false;
+                          return true;
+                        });
+                      const visibleEntries = filteredEntries.slice(0, previewVisibleCount);
+                      const remaining = Math.max(0, filteredEntries.length - visibleEntries.length);
+
                       return (
-                        <button
-                          key={`${tr.title}-${tr.artist}-${idx}`}
-                          type="button"
-                          onClick={() => {
-                            setExcludedIndices((prev) => {
-                              const next = new Set(prev);
-                              if (next.has(idx)) next.delete(idx);
-                              else next.add(idx);
-                              return next;
-                            });
-                          }}
-                          className={`w-full min-h-[44px] py-2 px-1.5 flex items-center gap-2.5 text-left transition-opacity cursor-pointer ${
-                            included ? 'opacity-100' : 'opacity-45'
-                          }`}
-                        >
-                          <span
-                            className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 border ${
-                              included
-                                ? 'bg-[#FF3B5C] border-transparent text-white '
-                                : 'border-[var(--border-ink)]'
-                            }`}
-                          >
-                            {included && <Check className="w-3 h-3 stroke-[3]" />}
-                          </span>
-                          <div className="w-9 h-9 rounded-lg overflow-hidden bg-[var(--bg-elevated)] shrink-0 flex items-center justify-center">
-                            {tr.thumbnailUrl ? (
-                              <SafeCoverImage
-                                src={tr.thumbnailUrl}
-                                alt={tr.title}
-                                title={tr.title}
-                                artist={tr.artist}
-                                className="w-full h-full"
-                                imgClassName="w-full h-full object-cover"
-                              />
-                            ) : (
-                              <Music2 className="w-4 h-4 kafal-text-muted" />
-                            )}
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <p className="text-xs font-bold kafal-text-primary truncate">
-                              {tr.title}
-                            </p>
-                            <p className="text-[11px] kafal-text-muted truncate">
-                              {tr.artist}
-                              {tr.album ? ` · ${tr.album}` : ''}
-                            </p>
-                          </div>
-                          <span
-                            className={`text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 ${
-                              isCatalogMatch
-                                ? 'bg-[#FF3B5C]/12 text-[#FF3B5C]'
-                                : 'bg-[var(--bg-elevated)] kafal-text-muted'
-                            }`}
-                          >
-                            {isCatalogMatch ? 'Matched' : 'New'}
-                          </span>
-                        </button>
+                        <>
+                          {visibleEntries.map(({ tr, idx, isCatalogMatch }) => {
+                            const included = !excludedIndices.has(idx);
+                            return (
+                              <button
+                                key={`${tr.title}-${tr.artist}-${idx}`}
+                                type="button"
+                                onClick={() => {
+                                  setExcludedIndices((prev) => {
+                                    const next = new Set(prev);
+                                    if (next.has(idx)) next.delete(idx);
+                                    else next.add(idx);
+                                    return next;
+                                  });
+                                }}
+                                className={`w-full min-h-[44px] py-2 px-1.5 flex items-center gap-2.5 text-left transition-opacity cursor-pointer ${
+                                  included ? 'opacity-100' : 'opacity-45'
+                                }`}
+                              >
+                                <span
+                                  className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 border ${
+                                    included
+                                      ? 'bg-[#FF3B5C] border-transparent text-white '
+                                      : 'border-[var(--border-ink)]'
+                                  }`}
+                                >
+                                  {included && <Check className="w-3 h-3 stroke-[3]" />}
+                                </span>
+                                <div className="w-9 h-9 rounded-lg overflow-hidden bg-[var(--bg-elevated)] shrink-0 flex items-center justify-center">
+                                  {tr.thumbnailUrl ? (
+                                    <SafeCoverImage
+                                      src={tr.thumbnailUrl}
+                                      alt={tr.title}
+                                      title={tr.title}
+                                      artist={tr.artist}
+                                      loading="lazy"
+                                      className="w-full h-full"
+                                      imgClassName="w-full h-full object-cover"
+                                    />
+                                  ) : (
+                                    <Music2 className="w-4 h-4 kafal-text-muted" />
+                                  )}
+                                </div>
+                                <div className="min-w-0 flex-1">
+                                  <p className="text-xs font-bold kafal-text-primary truncate">
+                                    {tr.title}
+                                  </p>
+                                  <p className="text-[11px] kafal-text-muted truncate">
+                                    {tr.artist}
+                                    {tr.album ? ` · ${tr.album}` : ''}
+                                  </p>
+                                </div>
+                                <span
+                                  className={`text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 ${
+                                    isCatalogMatch
+                                      ? 'bg-[#FF3B5C]/12 text-[#FF3B5C]'
+                                      : 'bg-[var(--bg-elevated)] kafal-text-muted'
+                                  }`}
+                                >
+                                  {isCatalogMatch ? 'Matched' : 'New'}
+                                </span>
+                              </button>
+                            );
+                          })}
+                          {remaining > 0 && (
+                            <div className="py-2 flex justify-center">
+                              <button
+                                type="button"
+                                onClick={() => setPreviewVisibleCount((n) => n + 40)}
+                                className="min-h-[34px] px-4 py-1 rounded-full kafal-feature-pill text-[11px] font-bold cursor-pointer"
+                              >
+                                Load more ({remaining} remaining)
+                              </button>
+                            </div>
+                          )}
+                        </>
                       );
-                    })}
+                    })()}
                   </div>
                 </div>
               )}
@@ -948,23 +1072,32 @@ export const ImportPlaylistModal: React.FC<ImportPlaylistModalProps> = ({
             {candidate && resolutionPreview && (
               <div className="px-5 py-3.5 border-t border-[var(--border-hairline)] flex items-center justify-between gap-3 shrink-0">
                 <p className="text-xs kafal-text-muted kafal-tabular truncate">
-                  {resolutionPreview.resolvedTracks.length +
-                    (includeKafalRecommendations
-                      ? resolutionPreview.extraRecommendations.length
-                      : 0)}{' '}
-                  total songs ready
+                  {batchImportState?.active
+                    ? `Saving batch ${batchImportState.batchIndex}/${batchImportState.totalBatches} · ${batchImportState.saved}/${batchImportState.total} tracks`
+                    : `${
+                        resolutionPreview.resolvedTracks.length +
+                        (includeKafalRecommendations
+                          ? resolutionPreview.extraRecommendations.length
+                          : 0)
+                      } total songs ready`}
                 </p>
                 <button
                   type="button"
-                  disabled={selectedImportedItems.length === 0}
-                  onClick={handleConfirmImport}
+                  disabled={selectedImportedItems.length === 0 || Boolean(batchImportState?.active)}
+                  onClick={() => void handleConfirmImport()}
                   className="min-h-[44px] px-5 py-2 rounded-full kafal-btn-primary text-xs sm:text-sm font-extrabold inline-flex items-center gap-1.5 disabled:opacity-45 cursor-pointer kafal-press whitespace-nowrap shrink-0"
                 >
-                  <Check className="w-4 h-4" />
+                  {batchImportState?.active ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Check className="w-4 h-4" />
+                  )}
                   <span>
-                    {importKind === 'recommendations'
-                      ? 'Save Mix & Recommendations'
-                      : 'Import Playlist'}
+                    {batchImportState?.active
+                      ? `Saving ${batchImportState.saved}/${batchImportState.total}`
+                      : importKind === 'recommendations'
+                        ? 'Save Mix & Recommendations'
+                        : 'Import Playlist'}
                   </span>
                 </button>
               </div>

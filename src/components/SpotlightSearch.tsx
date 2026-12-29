@@ -289,7 +289,7 @@ export const SpotlightSearch: React.FC<SpotlightSearchProps> = ({
               key={sugg}
               type="button"
               onClick={() => onSearchChange(sugg)}
-              className="px-2.5 py-0.5 rounded-full kafal-elevated text-xs kafal-text-primary whitespace-nowrap hover:ring-1 hover:ring-[#FF3B5C]/50 transition-all duration-150 active:scale-95 cursor-pointer shrink-0"
+              className="px-2.5 py-0.5 rounded-full kafal-elevated text-xs kafal-text-primary whitespace-nowrap hover:ring-1 hover:ring-[#10B981]/50 transition-all duration-150 active:scale-95 cursor-pointer shrink-0"
             >
               {sugg}
             </button>
@@ -495,7 +495,7 @@ export const SpotlightSearch: React.FC<SpotlightSearchProps> = ({
                         key={item.videoId}
                         className={`flex items-center gap-3 p-2.5 rounded-xl transition-all animate-fade-in-up ${
                           isTopMatch
-                            ? 'kafal-elevated ring-1 ring-[#FF3B5C]/60 md:col-span-2'
+                            ? 'kafal-elevated ring-1 ring-[#10B981]/60 md:col-span-2'
                             : 'kafal-elevated'
                         }`}
                       >

@@ -48,14 +48,14 @@ export const AiCuratedGlassSection: React.FC<AiCuratedGlassSectionProps> = ({
         className="pointer-events-none absolute -top-16 -right-12 w-48 h-48 rounded-full opacity-35 blur-3xl"
         style={{
           background:
-            'radial-gradient(circle, rgba(255,59,92,0.55) 0%, rgba(168,85,247,0.28) 55%, transparent 75%)',
+            'radial-gradient(circle, rgba(16, 185, 129,0.55) 0%, rgba(168,85,247,0.28) 55%, transparent 75%)',
         }}
       />
 
       {/* Header Row */}
       <div className="relative z-10 flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#FF3B5C]">
+          <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#10B981]">
             <Sparkles className="w-3.5 h-3.5" />
             <span>AI Curator</span>
           </div>
@@ -74,7 +74,7 @@ export const AiCuratedGlassSection: React.FC<AiCuratedGlassSectionProps> = ({
           type="button"
           onClick={onGenerate}
           disabled={isLoading}
-          className="shrink-0 inline-flex items-center gap-1.5 rounded-full bg-[#FF3B5C] hover:bg-[#E11D48] disabled:opacity-60 text-white px-3.5 py-2 text-xs font-bold cursor-pointer active:scale-[0.97] transition-all shadow-[0_6px_18px_-6px_rgba(255,59,92,0.55)]"
+          className="shrink-0 inline-flex items-center gap-1.5 rounded-full bg-[#10B981] hover:bg-[#059669] disabled:opacity-60 text-white px-3.5 py-2 text-xs font-bold cursor-pointer active:scale-[0.97] transition-all shadow-[0_6px_18px_-6px_rgba(16, 185, 129,0.55)]"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
           <span>{result ? 'Refresh' : 'Curate'}</span>
@@ -83,7 +83,7 @@ export const AiCuratedGlassSection: React.FC<AiCuratedGlassSectionProps> = ({
 
       {/* Real Error Banner */}
       {error && !isLoading && (
-        <div className="relative z-10 rounded-2xl bg-[#FF3B5C]/10 border border-[#FF3B5C]/25 px-3.5 py-2.5 text-xs font-medium kafal-text-primary leading-relaxed">
+        <div className="relative z-10 rounded-2xl bg-[#10B981]/10 border border-[#10B981]/25 px-3.5 py-2.5 text-xs font-medium kafal-text-primary leading-relaxed">
           <span>{error}</span>
           {/prepayment credits|billing/i.test(error) && (
             <>
@@ -92,7 +92,7 @@ export const AiCuratedGlassSection: React.FC<AiCuratedGlassSectionProps> = ({
                 href="https://aistudio.google.com/billing"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="font-bold text-[#FF3B5C] underline underline-offset-2 hover:opacity-80"
+                className="font-bold text-[#10B981] underline underline-offset-2 hover:opacity-80"
               >
                 Open AI Studio Billing
               </a>
@@ -154,7 +154,7 @@ export const AiCuratedGlassSection: React.FC<AiCuratedGlassSectionProps> = ({
                     <span
                       className={`absolute right-2 bottom-2 w-8 h-8 rounded-full flex items-center justify-center shadow-lg transition-all ${
                         isCurrent
-                          ? 'bg-[#FF3B5C] text-white opacity-100'
+                          ? 'bg-[#10B981] text-white opacity-100'
                           : 'bg-black/55 backdrop-blur-md text-white opacity-0 group-hover:opacity-100'
                       }`}
                     >
@@ -163,7 +163,7 @@ export const AiCuratedGlassSection: React.FC<AiCuratedGlassSectionProps> = ({
                   </div>
                   <p
                     className={`font-display font-bold text-[12.5px] truncate ${
-                      isCurrent ? 'text-[#FF3B5C]' : 'kafal-text-primary'
+                      isCurrent ? 'text-[#10B981]' : 'kafal-text-primary'
                     }`}
                   >
                     {track.title}
@@ -171,7 +171,7 @@ export const AiCuratedGlassSection: React.FC<AiCuratedGlassSectionProps> = ({
                   <p className="text-[11px] kafal-text-secondary truncate">
                     {track.artist}
                   </p>
-                  <p className="text-[10.5px] text-[#FF3B5C] font-medium truncate mt-0.5">
+                  <p className="text-[10.5px] text-[#10B981] font-medium truncate mt-0.5">
                     {reason}
                   </p>
                 </button>
@@ -231,8 +231,8 @@ export const AiCuratedGlassSection: React.FC<AiCuratedGlassSectionProps> = ({
                         />
                       </div>
                     ) : (
-                      <div className="col-span-2 row-span-2 flex items-center justify-center bg-[#FF3B5C]/20">
-                        <Disc3 className="w-6 h-6 text-[#FF3B5C]" />
+                      <div className="col-span-2 row-span-2 flex items-center justify-center bg-[#10B981]/20">
+                        <Disc3 className="w-6 h-6 text-[#10B981]" />
                       </div>
                     )}
                   </button>
@@ -248,7 +248,7 @@ export const AiCuratedGlassSection: React.FC<AiCuratedGlassSectionProps> = ({
                       <button
                         type="button"
                         onClick={() => onPlayTrack(album.tracks[0], album.tracks)}
-                        className="inline-flex items-center gap-1 rounded-full bg-[#FF3B5C] text-white px-2.5 py-1 text-[10.5px] font-bold cursor-pointer active:scale-[0.96]"
+                        className="inline-flex items-center gap-1 rounded-full bg-[#10B981] text-white px-2.5 py-1 text-[10.5px] font-bold cursor-pointer active:scale-[0.96]"
                       >
                         <Play className="w-2.5 h-2.5 fill-current" />
                         <span>Play</span>
@@ -261,7 +261,7 @@ export const AiCuratedGlassSection: React.FC<AiCuratedGlassSectionProps> = ({
                       >
                         {isSaved ? (
                           <>
-                            <Check className="w-2.5 h-2.5 text-[#FF3B5C]" />
+                            <Check className="w-2.5 h-2.5 text-[#10B981]" />
                             <span>Saved</span>
                           </>
                         ) : (

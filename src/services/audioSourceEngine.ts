@@ -550,10 +550,17 @@ export async function refreshCopyrightFreeCatalog(
 
   if (audiusTracks.length > 0 || archiveTracks.length > 0) {
     try {
+      const stripExpiringStreamUrl = (track: Track): Track => {
+        const url = String(track.audioUrl || '').trim();
+        if (url && /^https?:\/\//i.test(url)) {
+          return { ...track, audioUrl: undefined };
+        }
+        return track;
+      };
       const payload: CachedCopyrightFreePayload = {
         fetchedAt: Date.now(),
-        audiusTracks: audiusTracks.slice(0, 14),
-        archiveTracks: archiveTracks.slice(0, 10),
+        audiusTracks: audiusTracks.slice(0, 14).map(stripExpiringStreamUrl),
+        archiveTracks: archiveTracks.slice(0, 10).map(stripExpiringStreamUrl),
       };
       localStorage.setItem(CC_CACHE_KEY, JSON.stringify(payload));
     } catch {

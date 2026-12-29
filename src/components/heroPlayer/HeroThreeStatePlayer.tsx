@@ -1,0 +1,1721 @@
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { AnimatePresence, motion } from 'motion/react';
+import {
+  AudioLines,
+  ChevronRight,
+  Gauge,
+  Heart,
+  ListMusic,
+  Loader2,
+  Maximize2,
+  Moon,
+  Pause,
+  Play,
+  Repeat,
+  Repeat1,
+  Shuffle,
+  SkipBack,
+  SkipForward,
+  SlidersHorizontal,
+  Sparkles,
+  X,
+} from 'lucide-react';
+import { Track } from '../../data/tracks';
+import { SafeCoverImage } from '../SafeCoverImage';
+import { parseTrackEntities } from '../../utils/trackMetadataParser';
+import {
+  getPlaybackProgressSnapshot,
+  usePlaybackProgress,
+} from '../../utils/playbackProgressStore';
+import { useDynamicTrackTheme } from '../../utils/artworkAmbientGlow';
+import { EqualizerPreset } from '../../utils/audioEqualizer';
+import { SleepTimerMode } from '../PlayerOptionsSheet';
+import { audioEngine } from '../../playback/audioEngine';
+import { getCanonicalTrackKey } from '../../playback/trackKey';
+import { mediaSessionService } from '../../services/mediaSessionService';
+import {
+  TrackLyricsPayload,
+  fetchTrackLyrics,
+  findActiveSyncedLineIndex,
+  getCachedTrackLyrics,
+} from '../../services/lyricsService';
+import { FullBleedHeroArtwork } from './FullBleedHeroArtwork';
+import { HeroSheetMode, QueueAllSongsSheet } from './QueueAllSongsSheet';
+
+const TRACK_LOAD_DEBOUNCE_MS = 120;
+
+export type HeroPlayerState = 'collapsed' | 'peek' | 'expanded';
+
+export interface HeroThreeStatePlayerProps {
+  currentTrack: Track | null;
+  activeQueue: Track[];
+  allTracks: Track[];
+  currentIndex: number;
+  isPlaying: boolean;
+  isFavorite: boolean;
+  isShuffle: boolean;
+  repeatMode: 'off' | 'all' | 'one';
+  volume: number;
+  isMuted: boolean;
+  sleepTimerMode: SleepTimerMode;
+  playbackRate: number;
+  eqPreset: EqualizerPreset;
+  isDark: boolean;
+  isExpandedControlled: boolean;
+  onExpandedChange: (expanded: boolean) => void;
+  onPlayPause: () => void;
+  onNextTrack: () => void;
+  onPreviousTrack: () => void;
+  onSeek: (timeSeconds: number) => void;
+  onSelectQueueIndex: (index: number) => void;
+  onSelectLibraryTrack: (track: Track, list: Track[]) => void;
+  onToggleFavorite: (trackId: string) => void;
+  onToggleShuffle: () => void;
+  onCycleRepeatMode: () => void;
+  onVolumeChange: (volume: number) => void;
+  onToggleMute: () => void;
+  onSelectSleepTimer: (mode: SleepTimerMode) => void;
+  onSelectPlaybackRate: (rate: number) => void;
+  onSelectEqPreset: (preset: EqualizerPreset) => void;
+  onOpenVersionPicker: (track: Track) => void;
+  sourceQualityLabel?: string;
+}
+
+const SLEEP_CYCLE: SleepTimerMode[] = ['off', 15, 30, 'end-of-song'];
+const SPEED_CYCLE = [1, 1.25, 1.5, 0.8];
+const EQ_CYCLE: Array<{ preset: EqualizerPreset; label: string }> = [
+  { preset: 'Flat', label: 'Flat' },
+  { preset: 'Bass Boost', label: 'Bass' },
+  { preset: 'Vocal Clarity', label: 'Vocal' },
+  { preset: 'Acoustic', label: 'Studio' },
+];
+
+function getSleepLabel(mode: SleepTimerMode): string {
+  if (mode === 'off') return 'Off';
+  if (mode === 'end-of-song') return 'End of track';
+  return `${mode}m`;
+}
+
+function getEqShortLabel(preset: EqualizerPreset): string {
+  const found = EQ_CYCLE.find((item) => item.preset === preset);
+  if (found) return found.label;
+  if (preset === 'Midnight Chill') return 'Chill';
+  return preset === 'Custom' ? 'Custom' : 'Flat';
+}
+
+function formatClock(secs: number): string {
+  const safe = Number.isFinite(secs) && secs > 0 ? secs : 0;
+  const m = Math.floor(safe / 60);
+  const s = Math.floor(safe % 60);
+  return `${m}:${s < 10 ? '0' : ''}${s}`;
+}
+
+function formatTrackDuration(secs?: number): string {
+  const safe = typeof secs === 'number' && Number.isFinite(secs) && secs > 0 ? secs : 0;
+  return safe > 0 ? formatClock(safe) : '—';
+}
+
+/* ==========================================================================
+   ISOLATED PROGRESS LEAF COMPONENTS (Prevents re-rendering HeroPlayer & Artwork!)
+   ========================================================================== */
+
+const CollapsedProgressHairline: React.FC<{
+  trackId: string;
+  trackDurationSeconds?: number;
+  accentColor: string;
+}> = memo(({ trackId, trackDurationSeconds, accentColor }) => {
+  const progress = usePlaybackProgress(true);
+  const isCurrent = !progress.trackId || progress.trackId === trackId;
+  const fullDur =
+    typeof trackDurationSeconds === 'number' && trackDurationSeconds >= 45
+      ? trackDurationSeconds
+      : 0;
+  const rawDur = isCurrent ? progress.duration : fullDur || 240;
+  const dur = rawDur > 0 && !(rawDur <= 35 && fullDur >= 45) ? rawDur : fullDur || 240;
+  const cur = isCurrent ? Math.max(0, progress.currentTime) : 0;
+  const ratio = Math.min(1, Math.max(0, dur > 0 ? cur / dur : 0));
+
+  return (
+    <div
+      aria-hidden="true"
+      className="w-full h-[2px] bg-[var(--border-hairline)] overflow-hidden pointer-events-none"
+    >
+      <div
+        style={{
+          transform: `scaleX(${ratio})`,
+          backgroundColor: accentColor,
+        }}
+        className="w-full h-full origin-left will-change-transform"
+      />
+    </div>
+  );
+});
+CollapsedProgressHairline.displayName = 'CollapsedProgressHairline';
+
+const IsolatedSeekSlider: React.FC<{
+  trackId: string;
+  fallbackDuration?: number;
+  accentColor: string;
+  onSeek: (timeSeconds: number) => void;
+}> = memo(({ trackId, fallbackDuration = 240, accentColor, onSeek }) => {
+  const progress = usePlaybackProgress(true);
+  const isTrackMatch = !progress.trackId || progress.trackId === trackId;
+  const rawDur = isTrackMatch ? progress.duration : fallbackDuration;
+  const safeDur = rawDur > 0 ? rawDur : fallbackDuration > 0 ? fallbackDuration : 240;
+  const currentTime = isTrackMatch ? Math.max(0, progress.currentTime) : 0;
+
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const fillRef = useRef<HTMLDivElement | null>(null);
+  const thumbRef = useRef<HTMLSpanElement | null>(null);
+  const curLabelRef = useRef<HTMLSpanElement | null>(null);
+  const draggingRef = useRef(false);
+  const pointerIdRef = useRef<number | null>(null);
+  const rafRef = useRef<number | null>(null);
+  const pendingRatioRef = useRef(0);
+  const safeDurRef = useRef(safeDur);
+  safeDurRef.current = safeDur;
+
+  const applyVisualRatio = useCallback((ratio: number) => {
+    const clamped = Math.min(1, Math.max(0, ratio));
+    const pct = clamped * 100;
+    if (fillRef.current) fillRef.current.style.width = `${pct}%`;
+    if (thumbRef.current) thumbRef.current.style.left = `${pct}%`;
+    if (curLabelRef.current) {
+      curLabelRef.current.textContent = formatClock(clamped * safeDurRef.current);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!draggingRef.current) {
+      applyVisualRatio(safeDur > 0 ? currentTime / safeDur : 0);
+    }
+  }, [applyVisualRatio, currentTime, safeDur]);
+
+  useEffect(() => {
+    return () => {
+      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+    };
+  }, []);
+
+  const resolvePct = useCallback((clientX: number) => {
+    const el = trackRef.current;
+    if (!el) return 0;
+    const rect = el.getBoundingClientRect();
+    return Math.min(1, Math.max(0, (clientX - rect.left) / Math.max(1, rect.width)));
+  }, []);
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    e.stopPropagation();
+    draggingRef.current = true;
+    pointerIdRef.current = e.pointerId;
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+    pendingRatioRef.current = resolvePct(e.clientX);
+    applyVisualRatio(pendingRatioRef.current);
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!draggingRef.current || pointerIdRef.current !== e.pointerId) return;
+    e.stopPropagation();
+    pendingRatioRef.current = resolvePct(e.clientX);
+    if (rafRef.current === null) {
+      rafRef.current = requestAnimationFrame(() => {
+        rafRef.current = null;
+        applyVisualRatio(pendingRatioRef.current);
+      });
+    }
+  };
+
+  const finishDrag = (e: React.PointerEvent<HTMLDivElement>, commit: boolean) => {
+    if (!draggingRef.current) return;
+    e.stopPropagation();
+    const pct = resolvePct(e.clientX);
+    const dur = safeDurRef.current;
+    const safeMax = dur > 1.5 ? dur - 0.8 : dur;
+    const finalTime = Math.min(safeMax, pct * dur);
+    try {
+      if (pointerIdRef.current !== null && e.currentTarget.hasPointerCapture?.(pointerIdRef.current)) {
+        e.currentTarget.releasePointerCapture(pointerIdRef.current);
+      }
+    } catch {
+      // ignore
+    } finally {
+      draggingRef.current = false;
+      pointerIdRef.current = null;
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+      applyVisualRatio(dur > 0 ? finalTime / dur : 0);
+      if (commit) onSeek(finalTime);
+    }
+  };
+
+  const initialRatio = Math.min(1, Math.max(0, safeDur > 0 ? currentTime / safeDur : 0));
+
+  return (
+    <div className="w-full space-y-1.5 select-none">
+      <div className="flex items-center justify-between font-mono text-[11px] font-semibold tabular-nums text-[var(--text-secondary)]">
+        <span ref={curLabelRef}>{formatClock(currentTime)}</span>
+        <span>{formatClock(safeDur)}</span>
+      </div>
+      <div
+        ref={trackRef}
+        role="slider"
+        aria-label="Seek playback position"
+        aria-valuemin={0}
+        aria-valuemax={Math.round(safeDur)}
+        aria-valuenow={Math.round(currentTime)}
+        tabIndex={0}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={(e) => finishDrag(e, true)}
+        onPointerCancel={(e) => finishDrag(e, false)}
+        onLostPointerCapture={(e) => finishDrag(e, false)}
+        style={{ touchAction: 'none' }}
+        className="relative h-6 flex items-center cursor-pointer touch-none"
+      >
+        <div className="w-full h-[4px] rounded-full bg-[var(--scrubber-track)] overflow-hidden pointer-events-none">
+          <div
+            ref={fillRef}
+            className="h-full rounded-full"
+            style={{
+              width: `${initialRatio * 100}%`,
+              backgroundColor: accentColor,
+            }}
+          />
+        </div>
+        <span
+          ref={thumbRef}
+          aria-hidden="true"
+          style={{
+            left: `${initialRatio * 100}%`,
+            backgroundColor: accentColor,
+            transform: 'translate(-50%, -50%)',
+          }}
+          className="absolute top-1/2 w-3.5 h-3.5 rounded-full pointer-events-none"
+        />
+      </div>
+    </div>
+  );
+});
+IsolatedSeekSlider.displayName = 'IsolatedSeekSlider';
+
+const IsolatedInlineLyrics: React.FC<{
+  track: Track;
+  accentColor: string;
+  onSeek: (timeSeconds: number) => void;
+  onExpandLyrics: () => void;
+}> = memo(({ track, accentColor, onSeek, onExpandLyrics }) => {
+  const progress = usePlaybackProgress(true);
+  const currentTime = !progress.trackId || progress.trackId === track.id ? progress.currentTime : 0;
+  const [payload, setPayload] = useState<TrackLyricsPayload | null>(() =>
+    getCachedTrackLyrics(track)
+  );
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    const cached = getCachedTrackLyrics(track);
+    if (cached) {
+      setPayload(cached);
+      if (
+        cached.source === 'lrclib-synced' ||
+        cached.source === 'lrclib-plain' ||
+        cached.source === 'unavailable'
+      ) {
+        setLoading(false);
+        return;
+      }
+    }
+    let cancelled = false;
+    setLoading(true);
+    void fetchTrackLyrics(track, { forceRefresh: false })
+      .then((res) => {
+        if (!cancelled) setPayload(res);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [track]);
+
+  const activeIdx = useMemo(() => {
+    if (!payload || payload.syncedLines.length === 0) return -1;
+    return findActiveSyncedLineIndex(payload.syncedLines, currentTime);
+  }, [currentTime, payload]);
+
+  const visibleSynced = useMemo(() => {
+    if (!payload || payload.syncedLines.length === 0) return [];
+    const center = Math.max(0, activeIdx);
+    const start = Math.max(0, center - 2);
+    return payload.syncedLines.slice(start, start + 8).map((line, i) => ({
+      ...line,
+      isActive: start + i === activeIdx,
+      key: `${start + i}-${line.timeSec}`,
+    }));
+  }, [activeIdx, payload]);
+
+  return (
+    <section className="w-full rounded-[22px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-4 space-y-3">
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-2">
+          <Sparkles className="w-4 h-4" style={{ color: accentColor }} />
+          <h2 className="font-display text-[15px] font-bold text-[var(--text-primary)]">
+            Lyrics
+          </h2>
+        </div>
+        <button
+          type="button"
+          onClick={onExpandLyrics}
+          aria-label="Expand full lyrics"
+          className="h-7 px-2.5 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-[11px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+        >
+          Full view
+        </button>
+      </div>
+
+      {loading && !payload ? (
+        <div className="py-5 flex items-center gap-2 text-xs text-[var(--text-secondary)]">
+          <Loader2 className="w-4 h-4 animate-spin" style={{ color: accentColor }} />
+          <span>Syncing lyrics...</span>
+        </div>
+      ) : visibleSynced.length > 0 ? (
+        <div className="space-y-1.5">
+          {visibleSynced.map((line) => (
+            <button
+              key={line.key}
+              type="button"
+              onClick={() => onSeek(line.timeSec)}
+              style={line.isActive ? { color: accentColor } : undefined}
+              className={`w-full text-left py-0.5 transition-colors cursor-pointer ${
+                line.isActive
+                  ? 'text-[16px] font-bold leading-snug'
+                  : 'text-[13.5px] font-medium text-[var(--text-secondary)] leading-snug hover:text-[var(--text-primary)]'
+              }`}
+            >
+              {line.text || '♪'}
+            </button>
+          ))}
+        </div>
+      ) : payload && payload.plainLines.length > 0 ? (
+        <div className="space-y-1.5">
+          {payload.plainLines.slice(0, 8).map((line, i) => (
+            <p key={i} className="text-[13.5px] font-medium text-[var(--text-secondary)] leading-snug">
+              {line}
+            </p>
+          ))}
+        </div>
+      ) : (
+        <p className="text-xs text-[var(--text-secondary)] py-2">
+          No synced lyrics available for this track.
+        </p>
+      )}
+    </section>
+  );
+});
+IsolatedInlineLyrics.displayName = 'IsolatedInlineLyrics';
+
+const IsolatedQueueSheet: React.FC<{
+  mode: HeroSheetMode;
+  initialQueueTab: 'up-next' | 'lyrics';
+  onClose: () => void;
+  onSwitchMode: (mode: Exclude<HeroSheetMode, null>) => void;
+  activeQueue: Track[];
+  allTracks: Track[];
+  currentIndex: number;
+  currentTrack: Track | null;
+  isPlaying: boolean;
+  accentColor: string;
+  onSelectQueueIndex: (index: number) => void;
+  onSelectLibraryTrack: (track: Track, list: Track[]) => void;
+  onSeek: (timeSeconds: number) => void;
+}> = memo((props) => {
+  const progress = usePlaybackProgress(Boolean(props.mode));
+  const currentTime =
+    props.currentTrack && (!progress.trackId || progress.trackId === props.currentTrack.id)
+      ? Math.max(0, progress.currentTime)
+      : 0;
+  return <QueueAllSongsSheet {...props} currentTime={currentTime} />;
+});
+IsolatedQueueSheet.displayName = 'IsolatedQueueSheet';
+
+/* ==========================================================================
+   MAIN 3-STATE PLAYER (Zero playback-tick re-renders!)
+   ========================================================================== */
+
+export const HeroThreeStatePlayer: React.FC<HeroThreeStatePlayerProps> = memo(
+  ({
+    currentTrack,
+    activeQueue,
+    allTracks,
+    currentIndex,
+    isPlaying,
+    isFavorite,
+    isShuffle,
+    repeatMode,
+    sleepTimerMode,
+    playbackRate,
+    eqPreset,
+    isDark,
+    isExpandedControlled,
+    onExpandedChange,
+    onPlayPause,
+    onNextTrack,
+    onPreviousTrack,
+    onSeek,
+    onSelectQueueIndex,
+    onSelectLibraryTrack,
+    onToggleFavorite,
+    onToggleShuffle,
+    onCycleRepeatMode,
+    onSelectSleepTimer,
+    onSelectPlaybackRate,
+    onSelectEqPreset,
+    onOpenVersionPicker,
+    sourceQualityLabel = 'Audio · HQ',
+  }) => {
+    const [playerState, setPlayerState] = useState<HeroPlayerState>(
+      isExpandedControlled ? 'expanded' : 'collapsed'
+    );
+    const [sheetMode, setSheetMode] = useState<HeroSheetMode>(null);
+    const [queueInitialTab, setQueueInitialTab] = useState<'up-next' | 'lyrics'>('up-next');
+    const [isOptionsOpen, setIsOptionsOpen] = useState(false);
+
+    const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+    const inlineLyricsRef = useRef<HTMLDivElement | null>(null);
+
+    useEffect(() => {
+      setPlayerState((prev) => {
+        if (isExpandedControlled) return 'expanded';
+        return prev === 'expanded' ? 'collapsed' : prev;
+      });
+    }, [isExpandedControlled]);
+
+    // Reset scroll cleanly when opening the expanded player
+    useEffect(() => {
+      if (playerState === 'expanded' && scrollContainerRef.current) {
+        scrollContainerRef.current.scrollTop = 0;
+      }
+    }, [playerState]);
+
+    const goToState = useCallback(
+      (next: HeroPlayerState) => {
+        setPlayerState(next);
+        onExpandedChange(next === 'expanded');
+        if (next !== 'expanded') {
+          setSheetMode(null);
+          setIsOptionsOpen(false);
+        }
+      },
+      [onExpandedChange]
+    );
+
+    const [optimisticIndex, setOptimisticIndex] = useState<number | null>(null);
+    const [optimisticPlaying, setOptimisticPlaying] = useState<boolean | null>(null);
+
+    const safeQueue = useMemo(
+      () => (activeQueue.length > 0 ? activeQueue : currentTrack ? [currentTrack] : []),
+      [activeQueue, currentTrack]
+    );
+
+    const propSafeIndex = useMemo(() => {
+      if (safeQueue.length === 0) return 0;
+      if (currentIndex >= 0 && currentIndex < safeQueue.length) return currentIndex;
+      if (currentTrack) {
+        const hit = safeQueue.findIndex((t) => t.id === currentTrack.id);
+        if (hit >= 0) return hit;
+      }
+      return 0;
+    }, [currentIndex, currentTrack, safeQueue]);
+
+    const safeIndex = useMemo(() => {
+      if (safeQueue.length === 0) return 0;
+      if (optimisticIndex !== null && optimisticIndex >= 0 && optimisticIndex < safeQueue.length) {
+        return optimisticIndex;
+      }
+      return propSafeIndex;
+    }, [optimisticIndex, propSafeIndex, safeQueue.length]);
+
+    const displayTrack = useMemo(
+      () => safeQueue[safeIndex] ?? currentTrack,
+      [currentTrack, safeIndex, safeQueue]
+    );
+    const effectiveIsPlaying = optimisticPlaying !== null ? optimisticPlaying : isPlaying;
+
+    const audioEngineRef = useRef(audioEngine);
+    const queueRef = useRef(safeQueue);
+    const indexRef = useRef(safeIndex);
+    const isPlayingRef = useRef(effectiveIsPlaying);
+    const requestSeqRef = useRef(0);
+    const loadDebounceTimerRef = useRef<number | null>(null);
+    const optimisticPlayTimerRef = useRef<number | null>(null);
+    const optimisticIdxTimerRef = useRef<number | null>(null);
+
+    queueRef.current = safeQueue;
+    indexRef.current = safeIndex;
+    isPlayingRef.current = effectiveIsPlaying;
+
+    const onPlayPauseRef = useRef(onPlayPause);
+    const onNextTrackRef = useRef(onNextTrack);
+    const onPreviousTrackRef = useRef(onPreviousTrack);
+    const onSeekRef = useRef(onSeek);
+    const onSelectQueueIndexRef = useRef(onSelectQueueIndex);
+    const onSelectLibraryTrackRef = useRef(onSelectLibraryTrack);
+    const onToggleFavoriteRef = useRef(onToggleFavorite);
+    const onToggleShuffleRef = useRef(onToggleShuffle);
+    const onCycleRepeatModeRef = useRef(onCycleRepeatMode);
+    const onOpenVersionPickerRef = useRef(onOpenVersionPicker);
+    onPlayPauseRef.current = onPlayPause;
+    onNextTrackRef.current = onNextTrack;
+    onPreviousTrackRef.current = onPreviousTrack;
+    onSeekRef.current = onSeek;
+    onSelectQueueIndexRef.current = onSelectQueueIndex;
+    onSelectLibraryTrackRef.current = onSelectLibraryTrack;
+    onToggleFavoriteRef.current = onToggleFavorite;
+    onToggleShuffleRef.current = onToggleShuffle;
+    onCycleRepeatModeRef.current = onCycleRepeatMode;
+    onOpenVersionPickerRef.current = onOpenVersionPicker;
+
+    useEffect(() => {
+      if (optimisticPlaying !== null && isPlaying === optimisticPlaying) {
+        setOptimisticPlaying(null);
+        if (optimisticPlayTimerRef.current !== null) {
+          window.clearTimeout(optimisticPlayTimerRef.current);
+          optimisticPlayTimerRef.current = null;
+        }
+      }
+    }, [isPlaying, optimisticPlaying]);
+
+    useEffect(() => {
+      if (optimisticIndex !== null && propSafeIndex === optimisticIndex) {
+        setOptimisticIndex(null);
+        if (optimisticIdxTimerRef.current !== null) {
+          window.clearTimeout(optimisticIdxTimerRef.current);
+          optimisticIdxTimerRef.current = null;
+        }
+      }
+    }, [optimisticIndex, propSafeIndex]);
+
+    useEffect(() => {
+      return () => {
+        if (loadDebounceTimerRef.current !== null) window.clearTimeout(loadDebounceTimerRef.current);
+        if (optimisticPlayTimerRef.current !== null) window.clearTimeout(optimisticPlayTimerRef.current);
+        if (optimisticIdxTimerRef.current !== null) window.clearTimeout(optimisticIdxTimerRef.current);
+      };
+    }, []);
+
+    const dynamicTheme = useDynamicTrackTheme(displayTrack, isDark);
+    const accentColor = 'var(--accent)';
+    const accentOnSolid = isDark ? '#080A09' : '#FFFFFF';
+    const accentGlowRgb = dynamicTheme.glowPrimaryRgb || '16, 185, 129';
+
+    const safeCall = useCallback((label: string, fn: () => unknown) => {
+      const seq = ++requestSeqRef.current;
+      try {
+        const result = fn();
+        if (result && typeof (result as Promise<unknown>).then === 'function') {
+          (result as Promise<unknown>).catch((err) => {
+            if (import.meta.env.DEV) {
+              console.warn(`[KafalUI] Async ${label} failed (#${seq}):`, err);
+            }
+          });
+        }
+      } catch (err) {
+        if (import.meta.env.DEV) {
+          console.warn(`[KafalUI] Sync ${label} failed (#${seq}):`, err);
+        }
+      }
+    }, []);
+
+    const togglePlay = useCallback(() => {
+      const engine = audioEngineRef.current;
+      const seq = ++requestSeqRef.current;
+      const nextPlaying = !isPlayingRef.current;
+
+      isPlayingRef.current = nextPlaying;
+      setOptimisticPlaying(nextPlaying);
+
+      if (optimisticPlayTimerRef.current !== null) {
+        window.clearTimeout(optimisticPlayTimerRef.current);
+      }
+      optimisticPlayTimerRef.current = window.setTimeout(() => {
+        if (requestSeqRef.current === seq) {
+          setOptimisticPlaying(null);
+        }
+        optimisticPlayTimerRef.current = null;
+      }, 900);
+
+      try {
+        onPlayPauseRef.current();
+      } catch {
+        // ignore
+      }
+
+      try {
+        if (!nextPlaying) {
+          void Promise.resolve(engine?.pause?.()).catch(() => {});
+        } else {
+          const snap = engine?.getSnapshot?.();
+          const activeTrack = queueRef.current[indexRef.current];
+          if (
+            snap &&
+            snap.status === 'paused' &&
+            activeTrack &&
+            snap.currentTrack?.id === activeTrack.id
+          ) {
+            void Promise.resolve(engine.resume()).catch(() => {});
+          }
+        }
+      } catch {
+        // ignore
+      }
+
+      try {
+        void Promise.resolve(
+          mediaSessionService.setPlaybackState({
+            playbackState: nextPlaying ? 'playing' : 'paused',
+          })
+        ).catch(() => {});
+      } catch {
+        // ignore
+      }
+    }, []);
+
+    const scheduleTrackSelection = useCallback(
+      (targetIndex: number, debounceMs = TRACK_LOAD_DEBOUNCE_MS) => {
+        const q = queueRef.current;
+        if (q.length === 0) return;
+        const wrapped = ((targetIndex % q.length) + q.length) % q.length;
+        const seq = ++requestSeqRef.current;
+
+        indexRef.current = wrapped;
+        setOptimisticIndex(wrapped);
+
+        if (loadDebounceTimerRef.current !== null) {
+          window.clearTimeout(loadDebounceTimerRef.current);
+          loadDebounceTimerRef.current = null;
+        }
+
+        const commitLoad = () => {
+          if (seq !== requestSeqRef.current) return;
+          const liveQ = queueRef.current;
+          const targetTrack = liveQ[wrapped];
+          if (targetTrack) {
+            try {
+              audioEngineRef.current?.beginTrackSelection?.(targetTrack, liveQ);
+            } catch {
+              // ignore
+            }
+          }
+          try {
+            onSelectQueueIndexRef.current(wrapped);
+          } catch {
+            // ignore
+          }
+          if (optimisticIdxTimerRef.current !== null) {
+            window.clearTimeout(optimisticIdxTimerRef.current);
+          }
+          optimisticIdxTimerRef.current = window.setTimeout(() => {
+            if (seq === requestSeqRef.current) {
+              setOptimisticIndex(null);
+            }
+            optimisticIdxTimerRef.current = null;
+          }, 900);
+        };
+
+        if (debounceMs <= 0) {
+          commitLoad();
+        } else {
+          loadDebounceTimerRef.current = window.setTimeout(() => {
+            loadDebounceTimerRef.current = null;
+            commitLoad();
+          }, debounceMs);
+        }
+      },
+      []
+    );
+
+    const handleStepTrack = useCallback(
+      (delta: number, debounceMs = TRACK_LOAD_DEBOUNCE_MS) => {
+        const q = queueRef.current;
+        if (q.length <= 1) {
+          safeCall(delta >= 0 ? 'nextTrack' : 'prevTrack', () =>
+            delta >= 0 ? onNextTrackRef.current() : onPreviousTrackRef.current()
+          );
+          return;
+        }
+        scheduleTrackSelection(indexRef.current + delta, debounceMs);
+      },
+      [safeCall, scheduleTrackSelection]
+    );
+
+    const safeNextTrack = useCallback(() => handleStepTrack(1, TRACK_LOAD_DEBOUNCE_MS), [handleStepTrack]);
+    const safePrevTrack = useCallback(() => handleStepTrack(-1, TRACK_LOAD_DEBOUNCE_MS), [handleStepTrack]);
+    const safeSeek = useCallback((t: number) => safeCall('seek', () => onSeekRef.current(t)), [safeCall]);
+    const safeSelectQueueIndexImmediate = useCallback(
+      (idx: number) => scheduleTrackSelection(idx, 0),
+      [scheduleTrackSelection]
+    );
+    const safeSelectLibraryTrack = useCallback(
+      (track: Track, list: Track[]) =>
+        safeCall('selectLibraryTrack', () => onSelectLibraryTrackRef.current(track, list)),
+      [safeCall]
+    );
+    const safeToggleFavorite = useCallback(
+      (trackId: string) => safeCall('toggleFavorite', () => onToggleFavoriteRef.current(trackId)),
+      [safeCall]
+    );
+    const safeToggleShuffle = useCallback(() => safeCall('toggleShuffle', () => onToggleShuffleRef.current()), [safeCall]);
+    const safeCycleRepeat = useCallback(() => safeCall('cycleRepeat', () => onCycleRepeatModeRef.current()), [safeCall]);
+    const safeOpenVersionPicker = useCallback(
+      (track: Track) => safeCall('openVersionPicker', () => onOpenVersionPickerRef.current(track)),
+      [safeCall]
+    );
+
+    const handleSeekBy = useCallback(
+      (deltaSeconds: number) => {
+        const snap = getPlaybackProgressSnapshot();
+        const dur = snap.duration > 0 ? snap.duration : queueRef.current[indexRef.current]?.durationSeconds || 240;
+        const cur = Math.max(0, snap.currentTime);
+        const safeMax = dur > 1.5 ? dur - 0.8 : dur;
+        safeSeek(Math.max(0, Math.min(safeMax, cur + deltaSeconds)));
+      },
+      [safeSeek]
+    );
+
+    const handleCycleSleep = useCallback(() => {
+      const idx = SLEEP_CYCLE.indexOf(sleepTimerMode);
+      safeCall('sleepTimer', () => onSelectSleepTimer(SLEEP_CYCLE[(idx + 1) % SLEEP_CYCLE.length]));
+    }, [onSelectSleepTimer, safeCall, sleepTimerMode]);
+
+    const handleCycleSpeed = useCallback(() => {
+      const idx = SPEED_CYCLE.findIndex((r) => Math.abs(r - playbackRate) < 0.01);
+      safeCall('playbackRate', () => onSelectPlaybackRate(SPEED_CYCLE[(idx + 1) % SPEED_CYCLE.length]));
+    }, [onSelectPlaybackRate, playbackRate, safeCall]);
+
+    const handleCycleEq = useCallback(() => {
+      const idx = EQ_CYCLE.findIndex((e) => e.preset === eqPreset);
+      safeCall('eqPreset', () => onSelectEqPreset(EQ_CYCLE[(idx + 1) % EQ_CYCLE.length].preset));
+    }, [eqPreset, onSelectEqPreset, safeCall]);
+
+    // Collapsed Mini-Player Capsule ref + rAF swipe gesture
+    const capOuterRef = useRef<HTMLDivElement | null>(null);
+    const capInnerRef = useRef<HTMLDivElement | null>(null);
+    const capRafRef = useRef<number | null>(null);
+    const capOffsetRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+    const capGestureRef = useRef<{
+      active: boolean;
+      startX: number;
+      startY: number;
+      axis: 'none' | 'x' | 'y';
+      didSwipe: boolean;
+    }>({ active: false, startX: 0, startY: 0, axis: 'none', didSwipe: false });
+
+    const applyCapTransform = useCallback((x: number, y: number, snap: boolean) => {
+      const transition = snap ? 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)' : 'none';
+      if (capOuterRef.current) {
+        capOuterRef.current.style.transition = transition;
+        capOuterRef.current.style.transform = `translate3d(0, ${y}px, 0)`;
+      }
+      if (capInnerRef.current) {
+        capInnerRef.current.style.transition = transition;
+        capInnerRef.current.style.transform = `translate3d(${x}px, 0, 0)`;
+      }
+    }, []);
+
+    const resetCapSpring = useCallback(() => {
+      capOffsetRef.current.x = 0;
+      capOffsetRef.current.y = 0;
+      if (capRafRef.current !== null) cancelAnimationFrame(capRafRef.current);
+      capRafRef.current = requestAnimationFrame(() => {
+        capRafRef.current = null;
+        applyCapTransform(0, 0, true);
+      });
+    }, [applyCapTransform]);
+
+    const handleCapPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+      capGestureRef.current = {
+        active: true,
+        startX: e.clientX,
+        startY: e.clientY,
+        axis: 'none',
+        didSwipe: false,
+      };
+    };
+
+    const handleCapPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+      const g = capGestureRef.current;
+      if (!g.active) return;
+      const dx = e.clientX - g.startX;
+      const dy = e.clientY - g.startY;
+      if (g.axis === 'none') {
+        if (Math.abs(dx) > 9 && Math.abs(dx) >= Math.abs(dy)) g.axis = 'x';
+        else if (Math.abs(dy) > 9 && Math.abs(dy) > Math.abs(dx)) g.axis = 'y';
+      }
+      if (g.axis === 'x') {
+        g.didSwipe = true;
+        capOffsetRef.current.x = Math.max(-72, Math.min(72, dx * 0.55));
+        capOffsetRef.current.y = 0;
+      } else if (g.axis === 'y' && dy < 0) {
+        g.didSwipe = true;
+        capOffsetRef.current.x = 0;
+        capOffsetRef.current.y = Math.max(-44, dy * 0.5);
+      } else {
+        return;
+      }
+      if (capRafRef.current === null) {
+        capRafRef.current = requestAnimationFrame(() => {
+          capRafRef.current = null;
+          applyCapTransform(capOffsetRef.current.x, capOffsetRef.current.y, false);
+        });
+      }
+    };
+
+    const handleCapPointerEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+      const g = capGestureRef.current;
+      if (!g.active) return;
+      const dx = e.clientX - g.startX;
+      const dy = e.clientY - g.startY;
+      try {
+        resetCapSpring();
+        if (Math.abs(dy) > Math.abs(dx) && dy < -26) {
+          g.didSwipe = true;
+          goToState(dy < -90 ? 'expanded' : 'peek');
+        } else if (Math.abs(dx) > Math.abs(dy)) {
+          if (dx < -42) {
+            g.didSwipe = true;
+            safeNextTrack();
+          } else if (dx > 42) {
+            g.didSwipe = true;
+            safePrevTrack();
+          }
+        }
+      } finally {
+        g.active = false;
+        g.axis = 'none';
+        window.setTimeout(() => {
+          capGestureRef.current.didSwipe = false;
+        }, 0);
+      }
+    };
+
+    const peekSheetRef = useRef<HTMLDivElement | null>(null);
+    const peekRafRef = useRef<number | null>(null);
+    const peekDragOffsetRef = useRef(0);
+    const peekDragStartYRef = useRef<number | null>(null);
+
+    const applyPeekOffset = useCallback((dy: number, snap: boolean) => {
+      if (!peekSheetRef.current) return;
+      peekSheetRef.current.style.transition = snap
+        ? 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)'
+        : 'none';
+      peekSheetRef.current.style.transform = `translate3d(0, ${dy}px, 0)`;
+    }, []);
+
+    useEffect(() => {
+      return () => {
+        if (capRafRef.current !== null) cancelAnimationFrame(capRafRef.current);
+        if (peekRafRef.current !== null) cancelAnimationFrame(peekRafRef.current);
+      };
+    }, []);
+
+    const upcomingInline = useMemo(() => {
+      const out: Array<{ track: Track; queueIndex: number }> = [];
+      for (let i = safeIndex + 1; i < Math.min(safeQueue.length, safeIndex + 13); i += 1) {
+        out.push({ track: safeQueue[i], queueIndex: i });
+      }
+      return out;
+    }, [safeIndex, safeQueue]);
+
+    if (!displayTrack) return null;
+
+    const displayTrackKey = getCanonicalTrackKey(displayTrack);
+    const parsedCurrent = parseTrackEntities(displayTrack);
+    const displayTitle = parsedCurrent.cleanTitle || displayTrack.title;
+    const displayArtist = parsedCurrent.displayArtistLine || displayTrack.artist;
+    const displaySubtitle = displayTrack.languageLabel
+      ? `${displayTrack.languageLabel.toLowerCase()} · ${parsedCurrent.primaryArtist || displayArtist}`
+      : displayArtist;
+
+    const nextTrackItem = safeQueue[safeIndex + 1] ?? null;
+    const nextTrackParsed = nextTrackItem ? parseTrackEntities(nextTrackItem) : null;
+    const nextTrackTitle = nextTrackItem
+      ? nextTrackParsed?.cleanTitle || nextTrackItem.title
+      : '';
+
+    return (
+      <>
+        {/* ================================================================ */}
+        {/* STATE A — COLLAPSED FLOATING CAPSULE (Zero blur for 60fps)       */}
+        {/* ================================================================ */}
+        <AnimatePresence initial={false}>
+          {playerState === 'collapsed' && (
+            <motion.div
+              key="hero-state-collapsed"
+              ref={capOuterRef}
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 12 }}
+              transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+              onPointerDown={handleCapPointerDown}
+              onPointerMove={handleCapPointerMove}
+              onPointerUp={handleCapPointerEnd}
+              onPointerCancel={() => {
+                capGestureRef.current.active = false;
+                capGestureRef.current.axis = 'none';
+                resetCapSpring();
+              }}
+              onLostPointerCapture={() => {
+                capGestureRef.current.active = false;
+                capGestureRef.current.axis = 'none';
+                resetCapSpring();
+              }}
+              style={{ transform: 'translate3d(0, 0, 0)' }}
+              className="relative pointer-events-auto w-full sm:max-w-[520px] sm:mx-auto rounded-2xl bg-[var(--bg-surface)]/97 border border-[var(--border-hairline)] overflow-hidden select-none touch-pan-y will-change-transform"
+            >
+              <CollapsedProgressHairline
+                trackId={displayTrack.id}
+                trackDurationSeconds={displayTrack.durationSeconds}
+                accentColor={accentColor}
+              />
+
+              <div
+                ref={capInnerRef}
+                style={{ transform: 'translate3d(0, 0, 0)' }}
+                className="px-3 h-[56px] flex items-center gap-2.5 will-change-transform"
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (capGestureRef.current.didSwipe) {
+                      capGestureRef.current.didSwipe = false;
+                      return;
+                    }
+                    goToState('expanded');
+                  }}
+                  aria-label={`Open full player for ${displayTitle}`}
+                  className="flex-1 min-w-0 flex items-center gap-2.5 text-left cursor-pointer"
+                >
+                  <SafeCoverImage
+                    key={displayTrack.id}
+                    trackId={displayTrack.id}
+                    trackKey={displayTrackKey}
+                    videoId={displayTrack.youtubeId}
+                    src={displayTrack.thumbnailUrl}
+                    title={displayTitle}
+                    artist={parsedCurrent.primaryArtist}
+                    durationSeconds={displayTrack.durationSeconds}
+                    alt={displayTitle}
+                    variant="tile"
+                    loading="eager"
+                    className="w-[40px] h-[40px] rounded-xl overflow-hidden shrink-0 bg-[var(--bg-canvas)] border border-[var(--border-hairline)]"
+                    imgClassName="w-full h-full object-cover"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="font-display text-[13.5px] font-bold tracking-[-0.015em] text-[var(--text-primary)] truncate leading-tight">
+                      {displayTitle}
+                    </p>
+                    <p className="text-[11px] text-[var(--text-secondary)] truncate leading-tight mt-0.5">
+                      {displayArtist}
+                    </p>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="hero-mini-all-songs-btn"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSheetMode('all');
+                  }}
+                  aria-label="Open All Songs library"
+                  className="w-9 h-9 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] cursor-pointer active:scale-92 transition-transform shrink-0"
+                >
+                  <ListMusic className="w-[18px] h-[18px]" />
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="hero-mini-play-btn"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    togglePlay();
+                  }}
+                  aria-label={effectiveIsPlaying ? 'Pause' : 'Play'}
+                  style={{ backgroundColor: accentColor, color: accentOnSolid }}
+                  className="w-9 h-9 rounded-full flex items-center justify-center shrink-0 cursor-pointer active:scale-92 transition-transform"
+                >
+                  {effectiveIsPlaying ? (
+                    <Pause className="w-4 h-4 fill-current" />
+                  ) : (
+                    <Play className="w-4 h-4 fill-current ml-0.5" />
+                  )}
+                </button>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* ================================================================ */}
+        {/* PORTALED OVERLAYS: HALF PEEK, SCROLLABLE SEAMLESS PLAYER, SHEETS */}
+        {/* ================================================================ */}
+        {typeof document !== 'undefined' &&
+          createPortal(
+            <>
+              {/* STATE B — HALF PEEK DRAWER */}
+              <AnimatePresence>
+                {playerState === 'peek' && (
+                  <div
+                    data-testid="hero-peek-player"
+                    className="fixed inset-0 z-[70] flex items-end justify-center pointer-events-auto"
+                  >
+                    <motion.div
+                      key="hero-peek-backdrop"
+                      initial={{ opacity: 0 }}
+                      animate={{ opacity: 1 }}
+                      exit={{ opacity: 0 }}
+                      transition={{ duration: 0.16 }}
+                      onClick={() => goToState('collapsed')}
+                      className="fixed inset-0 bg-black/56 pointer-events-auto"
+                    />
+
+                    <motion.div
+                      key="hero-state-peek"
+                      ref={peekSheetRef}
+                      role="dialog"
+                      aria-label="Quick Player Drawer"
+                      initial={{ y: '100%' }}
+                      animate={{ y: 0 }}
+                      exit={{ y: '100%' }}
+                      transition={{ type: 'spring', stiffness: 420, damping: 38, mass: 0.82 }}
+                      style={{
+                        paddingBottom: 'calc(16px + env(safe-area-inset-bottom, 0px))',
+                        transform: 'translate3d(0, 0, 0)',
+                      }}
+                      className="relative z-10 pointer-events-auto w-full max-w-lg bg-[var(--bg-canvas)] rounded-t-[28px] border-t border-x border-[var(--border-hairline)] px-4 pt-2 flex flex-col gap-3.5 overflow-hidden will-change-transform"
+                    >
+                      <div
+                        onPointerDown={(e) => {
+                          peekDragStartYRef.current = e.clientY;
+                          peekDragOffsetRef.current = 0;
+                        }}
+                        onPointerMove={(e) => {
+                          const startY = peekDragStartYRef.current;
+                          if (startY === null) return;
+                          const dy = Math.max(-44, Math.min(120, e.clientY - startY));
+                          peekDragOffsetRef.current = dy;
+                          if (peekRafRef.current === null) {
+                            peekRafRef.current = requestAnimationFrame(() => {
+                              peekRafRef.current = null;
+                              applyPeekOffset(peekDragOffsetRef.current, false);
+                            });
+                          }
+                        }}
+                        onPointerUp={(e) => {
+                          const startY = peekDragStartYRef.current;
+                          try {
+                            if (startY === null) return;
+                            const dy = e.clientY - startY;
+                            if (dy < -28) goToState('expanded');
+                            else if (dy > 28) goToState('collapsed');
+                          } finally {
+                            peekDragStartYRef.current = null;
+                            peekDragOffsetRef.current = 0;
+                            applyPeekOffset(0, true);
+                          }
+                        }}
+                        onPointerCancel={() => {
+                          peekDragStartYRef.current = null;
+                          peekDragOffsetRef.current = 0;
+                          applyPeekOffset(0, true);
+                        }}
+                        onLostPointerCapture={() => {
+                          peekDragStartYRef.current = null;
+                          peekDragOffsetRef.current = 0;
+                          applyPeekOffset(0, true);
+                        }}
+                        className="py-1.5 flex justify-center cursor-grab touch-none"
+                      >
+                        <span className="w-10 h-1 rounded-full bg-[var(--text-secondary)]/35" />
+                      </div>
+
+                      <div className="flex items-center gap-3">
+                        <SafeCoverImage
+                          trackId={displayTrack.id}
+                          trackKey={displayTrackKey}
+                          videoId={displayTrack.youtubeId}
+                          src={displayTrack.thumbnailUrl}
+                          title={displayTitle}
+                          artist={parsedCurrent.primaryArtist}
+                          durationSeconds={displayTrack.durationSeconds}
+                          alt={displayTitle}
+                          variant="tile"
+                          loading="eager"
+                          className="w-12 h-12 rounded-xl overflow-hidden shrink-0 border border-[var(--border-hairline)]"
+                          imgClassName="w-full h-full object-cover"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <h2 className="font-display text-[16px] font-bold tracking-[-0.02em] text-[var(--text-primary)] truncate leading-tight">
+                            {displayTitle}
+                          </h2>
+                          <p className="text-[12px] text-[var(--text-secondary)] truncate mt-0.5">
+                            {displaySubtitle}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => goToState('expanded')}
+                          className="h-8 px-3 rounded-full text-[11px] font-semibold bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[var(--text-primary)] cursor-pointer active:scale-95 shrink-0 whitespace-nowrap"
+                        >
+                          Expand
+                        </button>
+                      </div>
+
+                      <IsolatedSeekSlider
+                        trackId={displayTrack.id}
+                        fallbackDuration={displayTrack.durationSeconds}
+                        accentColor={accentColor}
+                        onSeek={safeSeek}
+                      />
+
+                      <div className="flex items-center justify-center gap-4">
+                        <button
+                          type="button"
+                          onClick={safePrevTrack}
+                          aria-label="Previous track"
+                          className="w-11 h-11 rounded-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] flex items-center justify-center text-[var(--text-primary)] cursor-pointer active:scale-92"
+                        >
+                          <SkipBack className="w-5 h-5 fill-current" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={togglePlay}
+                          aria-label={effectiveIsPlaying ? 'Pause' : 'Play'}
+                          style={{ backgroundColor: accentColor, color: accentOnSolid }}
+                          className="w-16 h-11 rounded-full flex items-center justify-center cursor-pointer active:scale-94"
+                        >
+                          {effectiveIsPlaying ? (
+                            <Pause className="w-5 h-5 fill-current" />
+                          ) : (
+                            <Play className="w-5 h-5 fill-current ml-0.5" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={safeNextTrack}
+                          aria-label="Next track"
+                          className="w-11 h-11 rounded-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] flex items-center justify-center text-[var(--text-primary)] cursor-pointer active:scale-92"
+                        >
+                          <SkipForward className="w-5 h-5 fill-current" />
+                        </button>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setQueueInitialTab('up-next');
+                          setSheetMode('queue');
+                        }}
+                        className="w-full h-11 px-3.5 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] flex items-center justify-between gap-2 text-left cursor-pointer active:scale-[0.99]"
+                      >
+                        <div className="min-w-0 flex items-center gap-2">
+                          <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--text-secondary)] shrink-0">
+                            Up Next
+                          </span>
+                          <span className="text-[12.5px] font-semibold text-[var(--text-primary)] truncate">
+                            {nextTrackTitle || 'End of queue'}
+                          </span>
+                        </div>
+                        <ChevronRight className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
+                      </button>
+                    </motion.div>
+                  </div>
+                )}
+              </AnimatePresence>
+
+              {/* ========================================================== */}
+              {/* STATE C — EXPANDED PLAYER (SEAMLESS MERGE + SCROLLABLE!)   */}
+              {/* First screen: Merged Hero Art -> Control Card -> Lyrics    */}
+              {/* Scroll down: Tools -> Synced Lyrics -> Up Next Queue       */}
+              {/* ========================================================== */}
+              <AnimatePresence>
+                {playerState === 'expanded' && (
+                  <motion.aside
+                    key="hero-state-expanded"
+                    data-testid="hero-expanded-player"
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label={`Now playing: ${displayTitle}`}
+                    initial={{ y: '100%' }}
+                    animate={{ y: 0 }}
+                    exit={{ y: '100%' }}
+                    transition={{ type: 'spring', stiffness: 400, damping: 38, mass: 0.85 }}
+                    style={{
+                      backgroundColor: 'var(--bg-canvas)',
+                      height: '100dvh',
+                      maxHeight: '100dvh',
+                      transform: 'translateZ(0)',
+                    }}
+                    className="fixed inset-0 z-[80] overflow-hidden pointer-events-auto will-change-transform"
+                  >
+                    {/* Subtle Ambient Song-Color Wash spanning the player canvas */}
+                    <div
+                      aria-hidden="true"
+                      style={{
+                        background: `radial-gradient(120% 55% at 50% 0%, rgba(${accentGlowRgb}, ${isDark ? 0.22 : 0.14}) 0%, transparent 72%)`,
+                      }}
+                      className="pointer-events-none absolute inset-0 z-0"
+                    />
+
+                    {/* Native Smooth Scroll Container (60fps Android WebView) */}
+                    <div
+                      ref={scrollContainerRef}
+                      style={{ WebkitOverflowScrolling: 'touch' }}
+                      className="relative z-10 w-full h-full overflow-y-auto overflow-x-hidden overscroll-contain touch-pan-y"
+                    >
+                      {/* Screen 1: Full Seamless Hero + Control Card + Lyrics Bar */}
+                      <div className="min-h-[100dvh] flex flex-col">
+                        {/* Seamless Merged Cover Art Stage (~55dvh, zero hard border cutoff) */}
+                        <div className="relative w-full h-[54dvh] min-h-[290px] max-h-[500px] shrink-0">
+                          <FullBleedHeroArtwork
+                            track={displayTrack}
+                            queueLength={safeQueue.length}
+                            isDark={isDark}
+                            accentGlowRgb={accentGlowRgb}
+                            onCollapse={() => goToState('collapsed')}
+                            onOpenOptions={() => setIsOptionsOpen(true)}
+                            onPrevTrack={safePrevTrack}
+                            onNextTrack={safeNextTrack}
+                            onSeekBy={handleSeekBy}
+                            onTogglePlay={togglePlay}
+                          />
+                        </div>
+
+                        {/* Merged Control Deck right below artwork (negative margin tucks cleanly into gradient melt) */}
+                        <div className="relative z-20 w-full max-w-lg mx-auto px-3.5 -mt-8 flex-1 flex flex-col justify-end gap-3 pb-4">
+                          {/* Main Control Card */}
+                          <div className="w-full rounded-[24px] bg-[var(--bg-surface)]/92 border border-[var(--border-hairline)] px-4 py-4 flex flex-col gap-4">
+                            <div className="flex items-center justify-between gap-2">
+                              <button
+                                type="button"
+                                data-testid="hero-like-btn"
+                                onClick={() => safeToggleFavorite(displayTrack.id)}
+                                aria-label={isFavorite ? 'Unlike song' : 'Like song'}
+                                style={isFavorite ? { color: accentColor } : undefined}
+                                className="w-10 h-10 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] active:scale-90 transition-transform cursor-pointer shrink-0"
+                              >
+                                <Heart className={`w-5 h-5 ${isFavorite ? 'fill-current' : ''}`} />
+                              </button>
+
+                              <div className="min-w-0 flex-1 text-center">
+                                <h1
+                                  data-testid="hero-track-title"
+                                  className="font-display text-[21px] sm:text-[23px] font-extrabold tracking-[-0.025em] leading-[1.15] text-[var(--text-primary)] truncate"
+                                >
+                                  {displayTitle}
+                                </h1>
+                                <p className="text-[13px] font-medium text-[var(--text-secondary)] truncate mt-0.5">
+                                  {displaySubtitle}
+                                </p>
+                              </div>
+
+                              <button
+                                type="button"
+                                data-testid="hero-queue-btn"
+                                onClick={() => {
+                                  setQueueInitialTab('up-next');
+                                  setSheetMode('queue');
+                                }}
+                                aria-label="Open Up Next queue"
+                                className="w-10 h-10 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] active:scale-90 transition-transform cursor-pointer shrink-0"
+                              >
+                                <ListMusic className="w-5 h-5" />
+                              </button>
+                            </div>
+
+                            {/* Isolated Ref/rAF Horizontal Seek Bar */}
+                            <IsolatedSeekSlider
+                              trackId={displayTrack.id}
+                              fallbackDuration={displayTrack.durationSeconds}
+                              accentColor={accentColor}
+                              onSeek={safeSeek}
+                            />
+
+                            {/* Transport Row: Shuffle | Prev | Play Pill | Next | Repeat */}
+                            <div className="flex items-center justify-between gap-2 pt-0.5">
+                              <button
+                                type="button"
+                                data-testid="hero-shuffle-btn"
+                                onClick={safeToggleShuffle}
+                                aria-label="Toggle shuffle"
+                                style={isShuffle ? { color: accentColor } : undefined}
+                                className="w-10 h-10 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] active:scale-90 transition-transform cursor-pointer shrink-0"
+                              >
+                                <Shuffle className="w-[18px] h-[18px]" />
+                              </button>
+
+                              <button
+                                type="button"
+                                data-testid="hero-prev-btn"
+                                onClick={safePrevTrack}
+                                aria-label="Previous track"
+                                className="w-12 h-12 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-hairline)] flex items-center justify-center text-[var(--text-primary)] active:scale-92 transition-transform cursor-pointer shrink-0"
+                              >
+                                <SkipBack className="w-5 h-5 fill-current" />
+                              </button>
+
+                              <button
+                                type="button"
+                                data-testid="hero-play-btn"
+                                onClick={togglePlay}
+                                aria-label={effectiveIsPlaying ? 'Pause playback' : 'Resume playback'}
+                                style={{ backgroundColor: accentColor, color: accentOnSolid }}
+                                className="h-12 min-w-[74px] px-6 rounded-full flex items-center justify-center active:scale-94 transition-transform cursor-pointer shrink-0"
+                              >
+                                {effectiveIsPlaying ? (
+                                  <Pause className="w-5 h-5 fill-current" />
+                                ) : (
+                                  <Play className="w-5 h-5 fill-current ml-0.5" />
+                                )}
+                              </button>
+
+                              <button
+                                type="button"
+                                data-testid="hero-next-btn"
+                                onClick={safeNextTrack}
+                                aria-label="Next track"
+                                className="w-12 h-12 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-hairline)] flex items-center justify-center text-[var(--text-primary)] active:scale-92 transition-transform cursor-pointer shrink-0"
+                              >
+                                <SkipForward className="w-5 h-5 fill-current" />
+                              </button>
+
+                              <button
+                                type="button"
+                                data-testid="hero-repeat-btn"
+                                onClick={safeCycleRepeat}
+                                aria-label={`Repeat mode: ${repeatMode}`}
+                                style={repeatMode !== 'off' ? { color: accentColor } : undefined}
+                                className="w-10 h-10 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] active:scale-90 transition-transform cursor-pointer shrink-0"
+                              >
+                                {repeatMode === 'one' ? (
+                                  <Repeat1 className="w-[18px] h-[18px]" />
+                                ) : (
+                                  <Repeat className="w-[18px] h-[18px]" />
+                                )}
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* Lyrics Bar — Scrolls cleanly to inline Lyrics below */}
+                          <button
+                            type="button"
+                            data-testid="hero-lyrics-bar-btn"
+                            onClick={() => {
+                              inlineLyricsRef.current?.scrollIntoView({
+                                behavior: 'smooth',
+                                block: 'start',
+                              });
+                            }}
+                            className="w-full h-14 px-5 rounded-[18px] bg-[var(--bg-surface)]/92 border border-[var(--border-hairline)] flex items-center justify-between text-left hover:border-[var(--accent)]/40 active:scale-[0.99] transition-colors cursor-pointer shrink-0"
+                          >
+                            <span className="font-display text-[15px] font-bold text-[var(--text-primary)]">
+                              Lyrics
+                            </span>
+                            <span className="w-8 h-8 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-hairline)] flex items-center justify-center text-[var(--text-secondary)]">
+                              <Maximize2 className="w-3.5 h-3.5" />
+                            </span>
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Below the Fold (Smooth Vertical Scroll Inside Expanded Player!) */}
+                      <div
+                        style={{ paddingBottom: 'max(28px, env(safe-area-inset-bottom, 0px))' }}
+                        className="w-full max-w-lg mx-auto px-3.5 pt-1 flex flex-col gap-3"
+                      >
+                        {/* Quick Playback Controls Strip */}
+                        <div className="grid grid-cols-3 gap-2">
+                          <button
+                            type="button"
+                            onClick={handleCycleSleep}
+                            className="h-12 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] flex items-center justify-center gap-1.5 text-xs font-semibold text-[var(--text-primary)] cursor-pointer active:scale-95"
+                          >
+                            <Moon
+                              className="w-3.5 h-3.5"
+                              style={{ color: sleepTimerMode !== 'off' ? accentColor : 'var(--text-secondary)' }}
+                            />
+                            <span>{getSleepLabel(sleepTimerMode)}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleCycleSpeed}
+                            className="h-12 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] flex items-center justify-center gap-1.5 text-xs font-semibold text-[var(--text-primary)] cursor-pointer active:scale-95"
+                          >
+                            <Gauge
+                              className="w-3.5 h-3.5"
+                              style={{ color: playbackRate !== 1 ? accentColor : 'var(--text-secondary)' }}
+                            />
+                            <span className="font-mono tabular-nums">
+                              {playbackRate === 1.25 ? '1.25×' : `${playbackRate.toFixed(1)}×`}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleCycleEq}
+                            className="h-12 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] flex items-center justify-center gap-1.5 text-xs font-semibold text-[var(--text-primary)] cursor-pointer active:scale-95"
+                          >
+                            <SlidersHorizontal
+                              className="w-3.5 h-3.5"
+                              style={{ color: eqPreset !== 'Flat' ? accentColor : 'var(--text-secondary)' }}
+                            />
+                            <span>{getEqShortLabel(eqPreset)}</span>
+                          </button>
+                        </div>
+
+                        {/* Inline Synced Lyrics Card */}
+                        <div ref={inlineLyricsRef}>
+                          <IsolatedInlineLyrics
+                            track={displayTrack}
+                            accentColor={accentColor}
+                            onSeek={safeSeek}
+                            onExpandLyrics={() => {
+                              setQueueInitialTab('lyrics');
+                              setSheetMode('queue');
+                            }}
+                          />
+                        </div>
+
+                        {/* Inline Up Next Queue Section */}
+                        <section className="w-full rounded-[22px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-4 space-y-2.5">
+                          <div className="flex items-center justify-between">
+                            <h2 className="font-display text-[15px] font-bold text-[var(--text-primary)]">
+                              Up Next
+                            </h2>
+                            <button
+                              type="button"
+                              onClick={() => setSheetMode('all')}
+                              className="h-7 px-2.5 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-[11px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                            >
+                              All Songs
+                            </button>
+                          </div>
+
+                          {upcomingInline.length === 0 ? (
+                            <p className="text-xs text-[var(--text-secondary)] py-2">
+                              End of queue — tap All Songs to keep listening.
+                            </p>
+                          ) : (
+                            <div className="divide-y divide-[var(--border-hairline)]">
+                              {upcomingInline.map(({ track: qt, queueIndex }) => {
+                                const p = parseTrackEntities(qt);
+                                const qTitle = p.cleanTitle || qt.title;
+                                const qArtist = p.displayArtistLine || qt.artist;
+                                return (
+                                  <button
+                                    key={`inline-q-${qt.id}-${queueIndex}`}
+                                    type="button"
+                                    onClick={() => safeSelectQueueIndexImmediate(queueIndex)}
+                                    className="w-full py-2 flex items-center gap-3 text-left hover:bg-black/[0.03] dark:hover:bg-white/[0.04] cursor-pointer rounded-lg px-1"
+                                  >
+                                    <SafeCoverImage
+                                      trackId={qt.id}
+                                      trackKey={getCanonicalTrackKey(qt)}
+                                      videoId={qt.youtubeId}
+                                      src={qt.thumbnailUrl}
+                                      title={qTitle}
+                                      artist={p.primaryArtist}
+                                      durationSeconds={qt.durationSeconds}
+                                      alt={qTitle}
+                                      variant="tile"
+                                      loading="lazy"
+                                      className="w-10 h-10 rounded-lg overflow-hidden shrink-0 border border-[var(--border-hairline)]"
+                                      imgClassName="w-full h-full object-cover"
+                                    />
+                                    <div className="min-w-0 flex-1">
+                                      <p className="text-[13px] font-bold text-[var(--text-primary)] truncate">
+                                        {qTitle}
+                                      </p>
+                                      <p className="text-[11.5px] text-[var(--text-secondary)] truncate">
+                                        {qArtist}
+                                      </p>
+                                    </div>
+                                    <span className="font-mono text-[11px] tabular-nums text-[var(--text-secondary)] shrink-0">
+                                      {formatTrackDuration(qt.durationSeconds)}
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </section>
+
+                        {/* Switch Audio Version Button */}
+                        <button
+                          type="button"
+                          onClick={() => safeOpenVersionPicker(displayTrack)}
+                          className="w-full h-12 px-4 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] flex items-center justify-between text-left cursor-pointer active:scale-[0.99]"
+                        >
+                          <span className="flex items-center gap-2.5 text-[13px] font-semibold text-[var(--text-primary)]">
+                            <AudioLines className="w-4 h-4" style={{ color: accentColor }} />
+                            <span>Wrong version? Switch · {sourceQualityLabel}</span>
+                          </span>
+                          <ChevronRight className="w-4 h-4 text-[var(--text-secondary)]" />
+                        </button>
+                      </div>
+                    </div>
+                  </motion.aside>
+                )}
+              </AnimatePresence>
+
+              {/* Compact Options Sheet triggered by (...) button on artwork */}
+              <AnimatePresence>
+                {isOptionsOpen && playerState === 'expanded' && (
+                  <div className="fixed inset-0 z-[88] flex items-end justify-center pointer-events-auto">
+                    <motion.div
+                      key="hero-options-backdrop"
+                      initial={{ opacity: 0 }}
+                      animate={{ opacity: 1 }}
+                      exit={{ opacity: 0 }}
+                      transition={{ duration: 0.16 }}
+                      onClick={() => setIsOptionsOpen(false)}
+                      className="fixed inset-0 bg-black/52"
+                    />
+                    <motion.div
+                      key="hero-options-sheet"
+                      role="dialog"
+                      aria-modal="true"
+                      aria-label="Player options"
+                      initial={{ y: '100%' }}
+                      animate={{ y: 0 }}
+                      exit={{ y: '100%' }}
+                      transition={{ type: 'spring', stiffness: 420, damping: 38 }}
+                      style={{ paddingBottom: 'calc(18px + env(safe-area-inset-bottom, 0px))' }}
+                      className="relative z-10 w-full max-w-lg rounded-t-[24px] bg-[var(--bg-surface)] border-t border-x border-[var(--border-hairline)] px-4 pt-3 space-y-3"
+                    >
+                      <div className="flex items-center justify-between pb-2 border-b border-[var(--border-hairline)]">
+                        <span className="font-display text-[15px] font-bold text-[var(--text-primary)]">
+                          Playback Options
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setIsOptionsOpen(false)}
+                          aria-label="Close options"
+                          className="w-8 h-8 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-hairline)] flex items-center justify-center text-[var(--text-secondary)] cursor-pointer"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-2">
+                        <button
+                          type="button"
+                          onClick={handleCycleSleep}
+                          className="h-14 rounded-2xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] flex flex-col items-center justify-center gap-1 cursor-pointer active:scale-95"
+                        >
+                          <Moon
+                            className="w-4 h-4"
+                            style={{ color: sleepTimerMode !== 'off' ? accentColor : 'var(--text-secondary)' }}
+                          />
+                          <span className="text-[11px] font-semibold text-[var(--text-primary)]">
+                            {getSleepLabel(sleepTimerMode)}
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={handleCycleSpeed}
+                          className="h-14 rounded-2xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] flex flex-col items-center justify-center gap-1 cursor-pointer active:scale-95"
+                        >
+                          <Gauge
+                            className="w-4 h-4"
+                            style={{ color: playbackRate !== 1 ? accentColor : 'var(--text-secondary)' }}
+                          />
+                          <span className="font-mono text-[11px] font-semibold tabular-nums text-[var(--text-primary)]">
+                            {playbackRate === 1.25 ? '1.25×' : `${playbackRate.toFixed(1)}×`}
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={handleCycleEq}
+                          className="h-14 rounded-2xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] flex flex-col items-center justify-center gap-1 cursor-pointer active:scale-95"
+                        >
+                          <SlidersHorizontal
+                            className="w-4 h-4"
+                            style={{ color: eqPreset !== 'Flat' ? accentColor : 'var(--text-secondary)' }}
+                          />
+                          <span className="text-[11px] font-semibold text-[var(--text-primary)]">
+                            {getEqShortLabel(eqPreset)}
+                          </span>
+                        </button>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsOptionsOpen(false);
+                            safeOpenVersionPicker(displayTrack);
+                          }}
+                          className="w-full h-12 px-4 rounded-2xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] flex items-center justify-between text-left cursor-pointer"
+                        >
+                          <span className="flex items-center gap-2.5 text-sm font-semibold text-[var(--text-primary)]">
+                            <AudioLines className="w-4 h-4" style={{ color: accentColor }} />
+                            <span>Switch Version · {sourceQualityLabel}</span>
+                          </span>
+                          <ChevronRight className="w-4 h-4 text-[var(--text-secondary)]" />
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsOptionsOpen(false);
+                            setSheetMode('all');
+                          }}
+                          className="w-full h-12 px-4 rounded-2xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] flex items-center justify-between text-left cursor-pointer"
+                        >
+                          <span className="flex items-center gap-2.5 text-sm font-semibold text-[var(--text-primary)]">
+                            <ListMusic className="w-4 h-4" style={{ color: accentColor }} />
+                            <span>All Songs ({allTracks.length || safeQueue.length})</span>
+                          </span>
+                          <ChevronRight className="w-4 h-4 text-[var(--text-secondary)]" />
+                        </button>
+                      </div>
+                    </motion.div>
+                  </div>
+                )}
+              </AnimatePresence>
+
+              {/* Isolated Queue / All Songs Sheet (Only subscribes to progress when open) */}
+              <IsolatedQueueSheet
+                mode={sheetMode}
+                initialQueueTab={queueInitialTab}
+                onClose={() => setSheetMode(null)}
+                onSwitchMode={(next) => setSheetMode(next)}
+                activeQueue={safeQueue}
+                allTracks={allTracks}
+                currentIndex={safeIndex}
+                currentTrack={displayTrack}
+                isPlaying={effectiveIsPlaying}
+                accentColor={accentColor}
+                onSelectQueueIndex={safeSelectQueueIndexImmediate}
+                onSelectLibraryTrack={safeSelectLibraryTrack}
+                onSeek={safeSeek}
+              />
+            </>,
+            document.body
+          )}
+      </>
+    );
+  }
+);
+
+HeroThreeStatePlayer.displayName = 'HeroThreeStatePlayer';

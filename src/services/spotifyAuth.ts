@@ -1020,6 +1020,113 @@ export async function fetchSpotifyPlaylistItems(
   return { ok: true, data: tracks };
 }
 
+export interface SpotifyPlaylistBatchProgress {
+  loaded: number;
+  total: number;
+  batchIndex: number;
+  batchItems: SpotifySafeTrackItem[];
+}
+
+/**
+ * Fetches all items of a Spotify playlist in safe batches of 25–50 songs with
+ * retry/backoff on transient errors (429/5xx/network). Calls `onBatch` immediately
+ * after each completed batch so callers can persist partial imports to IndexedDB.
+ */
+export async function fetchSpotifyPlaylistItemsPaginated(
+  playlistId: string,
+  options?: {
+    batchSize?: number;
+    maxTracks?: number;
+    onBatch?: (progress: SpotifyPlaylistBatchProgress) => Promise<void> | void;
+  }
+): Promise<SpotifyResult<{ items: SpotifySafeTrackItem[]; total: number; partial?: boolean }>> {
+  const cleanId = playlistId.trim();
+  if (!cleanId) {
+    return {
+      ok: false,
+      userMessage: 'Invalid Spotify playlist ID.',
+      code: 'INVALID_ID',
+    };
+  }
+
+  const batchSize = Math.min(50, Math.max(25, Math.floor(options?.batchSize ?? 50)));
+  const maxTracks = Math.min(2000, Math.max(batchSize, Math.floor(options?.maxTracks ?? 1000)));
+  const collected: SpotifySafeTrackItem[] = [];
+  let offset = 0;
+  let total = 0;
+  let batchIndex = 0;
+  let partial = false;
+
+  while (offset < maxTracks) {
+    let pageRes: SpotifyResult<{ items?: unknown[]; total?: number; next?: string | null }> | null =
+      null;
+
+    // Retry transient failures up to 2 extra times with gentle backoff
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      pageRes = await spotifyApiFetch<{ items?: unknown[]; total?: number; next?: string | null }>(
+        `/playlists/${encodeURIComponent(cleanId)}/items?limit=${batchSize}&offset=${offset}`
+      );
+      if (pageRes.ok) break;
+      const retryable =
+        pageRes.status === 429 ||
+        (typeof pageRes.status === 'number' && pageRes.status >= 500) ||
+        pageRes.code === 'NETWORK_ERROR' ||
+        pageRes.code === 'TIMEOUT';
+      if (!retryable || attempt === 2) break;
+      await sleepMs(600 * (attempt + 1));
+    }
+
+    if (!pageRes || !pageRes.ok) {
+      if (collected.length > 0) {
+        partial = true;
+        break;
+      }
+      return forwardError(
+        pageRes || {
+          userMessage: 'Failed to load Spotify playlist tracks.',
+          code: 'BATCH_FAILED',
+        }
+      );
+    }
+
+    const rawItems = Array.isArray(pageRes.data.items) ? pageRes.data.items : [];
+    const batchItems = rawItems
+      .map(parseSpotifyTrackObject)
+      .filter((t): t is SpotifySafeTrackItem => Boolean(t));
+
+    if (typeof pageRes.data.total === 'number' && Number.isFinite(pageRes.data.total)) {
+      total = pageRes.data.total;
+    }
+
+    collected.push(...batchItems);
+    const effectiveTotal = total > 0 ? Math.min(total, maxTracks) : collected.length;
+    batchIndex += 1;
+
+    if (options?.onBatch && batchItems.length > 0) {
+      await options.onBatch({
+        loaded: collected.length,
+        total: effectiveTotal,
+        batchIndex,
+        batchItems,
+      });
+    }
+
+    if (!pageRes.data.next || rawItems.length < batchSize) {
+      break;
+    }
+    offset += rawItems.length;
+  }
+
+  return {
+    ok: true,
+    data: {
+      items: collected,
+      total: total || collected.length,
+      partial,
+    },
+  };
+}
+
 /**
  * Allowed Personal-tier endpoint: `GET https://api.spotify.com/v1/me/top/artists?limit=10`
  */

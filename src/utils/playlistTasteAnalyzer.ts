@@ -984,7 +984,6 @@ export async function fetchLatestReleasesForSimilarArtists(params: {
               ...existingMatch,
               thumbnailUrl:
                 sanitizeImageUrl(song.artworkUrl600) || existingMatch.thumbnailUrl,
-              audioUrl: existingMatch.audioUrl || song.previewUrl,
             }),
             reason: `New from ${edge.peerArtist} · Similar to ${edge.seedArtist}`,
             score: 26 + edge.weight,
@@ -1028,8 +1027,8 @@ export async function fetchLatestReleasesForSimilarArtists(params: {
           folkForm: song.primaryGenreName || `${edge.languageLabel} Contemporary`,
           instruments: ['Vocals', 'Synth', 'Percussion'],
           youtubeId: donorTrack?.youtubeId || '',
-          audioUrl: song.previewUrl || donorTrack?.audioUrl,
-          audioSource: song.previewUrl ? 'stream' : donorTrack?.audioSource,
+          audioUrl: donorTrack?.audioUrl,
+          audioSource: donorTrack?.audioSource,
           thumbnailUrl:
             sanitizeImageUrl(song.artworkUrl600) || donorTrack?.thumbnailUrl,
           durationSeconds: song.durationSeconds,

@@ -131,6 +131,7 @@ interface Dossier360SheetProps {
   playbackMode: PlaybackMode;
   onPlaybackModeChange: (mode: PlaybackMode) => void;
   isFullScreenOpen: boolean;
+  hideVisualOverlay?: boolean;
   webSources?: GroundedSource[];
   activeMediaOverride: {
     title: string;
@@ -319,6 +320,7 @@ export const Dossier360Sheet: React.FC<Dossier360SheetProps> = ({
   playbackMode,
   onPlaybackModeChange,
   isFullScreenOpen,
+  hideVisualOverlay = false,
   activeMediaOverride,
   onSetActiveMediaOverride,
   onCloseFullScreen,
@@ -1125,21 +1127,24 @@ export const Dossier360Sheet: React.FC<Dossier360SheetProps> = ({
       )}
 
       {/* Dimmed Backdrop when Full-Screen Now Playing is Open */}
-      <AnimatePresence>
-        {isFullScreenOpen && (
-          <motion.div
-            key="now-playing-backdrop"
-            aria-hidden="true"
-            onClick={onCloseFullScreen}
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-            className="fixed inset-0 z-[52] bg-black/55 backdrop-blur-xs"
-          />
-        )}
-      </AnimatePresence>
+      {!hideVisualOverlay && (
+        <AnimatePresence>
+          {isFullScreenOpen && (
+            <motion.div
+              key="now-playing-backdrop"
+              aria-hidden="true"
+              onClick={onCloseFullScreen}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+              className="fixed inset-0 z-[52] bg-black/55 backdrop-blur-xs"
+            />
+          )}
+        </AnimatePresence>
+      )}
 
+      {!hideVisualOverlay && (
       <motion.aside
         role={isFullScreenOpen ? 'dialog' : undefined}
         aria-modal={isFullScreenOpen ? true : undefined}
@@ -2817,6 +2822,7 @@ export const Dossier360Sheet: React.FC<Dossier360SheetProps> = ({
           </section>
         </div>
       </motion.aside>
+      )}
 
       {/* Track Options & Queue Overflow Sheet */}
       {/* Multilingual Lyrics, Phonetics & Notes Slide-Up Sheet */}

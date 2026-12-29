@@ -142,12 +142,18 @@ export function readRecentDiscoveredArtists(): ArtistProfile[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed
-      .filter(
-        (x): x is ArtistProfile =>
-          Boolean(x && typeof x.id === 'string' && typeof x.name === 'string')
-      )
-      .slice(0, 12);
+    const seenIds = new Set<string>();
+    const unique: ArtistProfile[] = [];
+    for (const item of parsed) {
+      if (!item || typeof item.id !== 'string' || typeof item.name !== 'string') {
+        continue;
+      }
+      if (seenIds.has(item.id)) continue;
+      seenIds.add(item.id);
+      unique.push(item);
+      if (unique.length >= 12) break;
+    }
+    return unique;
   } catch {
     return [];
   }
@@ -173,16 +179,22 @@ export function saveRecentDiscoveredArtist(artist: ArtistProfile): ArtistProfile
 }
 
 export function slugifyLiveArtistId(name: string): string {
-  const base = normalizeArtistSearchText(name)
+  const norm = normalizeArtistSearchText(name);
+  const fullAscii = norm
     .replace(/[^a-z0-9\s]/g, '')
     .trim()
-    .replace(/\s+/g, '-')
-    .slice(0, 48);
-  if (base) return `custom-artist-${base}`;
-  let hash = 0;
-  for (let i = 0; i < name.length; i += 1) {
-    hash = (hash * 31 + name.charCodeAt(i)) >>> 0;
+    .replace(/\s+/g, '-');
+  const base = fullAscii.slice(0, 48);
+  const hasNonAscii = /[^\x00-\x7f]/.test(norm);
+  const wasTruncated = fullAscii.length > 48;
+  if (base && !hasNonAscii && !wasTruncated) {
+    return `custom-artist-${base}`;
   }
+  let hash = 0;
+  for (let i = 0; i < norm.length; i += 1) {
+    hash = (hash * 31 + norm.charCodeAt(i)) >>> 0;
+  }
+  if (base) return `custom-artist-${base}-${hash.toString(36)}`;
   return `custom-artist-${hash.toString(36)}`;
 }
 
@@ -621,19 +633,24 @@ export async function searchLiveArtistsWithStatus(params: {
     addCandidate(s.artistName, s.primaryGenreName, s.artistId);
   }
 
-  const allBuilt = Array.from(candidateMap.values())
-    .sort((a, b) => b.score - a.score)
-    .slice(0, Math.max(limit, 16))
-    .map((c) =>
-      buildCustomArtistProfile({
-        name: c.name,
-        genre: c.genre,
-        photoUrl: c.photoUrl,
-        fallbackLang: params.fallbackLang,
-        selectedLanguages: params.selectedLanguages,
-        customLanguages: params.customLanguages,
-      })
-    );
+  const seenBuiltIds = new Set<string>();
+  const allBuilt: ArtistProfile[] = [];
+  for (const c of Array.from(candidateMap.values()).sort(
+    (a, b) => b.score - a.score
+  )) {
+    const profile = buildCustomArtistProfile({
+      name: c.name,
+      genre: c.genre,
+      photoUrl: c.photoUrl,
+      fallbackLang: params.fallbackLang,
+      selectedLanguages: params.selectedLanguages,
+      customLanguages: params.customLanguages,
+    });
+    if (seenBuiltIds.has(profile.id)) continue;
+    seenBuiltIds.add(profile.id);
+    allBuilt.push(profile);
+    if (allBuilt.length >= Math.max(limit, 16)) break;
+  }
 
   liveArtistCache.set(cacheKey, allBuilt);
   if (liveArtistCache.size > 60) {

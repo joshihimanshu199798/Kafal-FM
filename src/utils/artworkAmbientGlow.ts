@@ -9,6 +9,12 @@ import {
   getCachedThumbnailBlobUrl,
   subscribeThumbnailBlobUpdates,
 } from './offlineCache';
+import {
+  buildCanonicalKeyForInput,
+  getCachedResolvedArtwork,
+  resolveTrackArtwork,
+  subscribeResolvedArtwork,
+} from './trackArtworkPipeline';
 
 export interface AmbientPalette {
   primary: string;   // "r, g, b"
@@ -74,43 +80,262 @@ interface ExtractedSwatch {
   source: 'extracted' | 'fallback';
 }
 
-// Curated Obsidian Pulse (Coral-Crimson, Ember & Deep Slate) deterministic fallbacks
+// Curated Graphite Studio & Acid Mint deterministic fallbacks
 const DETERMINISTIC_PALETTES: Array<{
   dominant: RgbTuple;
   secondary: RgbTuple;
   tertiary: RgbTuple;
 }> = [
-  // Obsidian Pulse Coral-Crimson, Warm Rose & Deep Charcoal
-  { dominant: [255, 59, 92], secondary: [225, 29, 72], tertiary: [255, 107, 129] },
-  // Crimson Ember, Coral Sunset & Velvet Wine
-  { dominant: [239, 68, 68], secondary: [255, 59, 92], tertiary: [190, 24, 93] },
-  // Ruby Pulse, Burnt Amber & Obsidian Rose
-  { dominant: [225, 29, 72], secondary: [249, 115, 22], tertiary: [255, 92, 117] },
-  // Signal Rose, Deep Garnet & Soft Peach
-  { dominant: [244, 63, 94], secondary: [159, 18, 57], tertiary: [251, 113, 133] },
-  // Scarlet Flare, Copper Dusk & Crimson
-  { dominant: [255, 77, 94], secondary: [234, 88, 12], tertiary: [225, 29, 72] },
-  // Velvet Berry, Coral Glow & Wine
-  { dominant: [190, 24, 93], secondary: [255, 59, 92], tertiary: [244, 63, 94] },
+  { dominant: [16, 185, 129], secondary: [5, 150, 105], tertiary: [52, 211, 153] },
+  { dominant: [52, 211, 153], secondary: [16, 185, 129], tertiary: [15, 118, 110] },
+  { dominant: [5, 150, 105], secondary: [20, 184, 166], tertiary: [52, 211, 153] },
+  { dominant: [16, 185, 129], secondary: [13, 148, 136], tertiary: [110, 231, 183] },
+  { dominant: [4, 120, 87], secondary: [16, 185, 129], tertiary: [52, 211, 153] },
+  { dominant: [20, 184, 166], secondary: [16, 185, 129], tertiary: [45, 212, 191] },
 ];
 
 const REGION_PALETTES: Record<string, AmbientPalette[]> = {
   Garhwali: [
-    { primary: '255, 59, 92', secondary: '225, 29, 72', accent: '255, 107, 129' },
-    { primary: '244, 63, 94', secondary: '249, 115, 22', accent: '190, 24, 93' },
+    { primary: '16, 185, 129', secondary: '5, 150, 105', accent: '52, 211, 153' },
+    { primary: '52, 211, 153', secondary: '13, 148, 136', accent: '16, 185, 129' },
   ],
   Kumaoni: [
-    { primary: '225, 29, 72', secondary: '255, 59, 92', accent: '251, 113, 133' },
-    { primary: '239, 68, 68', secondary: '190, 24, 93', accent: '255, 107, 129' },
+    { primary: '5, 150, 105', secondary: '16, 185, 129', accent: '110, 231, 183' },
+    { primary: '20, 184, 166', secondary: '4, 120, 87', accent: '52, 211, 153' },
   ],
   Jaunsari: [
-    { primary: '255, 77, 94', secondary: '225, 29, 72', accent: '249, 115, 22' },
-    { primary: '190, 24, 93', secondary: '255, 59, 92', accent: '251, 113, 133' },
+    { primary: '16, 185, 129', secondary: '15, 118, 110', accent: '52, 211, 153' },
+    { primary: '5, 150, 105', secondary: '52, 211, 153', accent: '110, 231, 183' },
   ],
 };
 
 const swatchCache = new Map<string, ExtractedSwatch>();
 const paletteCache = new Map<string, AmbientPalette>();
+
+// Persistent IndexedDB palette cache keyed strictly by canonical `trackKey`
+const PALETTE_DB_NAME = 'kafal_track_palette_v1';
+const PALETTE_DB_VERSION = 1;
+const PALETTE_DB_STORE = 'palettes';
+const PALETTE_LS_MIRROR_KEY = 'kafal_track_palette_mirror_v1';
+const PALETTE_MAX_MIRROR = 180;
+const PALETTE_TTL_MS = 14 * 24 * 60 * 60 * 1000; // 14 days
+
+interface StoredPaletteRecord {
+  trackKey: string;
+  dominant: RgbTuple;
+  secondary: RgbTuple;
+  tertiary: RgbTuple;
+  coverUrl: string;
+  title?: string;
+  artist?: string;
+  updatedAt: number;
+  expiresAt: number;
+}
+
+const persistedPaletteByKey = new Map<string, StoredPaletteRecord>();
+let paletteDbPromise: Promise<IDBDatabase | null> | null = null;
+let paletteHydrated = false;
+let paletteMirrorTimer: number | null = null;
+const paletteUpdateListeners = new Set<(trackKey?: string) => void>();
+
+function openPaletteDb(): Promise<IDBDatabase | null> {
+  if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+  if (paletteDbPromise) return paletteDbPromise;
+  paletteDbPromise = new Promise((resolve) => {
+    try {
+      const req = indexedDB.open(PALETTE_DB_NAME, PALETTE_DB_VERSION);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(PALETTE_DB_STORE)) {
+          db.createObjectStore(PALETTE_DB_STORE, { keyPath: 'trackKey' });
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+  return paletteDbPromise;
+}
+
+function hydratePaletteMirrorSync(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const raw = window.localStorage.getItem(PALETTE_LS_MIRROR_KEY);
+    if (!raw) return;
+    const rows = JSON.parse(raw) as StoredPaletteRecord[];
+    if (!Array.isArray(rows)) return;
+    const now = Date.now();
+    for (const row of rows) {
+      if (row && row.trackKey && row.expiresAt > now && Array.isArray(row.dominant)) {
+        persistedPaletteByKey.set(row.trackKey, row);
+        const swatch: ExtractedSwatch = {
+          dominant: row.dominant,
+          secondary: row.secondary || row.dominant,
+          tertiary: row.tertiary || row.secondary || row.dominant,
+          source: 'extracted',
+        };
+        swatchCache.set(`${row.trackKey}|${row.coverUrl || ''}`, swatch);
+        swatchCache.set(row.trackKey, swatch);
+      }
+    }
+  } catch {
+    // ignore storage parse errors
+  }
+}
+
+function schedulePaletteMirrorPersist(): void {
+  if (typeof window === 'undefined' || paletteMirrorTimer !== null) return;
+  paletteMirrorTimer = window.setTimeout(() => {
+    paletteMirrorTimer = null;
+    try {
+      const now = Date.now();
+      const sorted = Array.from(persistedPaletteByKey.values())
+        .filter((r) => r.expiresAt > now)
+        .sort((a, b) => b.updatedAt - a.updatedAt)
+        .slice(0, PALETTE_MAX_MIRROR);
+      window.localStorage.setItem(PALETTE_LS_MIRROR_KEY, JSON.stringify(sorted));
+    } catch {
+      // ignore quota errors
+    }
+  }, 400);
+}
+
+function persistPaletteRecord(record: StoredPaletteRecord): void {
+  persistedPaletteByKey.set(record.trackKey, record);
+  const swatch: ExtractedSwatch = {
+    dominant: record.dominant,
+    secondary: record.secondary,
+    tertiary: record.tertiary,
+    source: 'extracted',
+  };
+  swatchCache.set(`${record.trackKey}|${record.coverUrl || ''}`, swatch);
+  swatchCache.set(record.trackKey, swatch);
+  schedulePaletteMirrorPersist();
+  paletteUpdateListeners.forEach((cb) => {
+    try {
+      cb(record.trackKey);
+    } catch {
+      // ignore listener errors
+    }
+  });
+  void openPaletteDb().then((db) => {
+    if (!db) return;
+    try {
+      const tx = db.transaction(PALETTE_DB_STORE, 'readwrite');
+      tx.objectStore(PALETTE_DB_STORE).put(record);
+    } catch {
+      // ignore DB errors
+    }
+  });
+}
+
+hydratePaletteMirrorSync();
+
+export async function hydrateTrackPaletteCache(): Promise<number> {
+  if (paletteHydrated) return persistedPaletteByKey.size;
+  paletteHydrated = true;
+  hydratePaletteMirrorSync();
+  const db = await openPaletteDb();
+  if (!db) return persistedPaletteByKey.size;
+  return new Promise<number>((resolve) => {
+    try {
+      const tx = db.transaction(PALETTE_DB_STORE, 'readonly');
+      const req = tx.objectStore(PALETTE_DB_STORE).getAll();
+      req.onsuccess = () => {
+        const now = Date.now();
+        const rows = (req.result as StoredPaletteRecord[]) || [];
+        let loaded = 0;
+        for (const row of rows) {
+          if (row && row.trackKey && row.expiresAt > now && Array.isArray(row.dominant)) {
+            persistedPaletteByKey.set(row.trackKey, row);
+            const swatch: ExtractedSwatch = {
+              dominant: row.dominant,
+              secondary: row.secondary || row.dominant,
+              tertiary: row.tertiary || row.secondary || row.dominant,
+              source: 'extracted',
+            };
+            swatchCache.set(`${row.trackKey}|${row.coverUrl || ''}`, swatch);
+            swatchCache.set(row.trackKey, swatch);
+            loaded += 1;
+          }
+        }
+        if (loaded > 0) {
+          paletteUpdateListeners.forEach((cb) => {
+            try {
+              cb();
+            } catch {
+              // ignore
+            }
+          });
+        }
+        resolve(loaded);
+      };
+      req.onerror = () => resolve(persistedPaletteByKey.size);
+    } catch {
+      resolve(persistedPaletteByKey.size);
+    }
+  });
+}
+
+export function getCachedSwatchByTrackKey(trackKey: string): ExtractedSwatch | null {
+  if (!trackKey) return null;
+  const rec = persistedPaletteByKey.get(trackKey);
+  if (!rec || rec.expiresAt <= Date.now()) return null;
+  return {
+    dominant: rec.dominant,
+    secondary: rec.secondary,
+    tertiary: rec.tertiary,
+    source: 'extracted',
+  };
+}
+
+export function getCachedAmbientPairByKey(trackKey: string): [string, string] | null {
+  const sw = getCachedSwatchByTrackKey(trackKey);
+  if (!sw) return null;
+  return [
+    `${sw.dominant[0]}, ${sw.dominant[1]}, ${sw.dominant[2]}`,
+    `${sw.secondary[0]}, ${sw.secondary[1]}, ${sw.secondary[2]}`,
+  ];
+}
+
+export function subscribePaletteCacheUpdates(cb: (trackKey?: string) => void): () => void {
+  paletteUpdateListeners.add(cb);
+  return () => {
+    paletteUpdateListeners.delete(cb);
+  };
+}
+
+export async function prefetchTrackAmbientPalette(track: Track): Promise<void> {
+  const key = buildCanonicalKeyForInput(track);
+  if (!key || getCachedSwatchByTrackKey(key)) return;
+  try {
+    await resolveTrackArtwork(track);
+  } catch {
+    // ignore artwork fetch error
+  }
+  const candidates = buildSamplingCandidateUrls(track);
+  for (const src of candidates) {
+    const extracted = await sampleImageSwatch(src);
+    if (extracted) {
+      const resolvedUrl = getCachedResolvedArtwork(track)?.url || track.thumbnailUrl || '';
+      const now = Date.now();
+      persistPaletteRecord({
+        trackKey: key,
+        dominant: extracted.dominant,
+        secondary: extracted.secondary,
+        tertiary: extracted.tertiary,
+        coverUrl: resolvedUrl,
+        title: track.title,
+        artist: track.artist,
+        updatedAt: now,
+        expiresAt: now + PALETTE_TTL_MS,
+      });
+      return;
+    }
+  }
+}
 
 function hashString(input: string): number {
   let h = 2166136261;
@@ -212,10 +437,10 @@ function getContrastRatio(a: RgbTuple, b: RgbTuple): number {
   return (lighter + 0.05) / (darker + 0.05);
 }
 
-const WHITE_RGB: RgbTuple = [255, 255, 255];
-const DARK_INK_RGB: RgbTuple = [9, 9, 11]; // #09090B (Obsidian Pulse)
-const DARK_CARD_RGB: RgbTuple = [20, 20, 23]; // #141417 (Obsidian Pulse surface)
-const DARK_CANVAS_RGB: RgbTuple = [9, 9, 11]; // #09090B (Obsidian Pulse canvas)
+const WHITE_RGB: RgbTuple = [243, 247, 245];
+const DARK_INK_RGB: RgbTuple = [11, 18, 16]; // #0B1210 (Graphite Light ink)
+const DARK_CARD_RGB: RgbTuple = [19, 23, 21]; // #131715 (Graphite Obsidian surface)
+const DARK_CANVAS_RGB: RgbTuple = [8, 10, 9]; // #080A09 (Graphite Obsidian canvas)
 
 /**
  * Adjusts lightness for a given hue/saturation until the target WCAG contrast
@@ -278,36 +503,36 @@ export function buildDynamicTrackTheme(
   const [secHue, secSat] = rgbToHsl(swatch.secondary);
   const [terHue, terSat] = rgbToHsl(swatch.tertiary || swatch.secondary);
 
-  // If the sampled image is near-greyscale, softly steer toward Coral-Crimson (350°), Ruby (344°), and Deep Rose (338°)
-  const effectiveHue = rawSat < 10 ? 350 : rawHue;
+  // If the sampled image is near-greyscale, softly steer toward Acid Mint (160°) & Emerald (155°–168°)
+  const effectiveHue = rawSat < 10 ? 160 : rawHue;
   const effectiveSecondaryHue =
     rawSat < 10
-      ? 344
+      ? 155
       : secSat < 10
-        ? (effectiveHue + 28) % 360
+        ? (effectiveHue + 22) % 360
         : secHue;
   const effectiveTertiaryHue =
     rawSat < 10
-      ? 338
+      ? 168
       : terSat < 10
-        ? (effectiveHue + 332) % 360
+        ? (effectiveHue + 336) % 360
         : terHue;
 
   if (!isDark) {
     const solidSat = clamp(rawSat < 10 ? 84 : rawSat * 0.90, 48, 86);
     const solidRgb: RgbTuple =
       dynamicAccentEnabled && swatch.source === 'extracted'
-        ? ensureContrastAgainst(effectiveHue, solidSat, 44, 'darken', [WHITE_RGB], 4.6)
-        : [255, 59, 92]; // #FF3B5C
+        ? ensureContrastAgainst(effectiveHue, solidSat, 40, 'darken', [WHITE_RGB], 4.6)
+        : [16, 185, 129]; // #10B981 Acid Mint
 
     const textRgb: RgbTuple =
       dynamicAccentEnabled && swatch.source === 'extracted'
-        ? ensureContrastAgainst(effectiveHue, clamp(solidSat, 50, 82), 38, 'darken', [WHITE_RGB, [247, 247, 248]], 4.9)
-        : [225, 29, 72]; // #E11D48 AA+ on white
+        ? ensureContrastAgainst(effectiveHue, clamp(solidSat, 50, 82), 34, 'darken', [WHITE_RGB, [240, 244, 242]], 4.9)
+        : [4, 120, 87]; // #047857 AA+ on #F0F4F2
 
-    const tintRgb = hslToRgb(effectiveHue, clamp(solidSat, 46, 76), 56);
-    const secondaryTintRgb = hslToRgb(effectiveSecondaryHue, clamp(solidSat * 0.85, 40, 68), 58);
-    const tertiaryTintRgb = hslToRgb(effectiveTertiaryHue, clamp(solidSat * 0.78, 36, 62), 60);
+    const tintRgb = hslToRgb(effectiveHue, clamp(solidSat, 46, 76), 54);
+    const secondaryTintRgb = hslToRgb(effectiveSecondaryHue, clamp(solidSat * 0.85, 40, 68), 56);
+    const tertiaryTintRgb = hslToRgb(effectiveTertiaryHue, clamp(solidSat * 0.78, 36, 62), 58);
     const [tr, tg, tb] = tintRgb;
     const [sr, sg, sb] = secondaryTintRgb;
     const [hr, hg, hb] = tertiaryTintRgb;
@@ -319,30 +544,30 @@ export function buildDynamicTrackTheme(
       accentText: rgbToHex(textRgb),
       accentSoftBg: `rgba(${ar}, ${ag}, ${ab}, 0.10)`,
       accentSoftBorder: `rgba(${ar}, ${ag}, ${ab}, 0.28)`,
-      accentShadow: `0 10px 24px -8px rgba(${ar}, ${ag}, ${ab}, 0.36)`,
-      artworkGlow: `rgba(${tr}, ${tg}, ${tb}, 0.24)`,
-      ambientWash: `radial-gradient(115% 65% at 50% 0%, rgba(${tr}, ${tg}, ${tb}, 0.15) 0%, rgba(${sr}, ${sg}, ${sb}, 0.08) 45%, rgba(255, 255, 255, 0) 82%)`,
-      ambientHalo: `rgba(${tr}, ${tg}, ${tb}, 0.20)`,
-      tabTrackBg: 'rgba(247, 247, 248, 0.92)',
-      tabTrackBorder: 'rgba(9, 9, 11, 0.08)',
+      accentShadow: 'none',
+      artworkGlow: `rgba(${tr}, ${tg}, ${tb}, 0.18)`,
+      ambientWash: `radial-gradient(115% 65% at 50% 0%, rgba(${tr}, ${tg}, ${tb}, 0.12) 0%, rgba(${sr}, ${sg}, ${sb}, 0.06) 45%, rgba(240, 244, 242, 0) 82%)`,
+      ambientHalo: `rgba(${tr}, ${tg}, ${tb}, 0.16)`,
+      tabTrackBg: 'rgba(255, 255, 255, 0.92)',
+      tabTrackBorder: 'rgba(15, 23, 20, 0.09)',
       tabActiveBg: '#FFFFFF',
-      tabActiveBorder: `rgba(${ar}, ${ag}, ${ab}, 0.26)`,
-      progressTrackBg: 'rgba(9, 9, 11, 0.12)',
-      primaryText: '#09090B',
-      secondaryText: '#52525B',
+      tabActiveBorder: `rgba(${ar}, ${ag}, ${ab}, 0.28)`,
+      progressTrackBg: 'rgba(15, 23, 20, 0.12)',
+      primaryText: '#0B1210',
+      secondaryText: '#51605A',
       glowPrimaryRgb: `${tr}, ${tg}, ${tb}`,
       glowSecondaryRgb: `${sr}, ${sg}, ${sb}`,
       glowTertiaryRgb: `${hr}, ${hg}, ${hb}`,
-      haloGradient: `radial-gradient(circle at 38% 36%, rgba(${tr}, ${tg}, ${tb}, 0.26) 0%, rgba(${sr}, ${sg}, ${sb}, 0.16) 52%, rgba(255, 255, 255, 0) 78%)`,
-      glowRimGradient: `linear-gradient(135deg, rgba(${tr}, ${tg}, ${tb}, 0.44) 0%, rgba(${sr}, ${sg}, ${sb}, 0.36) 55%, rgba(${hr}, ${hg}, ${hb}, 0.30) 100%)`,
+      haloGradient: `radial-gradient(circle at 38% 36%, rgba(${tr}, ${tg}, ${tb}, 0.20) 0%, rgba(${sr}, ${sg}, ${sb}, 0.12) 52%, rgba(240, 244, 242, 0) 78%)`,
+      glowRimGradient: `linear-gradient(135deg, rgba(${tr}, ${tg}, ${tb}, 0.36) 0%, rgba(${sr}, ${sg}, ${sb}, 0.28) 55%, rgba(${hr}, ${hg}, ${hb}, 0.24) 100%)`,
       dynamicAccentEnabled,
       source: swatch.source,
     };
   }
 
-  // OBSIDIAN PULSE DARK MODE: artwork-derived ambient glow with crisp #FFFFFF/#A1A1AA text
-  const solidSat = clamp(rawSat < 10 ? 85 : rawSat * 0.94, 52, 92);
-  const candidateBright = hslToRgb(effectiveHue, solidSat, 60);
+  // GRAPHITE OBSIDIAN DARK MODE: subtle artwork-derived ambient tint with Acid Mint defaults
+  const solidSat = clamp(rawSat < 10 ? 84 : rawSat * 0.94, 52, 92);
+  const candidateBright = hslToRgb(effectiveHue, solidSat, 58);
   const contrastWithDarkInk = getContrastRatio(candidateBright, DARK_INK_RGB);
   const contrastWithWhite = getContrastRatio(candidateBright, WHITE_RGB);
 
@@ -350,22 +575,25 @@ export function buildDynamicTrackTheme(
   let accentOnSolid: string;
 
   if (dynamicAccentEnabled && swatch.source === 'extracted') {
-    if (contrastWithWhite >= 4.2 || contrastWithWhite >= contrastWithDarkInk) {
-      solidRgb = ensureContrastAgainst(effectiveHue, solidSat, 48, 'darken', [WHITE_RGB], 4.5);
+    if (contrastWithDarkInk >= 5.2) {
+      solidRgb = ensureContrastAgainst(effectiveHue, solidSat, 56, 'lighten', [DARK_INK_RGB], 5.2);
+      accentOnSolid = '#080A09';
+    } else if (contrastWithWhite >= 4.2 || contrastWithWhite >= contrastWithDarkInk) {
+      solidRgb = ensureContrastAgainst(effectiveHue, solidSat, 44, 'darken', [WHITE_RGB], 4.5);
       accentOnSolid = '#FFFFFF';
     } else {
-      solidRgb = ensureContrastAgainst(effectiveHue, solidSat, 62, 'lighten', [DARK_INK_RGB], 5.0);
-      accentOnSolid = '#09090B';
+      solidRgb = ensureContrastAgainst(effectiveHue, solidSat, 58, 'lighten', [DARK_INK_RGB], 5.2);
+      accentOnSolid = '#080A09';
     }
   } else {
-    solidRgb = [255, 59, 92]; // #FF3B5C Obsidian Pulse signature accent
-    accentOnSolid = '#FFFFFF';
+    solidRgb = [16, 185, 129]; // #10B981 Acid Mint
+    accentOnSolid = '#080A09';
   }
 
   const textRgb =
     dynamicAccentEnabled && swatch.source === 'extracted'
       ? ensureContrastAgainst(effectiveHue, clamp(solidSat, 54, 88), 68, 'lighten', [DARK_CARD_RGB, DARK_CANVAS_RGB], 5.2)
-      : [255, 59, 92] as RgbTuple;
+      : [52, 211, 153] as RgbTuple; // #34D399 Acid Mint Glow
 
   const tintRgb = hslToRgb(effectiveHue, clamp(solidSat, 52, 82), 52);
   const secondaryTintRgb = hslToRgb(effectiveSecondaryHue, clamp(solidSat * 0.9, 44, 72), 48);
@@ -379,24 +607,24 @@ export function buildDynamicTrackTheme(
     accentSolid: rgbToHex(solidRgb),
     accentOnSolid,
     accentText: rgbToHex(textRgb),
-    accentSoftBg: `rgba(${ar}, ${ag}, ${ab}, 0.14)`,
-    accentSoftBorder: `rgba(${ar}, ${ag}, ${ab}, 0.30)`,
-    accentShadow: `0 10px 26px -8px rgba(${tr}, ${tg}, ${tb}, 0.44)`,
-    artworkGlow: `rgba(${tr}, ${tg}, ${tb}, 0.34)`,
-    ambientWash: `radial-gradient(115% 65% at 50% 0%, rgba(${tr}, ${tg}, ${tb}, 0.24) 0%, rgba(${sr}, ${sg}, ${sb}, 0.12) 45%, rgba(9, 9, 11, 0) 82%)`,
-    ambientHalo: `rgba(${tr}, ${tg}, ${tb}, 0.28)`,
-    tabTrackBg: 'rgba(20, 20, 23, 0.88)',
-    tabTrackBorder: 'rgba(255, 255, 255, 0.08)',
-    tabActiveBg: '#1C1C21',
+    accentSoftBg: `rgba(${ar}, ${ag}, ${ab}, 0.12)`,
+    accentSoftBorder: `rgba(${ar}, ${ag}, ${ab}, 0.28)`,
+    accentShadow: 'none',
+    artworkGlow: `rgba(${tr}, ${tg}, ${tb}, 0.24)`,
+    ambientWash: `radial-gradient(115% 65% at 50% 0%, rgba(${tr}, ${tg}, ${tb}, 0.18) 0%, rgba(${sr}, ${sg}, ${sb}, 0.08) 45%, rgba(8, 10, 9, 0) 82%)`,
+    ambientHalo: `rgba(${tr}, ${tg}, ${tb}, 0.20)`,
+    tabTrackBg: 'rgba(19, 23, 21, 0.90)',
+    tabTrackBorder: 'rgba(255, 255, 255, 0.09)',
+    tabActiveBg: '#131715',
     tabActiveBorder: `rgba(${ar}, ${ag}, ${ab}, 0.34)`,
     progressTrackBg: 'rgba(255, 255, 255, 0.14)',
-    primaryText: '#FFFFFF',
-    secondaryText: '#A1A1AA',
+    primaryText: '#F3F7F5',
+    secondaryText: '#8A9992',
     glowPrimaryRgb: `${tr}, ${tg}, ${tb}`,
     glowSecondaryRgb: `${sr}, ${sg}, ${sb}`,
     glowTertiaryRgb: `${hr}, ${hg}, ${hb}`,
-    haloGradient: `radial-gradient(circle at 38% 36%, rgba(${tr}, ${tg}, ${tb}, 0.38) 0%, rgba(${sr}, ${sg}, ${sb}, 0.24) 52%, rgba(9, 9, 11, 0) 78%)`,
-    glowRimGradient: `linear-gradient(135deg, rgba(${tr}, ${tg}, ${tb}, 0.56) 0%, rgba(${sr}, ${sg}, ${sb}, 0.48) 55%, rgba(${hr}, ${hg}, ${hb}, 0.40) 100%)`,
+    haloGradient: `radial-gradient(circle at 38% 36%, rgba(${tr}, ${tg}, ${tb}, 0.28) 0%, rgba(${sr}, ${sg}, ${sb}, 0.18) 52%, rgba(8, 10, 9, 0) 78%)`,
+    glowRimGradient: `linear-gradient(135deg, rgba(${tr}, ${tg}, ${tb}, 0.44) 0%, rgba(${sr}, ${sg}, ${sb}, 0.36) 55%, rgba(${hr}, ${hg}, ${hb}, 0.30) 100%)`,
     dynamicAccentEnabled,
     source: swatch.source,
   };
@@ -585,22 +813,36 @@ function buildSamplingCandidateUrls(track: Track): string[] {
   // 1. Local IndexedDB blob URL (instant, same-origin, zero CORS issues)
   add(getCachedThumbnailBlobUrl(track.id));
 
-  // 2. Clean thumbnailUrl (prefer same-origin proxy first for remote hosts, or direct with crossOrigin)
+  // 2. Resolved high-res square artwork from BitChord-inspired pipeline (keyed by canonical trackKey)
+  const resolved = getCachedResolvedArtwork(track);
+  const addRemote = (rawUrl?: string | null) => {
+    const clean = sanitizeImageUrl(rawUrl);
+    if (!clean) return;
+    if (clean.startsWith('/') || clean.startsWith('blob:') || clean.startsWith('data:')) {
+      add(clean);
+    } else {
+      add(buildProxiedImageUrl(clean));
+      add(clean);
+    }
+  };
+  if (resolved?.url) {
+    addRemote(resolved.url);
+    if (resolved.fallbackUrls?.[0]) {
+      addRemote(resolved.fallbackUrls[0]);
+    }
+  }
+
+  // 3. Clean thumbnailUrl (prefer same-origin proxy first for remote hosts, or direct with crossOrigin)
   const cleanThumb = sanitizeImageUrl(track.thumbnailUrl);
   const cleanVideoId =
     extractCleanYouTubeId(track.youtubeId) ||
     extractCleanYouTubeId(track.thumbnailUrl);
 
   if (cleanThumb) {
-    if (cleanThumb.startsWith('/') || cleanThumb.startsWith('blob:') || cleanThumb.startsWith('data:')) {
-      add(cleanThumb);
-    } else {
-      add(buildProxiedImageUrl(cleanThumb));
-      add(cleanThumb);
-    }
+    addRemote(cleanThumb);
   }
 
-  // 3. YouTube thumbnail (same-origin CORS-safe proxy first, then direct with crossOrigin="anonymous")
+  // 4. YouTube thumbnail (same-origin CORS-safe proxy first, then direct with crossOrigin="anonymous")
   if (cleanVideoId) {
     const ytMq = `https://i.ytimg.com/vi/${cleanVideoId}/mqdefault.jpg`;
     add(buildProxiedImageUrl(ytMq));
@@ -673,14 +915,35 @@ export function useDynamicTrackTheme(
   isDark: boolean
 ): DynamicTrackTheme {
   const [blobTick, setBlobTick] = useState(0);
+  const [resolvedTick, setResolvedTick] = useState(0);
   const [dynamicAccentEnabled, setDynamicAccentEnabled] = useState<boolean>(() =>
     readDynamicThumbnailAccent()
   );
+
+  const canonicalKey = useMemo(
+    () => (track ? buildCanonicalKeyForInput(track) : ''),
+    [track?.id, track?.youtubeId, track?.title, track?.artist]
+  );
+
+  const resolvedCoverUrl = useMemo(() => {
+    if (!track) return '';
+    return getCachedResolvedArtwork(track)?.url || '';
+  }, [track, canonicalKey, resolvedTick]);
+
+  const swatchCacheKey = track
+    ? `${canonicalKey || track.id}|${resolvedCoverUrl}`
+    : '';
+
   const [swatch, setSwatch] = useState<ExtractedSwatch>(() => {
     if (!track || !readDynamicThumbnailAccent()) {
       return DEFAULT_FALLBACK_SWATCH;
     }
-    return swatchCache.get(track.id) || getDeterministicTrackSwatch(track);
+    return (
+      swatchCache.get(swatchCacheKey) ||
+      (canonicalKey ? getCachedSwatchByTrackKey(canonicalKey) : null) ||
+      swatchCache.get(track.id) ||
+      getDeterministicTrackSwatch(track)
+    );
   });
 
   useEffect(() => {
@@ -694,18 +957,41 @@ export function useDynamicTrackTheme(
   }, []);
 
   useEffect(() => {
+    return subscribeResolvedArtwork((updatedKey) => {
+      if (!updatedKey || (canonicalKey && updatedKey === canonicalKey)) {
+        setResolvedTick((n) => n + 1);
+      }
+    });
+  }, [canonicalKey]);
+
+  useEffect(() => {
+    return subscribePaletteCacheUpdates((updatedKey) => {
+      if (!updatedKey || (canonicalKey && updatedKey === canonicalKey)) {
+        setResolvedTick((n) => n + 1);
+      }
+    });
+  }, [canonicalKey]);
+
+  useEffect(() => {
     if (!track || !dynamicAccentEnabled) {
       setSwatch(DEFAULT_FALLBACK_SWATCH);
       return;
     }
     let cancelled = false;
 
-    const cached = swatchCache.get(track.id);
-    const fallback = getDeterministicTrackSwatch(track);
+    const persisted = canonicalKey ? getCachedSwatchByTrackKey(canonicalKey) : null;
+    const cached = swatchCache.get(swatchCacheKey);
+    const fallback =
+      persisted || swatchCache.get(track.id) || getDeterministicTrackSwatch(track);
     setSwatch(cached || fallback);
 
-    // Skip network sampling if already extracted & cached for this track
+    // Skip network sampling if already extracted & cached for this exact cover URL
     if (cached && cached.source === 'extracted') {
+      return;
+    }
+    // If persisted palette exists and matches no newer resolved cover, skip re-sampling
+    if (persisted && !resolvedCoverUrl) {
+      swatchCache.set(swatchCacheKey, persisted);
       return;
     }
 
@@ -717,20 +1003,44 @@ export function useDynamicTrackTheme(
         const extracted = await sampleImageSwatch(src);
         if (cancelled) return;
         if (extracted) {
+          swatchCache.set(swatchCacheKey, extracted);
           swatchCache.set(track.id, extracted);
+          if (canonicalKey) {
+            const now = Date.now();
+            persistPaletteRecord({
+              trackKey: canonicalKey,
+              dominant: extracted.dominant,
+              secondary: extracted.secondary,
+              tertiary: extracted.tertiary,
+              coverUrl: resolvedCoverUrl || track.thumbnailUrl || '',
+              title: track.title,
+              artist: track.artist,
+              updatedAt: now,
+              expiresAt: now + PALETTE_TTL_MS,
+            });
+          }
           setSwatch(extracted);
           return;
         }
       }
       if (!cancelled) {
-        swatchCache.set(track.id, fallback);
+        swatchCache.set(swatchCacheKey, fallback);
       }
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [track?.id, track?.thumbnailUrl, track?.youtubeId, blobTick, dynamicAccentEnabled]);
+  }, [
+    track?.id,
+    track?.thumbnailUrl,
+    track?.youtubeId,
+    canonicalKey,
+    resolvedCoverUrl,
+    swatchCacheKey,
+    blobTick,
+    dynamicAccentEnabled,
+  ]);
 
   const effectiveSwatch = dynamicAccentEnabled ? swatch : DEFAULT_FALLBACK_SWATCH;
   return useMemo(
@@ -744,8 +1054,23 @@ export function useDynamicTrackTheme(
  */
 export function useArtworkAmbientGlow(track: Track): AmbientPalette {
   const [blobTick, setBlobTick] = useState(0);
+  const [resolvedTick, setResolvedTick] = useState(0);
+  const canonicalKey = useMemo(
+    () => buildCanonicalKeyForInput(track),
+    [track.id, track.youtubeId, track.title, track.artist]
+  );
+  const resolvedUrl = useMemo(
+    () => getCachedResolvedArtwork(track)?.url || '',
+    [track, canonicalKey, resolvedTick]
+  );
+  const cacheKey = `${canonicalKey || track.id}|${resolvedUrl}`;
+
   const [palette, setPalette] = useState<AmbientPalette>(() => {
-    return paletteCache.get(track.id) || getSeededFallbackPalette(track);
+    return (
+      paletteCache.get(cacheKey) ||
+      paletteCache.get(track.id) ||
+      getSeededFallbackPalette(track)
+    );
   });
 
   useEffect(() => {
@@ -753,9 +1078,17 @@ export function useArtworkAmbientGlow(track: Track): AmbientPalette {
   }, []);
 
   useEffect(() => {
+    return subscribeResolvedArtwork((updatedKey) => {
+      if (!updatedKey || (canonicalKey && updatedKey === canonicalKey)) {
+        setResolvedTick((n) => n + 1);
+      }
+    });
+  }, [canonicalKey]);
+
+  useEffect(() => {
     let cancelled = false;
-    const fallback = getSeededFallbackPalette(track);
-    const cached = paletteCache.get(track.id);
+    const fallback = paletteCache.get(track.id) || getSeededFallbackPalette(track);
+    const cached = paletteCache.get(cacheKey);
     setPalette(cached || fallback);
 
     const candidates = buildSamplingCandidateUrls(track);
@@ -769,6 +1102,7 @@ export function useArtworkAmbientGlow(track: Track): AmbientPalette {
             secondary: `${extracted.secondary[0]}, ${extracted.secondary[1]}, ${extracted.secondary[2]}`,
             accent: `${extracted.dominant[0]}, ${extracted.dominant[1]}, ${extracted.dominant[2]}`,
           };
+          paletteCache.set(cacheKey, next);
           paletteCache.set(track.id, next);
           setPalette(next);
           return;
@@ -779,7 +1113,7 @@ export function useArtworkAmbientGlow(track: Track): AmbientPalette {
     return () => {
       cancelled = true;
     };
-  }, [track, blobTick]);
+  }, [track, cacheKey, blobTick]);
 
   return palette;
 }

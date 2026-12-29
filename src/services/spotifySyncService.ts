@@ -17,15 +17,21 @@ import {
   SpotifyUserProfile,
   fetchSpotifyMe,
   fetchSpotifyMyPlaylists,
-  fetchSpotifyPlaylistItems,
+  fetchSpotifyPlaylistItemsPaginated,
   fetchSpotifyTopArtists,
   fetchSpotifyTopTracks,
   readStoredSpotifySession,
 } from './spotifyAuth';
+import {
+  ensureLibraryMigratedToIdb,
+  loadKvMeta,
+  saveKvMeta,
+} from '../utils/libraryDb';
 
 export const SPOTIFY_SYNC_STORAGE_KEY = 'kafal_spotify_sync_v1';
-const MAX_CACHED_PUBLIC_PLAYLISTS = 30;
-const MAX_SYNCED_PLAYLISTS_DETAIL = 12;
+const SPOTIFY_SYNC_KV_KEY = 'spotify_sync_state';
+const MAX_CACHED_PUBLIC_PLAYLISTS = 50;
+const MAX_SYNCED_PLAYLISTS_DETAIL = 20;
 
 export interface SpotifySyncedTrackRecord {
   id: string;
@@ -97,65 +103,92 @@ function sanitizeTrackRecord(
   };
 }
 
-export function readSpotifySyncState(): SpotifySyncState {
+let syncStateMemoryCache: SpotifySyncState | null = null;
+let syncStateHydrationPromise: Promise<SpotifySyncState> | null = null;
+
+function normalizeParsedSyncState(parsed: Partial<SpotifySyncState> | null): SpotifySyncState {
+  if (!parsed || typeof parsed !== 'object') return { ...EMPTY_SYNC_STATE };
+  return {
+    user: parsed.user && typeof parsed.user === 'object' ? parsed.user : null,
+    lastSyncedAt: typeof parsed.lastSyncedAt === 'number' ? parsed.lastSyncedAt : null,
+    playlists: Array.isArray(parsed.playlists) ? parsed.playlists : [],
+    topArtists: Array.isArray(parsed.topArtists) ? parsed.topArtists : [],
+    topTracks: Array.isArray(parsed.topTracks) ? parsed.topTracks : [],
+    syncedLanguageHints: Array.isArray(parsed.syncedLanguageHints)
+      ? (parsed.syncedLanguageHints.filter(
+          (l): l is LanguageId => typeof l === 'string' && Boolean(l.trim())
+        ) as LanguageId[])
+      : [],
+    publicPlaylistCache:
+      parsed.publicPlaylistCache && typeof parsed.publicPlaylistCache === 'object'
+        ? parsed.publicPlaylistCache
+        : {},
+  };
+}
+
+function readLegacySyncFromLocalStorage(): SpotifySyncState {
   try {
     if (typeof localStorage === 'undefined') return { ...EMPTY_SYNC_STATE };
     const raw = localStorage.getItem(SPOTIFY_SYNC_STORAGE_KEY);
     if (!raw) return { ...EMPTY_SYNC_STATE };
-    const parsed = JSON.parse(raw) as Partial<SpotifySyncState>;
-    if (!parsed || typeof parsed !== 'object') return { ...EMPTY_SYNC_STATE };
-
-    return {
-      user: parsed.user && typeof parsed.user === 'object' ? parsed.user : null,
-      lastSyncedAt:
-        typeof parsed.lastSyncedAt === 'number' ? parsed.lastSyncedAt : null,
-      playlists: Array.isArray(parsed.playlists) ? parsed.playlists : [],
-      topArtists: Array.isArray(parsed.topArtists) ? parsed.topArtists : [],
-      topTracks: Array.isArray(parsed.topTracks) ? parsed.topTracks : [],
-      syncedLanguageHints: Array.isArray(parsed.syncedLanguageHints)
-        ? (parsed.syncedLanguageHints.filter(
-            (l): l is LanguageId => typeof l === 'string' && Boolean(l.trim())
-          ) as LanguageId[])
-        : [],
-      publicPlaylistCache:
-        parsed.publicPlaylistCache &&
-        typeof parsed.publicPlaylistCache === 'object'
-          ? parsed.publicPlaylistCache
-          : {},
-    };
+    return normalizeParsedSyncState(JSON.parse(raw) as Partial<SpotifySyncState>);
   } catch {
     return { ...EMPTY_SYNC_STATE };
   }
 }
 
-export function saveSpotifySyncState(state: SpotifySyncState): void {
-  try {
-    if (typeof localStorage === 'undefined') return;
-    // Prune oldest cached public playlists if cache grows too large
-    const cacheEntries = Object.entries(state.publicPlaylistCache || {});
-    let nextCache = state.publicPlaylistCache || {};
-    if (cacheEntries.length > MAX_CACHED_PUBLIC_PLAYLISTS) {
-      const sorted = cacheEntries
-        .sort((a, b) => (b[1]?.importedAt || 0) - (a[1]?.importedAt || 0))
-        .slice(0, MAX_CACHED_PUBLIC_PLAYLISTS);
-      nextCache = Object.fromEntries(sorted);
+export function hydrateSpotifySyncStateFromIdb(): Promise<SpotifySyncState> {
+  if (syncStateHydrationPromise) return syncStateHydrationPromise;
+  syncStateHydrationPromise = (async () => {
+    await ensureLibraryMigratedToIdb();
+    const stored = await loadKvMeta<Partial<SpotifySyncState>>(SPOTIFY_SYNC_KV_KEY);
+    if (stored) {
+      const normalized = normalizeParsedSyncState(stored);
+      syncStateMemoryCache = normalized;
+      return normalized;
     }
+    const legacy = readLegacySyncFromLocalStorage();
+    syncStateMemoryCache = legacy;
+    return legacy;
+  })();
+  return syncStateHydrationPromise;
+}
 
-    const compact: SpotifySyncState = {
-      ...state,
-      playlists: (state.playlists || []).slice(0, 30),
-      topArtists: (state.topArtists || []).slice(0, 10),
-      topTracks: (state.topTracks || []).slice(0, 10),
-      publicPlaylistCache: nextCache,
-    };
-
-    localStorage.setItem(SPOTIFY_SYNC_STORAGE_KEY, JSON.stringify(compact));
-  } catch {
-    // ignore storage quota errors cleanly
+export function readSpotifySyncState(): SpotifySyncState {
+  if (syncStateMemoryCache !== null) return syncStateMemoryCache;
+  const legacy = readLegacySyncFromLocalStorage();
+  syncStateMemoryCache = legacy;
+  if (typeof indexedDB !== 'undefined' && !syncStateHydrationPromise) {
+    void hydrateSpotifySyncStateFromIdb();
   }
+  return legacy;
+}
+
+export function saveSpotifySyncState(state: SpotifySyncState): void {
+  const cacheEntries = Object.entries(state.publicPlaylistCache || {});
+  let nextCache = state.publicPlaylistCache || {};
+  if (cacheEntries.length > MAX_CACHED_PUBLIC_PLAYLISTS) {
+    const sorted = cacheEntries
+      .sort((a, b) => (b[1]?.importedAt || 0) - (a[1]?.importedAt || 0))
+      .slice(0, MAX_CACHED_PUBLIC_PLAYLISTS);
+    nextCache = Object.fromEntries(sorted);
+  }
+
+  const compact: SpotifySyncState = {
+    ...state,
+    playlists: (state.playlists || []).slice(0, 50),
+    topArtists: (state.topArtists || []).slice(0, 15),
+    topTracks: (state.topTracks || []).slice(0, 20),
+    publicPlaylistCache: nextCache,
+  };
+
+  syncStateMemoryCache = compact;
+  void saveKvMeta(SPOTIFY_SYNC_KV_KEY, compact);
 }
 
 export function clearSpotifySyncState(): void {
+  syncStateMemoryCache = { ...EMPTY_SYNC_STATE };
+  void saveKvMeta(SPOTIFY_SYNC_KV_KEY, { ...EMPTY_SYNC_STATE });
   try {
     if (typeof localStorage !== 'undefined') {
       localStorage.removeItem(SPOTIFY_SYNC_STORAGE_KEY);
@@ -247,18 +280,20 @@ export async function syncConnectedSpotifyAccount(): Promise<
     const now = Date.now();
     const targetPlaylists = playlistSummaries.slice(0, MAX_SYNCED_PLAYLISTS_DETAIL);
 
-    // Fetch playlist items sequentially in pairs to avoid 429 bursts
+    // Fetch playlist items sequentially in safe batches of 50 with retry to avoid 429 bursts
     for (let i = 0; i < targetPlaylists.length; i += 2) {
       const batch = targetPlaylists.slice(i, i + 2);
       const itemResults = await Promise.all(
-        batch.map((pl) => fetchSpotifyPlaylistItems(pl.id, 50))
+        batch.map((pl) =>
+          fetchSpotifyPlaylistItemsPaginated(pl.id, { batchSize: 50, maxTracks: 500 })
+        )
       );
 
       batch.forEach((pl, idx) => {
         const itemsRes = itemResults[idx];
         const cachedMatch = existing.publicPlaylistCache[pl.id];
         if (itemsRes.ok) {
-          const tracks = itemsRes.data
+          const tracks = itemsRes.data.items
             .map((t) =>
               sanitizeTrackRecord({
                 ...t,
@@ -432,18 +467,18 @@ export async function importPublicSpotifyPlaylistByUrl(
       };
     }
 
-    // Path A: When user has connected Spotify PKCE, use official Personal-tier `/playlists/{id}/items?limit=50` + oEmbed metadata
+    // Path A: When user has connected Spotify PKCE, fetch in safe batches of 50 with retry + oEmbed metadata
     const activeSession = readStoredSpotifySession();
     if (activeSession) {
       const [itemsRes, oembedMeta] = await Promise.all([
-        fetchSpotifyPlaylistItems(playlistId, 50),
+        fetchSpotifyPlaylistItemsPaginated(playlistId, { batchSize: 50, maxTracks: 1000 }),
         fetchPublicSpotifyViaOEmbed(playlistId),
       ]);
 
-      if (itemsRes.ok && itemsRes.data.length > 0) {
+      if (itemsRes.ok && itemsRes.data.items.length > 0) {
         const coverUrl =
-          oembedMeta?.thumbnailUrl || itemsRes.data[0]?.thumbnailUrl;
-        const tracks = itemsRes.data
+          oembedMeta?.thumbnailUrl || itemsRes.data.items[0]?.thumbnailUrl;
+        const tracks = itemsRes.data.items
           .map((t) =>
             sanitizeTrackRecord({
               ...t,

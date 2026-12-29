@@ -1,6 +1,14 @@
-import React, { memo } from 'react';
+import React, { memo, useEffect, useState } from 'react';
 import { Track } from '../data/tracks';
-import { useDynamicTrackTheme } from '../utils/artworkAmbientGlow';
+import {
+  extractCleanYouTubeId,
+  sanitizeImageUrl,
+} from '../utils/artworkFallback';
+import {
+  getCachedAmbientPairByKey,
+  subscribePaletteCacheUpdates,
+} from '../utils/artworkAmbientGlow';
+import { getCanonicalTrackKey } from '../playback/trackKey';
 
 interface AmbientLightStageProps {
   currentTrack: Track | null;
@@ -8,98 +16,291 @@ interface AmbientLightStageProps {
   isDark: boolean;
 }
 
+type RgbPair = [string, string];
+
+// Graphite Studio Acid Mint ambient fallbacks (#10B981 & #34D399)
+const FALLBACK_PAIR_LIGHT: RgbPair = ['16, 185, 129', '52, 211, 153'];
+const FALLBACK_PAIR_DARK: RgbPair = ['16, 185, 129', '5, 150, 105'];
+
+const sampledPairCache = new Map<string, RgbPair>();
+
+function clampByte(n: number): number {
+  return Math.max(0, Math.min(255, Math.round(n)));
+}
+
+function getSaturation(r: number, g: number, b: number): number {
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  if (max === 0) return 0;
+  return (max - min) / max;
+}
+
+function getCoverCandidateUrl(track: Track | null): string {
+  if (!track) return '';
+  const explicitCover = (track as Track & { coverUrl?: string }).coverUrl;
+  const raw =
+    sanitizeImageUrl(explicitCover) ||
+    sanitizeImageUrl(track.thumbnailUrl) ||
+    '';
+  if (raw) return raw;
+  const vid = extractCleanYouTubeId(track.youtubeId);
+  return vid ? `https://i.ytimg.com/vi/${vid}/mqdefault.jpg` : '';
+}
+
 /**
- * Isolated full-viewport reactive Ambient Light System.
- * Smoothly blends the active song's extracted artwork palette into a multi-layer
- * GPU-composited aurora of drifting light orbs, a slow conic beam, and top/bottom
- * horizon washes — with zero re-renders of the main app shell.
+ * Tiny client-side offscreen canvas sampler.
+ * Reads top/left and bottom/right color tendencies from the active cover image,
+ * silently returning null if CORS, missing artwork, or decode errors block reading.
+ */
+function sampleTwoColors(url: string): Promise<RgbPair | null> {
+  if (typeof window === 'undefined' || typeof document === 'undefined' || !url) {
+    return Promise.resolve(null);
+  }
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (result: RgbPair | null) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      resolve(result);
+    };
+
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.decoding = 'async';
+
+    const timer = window.setTimeout(() => finish(null), 2200);
+
+    img.onload = () => {
+      try {
+        if (!img.naturalWidth || !img.naturalHeight) {
+          finish(null);
+          return;
+        }
+        const size = 16;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        if (!ctx) {
+          finish(null);
+          return;
+        }
+
+        ctx.drawImage(img, 0, 0, size, size);
+        const { data } = ctx.getImageData(0, 0, size, size);
+
+        // Accumulate two distinct halves so the two orbs feel naturally balanced
+        let r1 = 0, g1 = 0, b1 = 0, w1 = 0;
+        let r2 = 0, g2 = 0, b2 = 0, w2 = 0;
+
+        for (let y = 0; y < size; y += 1) {
+          for (let x = 0; x < size; x += 1) {
+            const idx = (y * size + x) * 4;
+            const r = data[idx];
+            const g = data[idx + 1];
+            const b = data[idx + 2];
+            const a = data[idx + 3];
+            if (a < 160) continue;
+
+            const max = Math.max(r, g, b);
+            const min = Math.min(r, g, b);
+            if (max < 24 || min > 240) continue;
+
+            const weight = 0.35 + getSaturation(r, g, b);
+            if (x + y < size) {
+              r1 += r * weight;
+              g1 += g * weight;
+              b1 += b * weight;
+              w1 += weight;
+            } else {
+              r2 += r * weight;
+              g2 += g * weight;
+              b2 += b * weight;
+              w2 += weight;
+            }
+          }
+        }
+
+        if (w1 === 0 && w2 === 0) {
+          finish(null);
+          return;
+        }
+
+        const primaryRgb =
+          w1 > 0
+            ? `${clampByte(r1 / w1)}, ${clampByte(g1 / w1)}, ${clampByte(b1 / w1)}`
+            : `${clampByte(r2 / w2)}, ${clampByte(g2 / w2)}, ${clampByte(b2 / w2)}`;
+        const secondaryRgb =
+          w2 > 0
+            ? `${clampByte(r2 / w2)}, ${clampByte(g2 / w2)}, ${clampByte(b2 / w2)}`
+            : primaryRgb;
+
+        finish([primaryRgb, secondaryRgb]);
+      } catch {
+        // Silent fallback on CORS-tainted canvas or unsupported image
+        finish(null);
+      }
+    };
+
+    img.onerror = () => finish(null);
+
+    try {
+      img.src = url;
+    } catch {
+      finish(null);
+    }
+  });
+}
+
+/**
+ * Single fixed ambient glow layer behind the existing UI (pointer-events-none, z-0).
+ * Renders exactly two soft blurred gradient orbs derived from the active track's
+ * cover artwork with a smooth 1000ms crossfade transition and low opacity so
+ * existing light/dark theme surfaces and contrast stay completely crisp.
  */
 export const AmbientLightStage: React.FC<AmbientLightStageProps> = memo(
-  ({ currentTrack, isPlaying, isDark }) => {
-    const theme = useDynamicTrackTheme(currentTrack, isDark);
+  ({ currentTrack, isDark }) => {
+    const fallbackPair = isDark ? FALLBACK_PAIR_DARK : FALLBACK_PAIR_LIGHT;
+    const trackKey = currentTrack ? getCanonicalTrackKey(currentTrack) : '';
+    const coverUrl = getCoverCandidateUrl(currentTrack);
+    const [paletteTick, setPaletteTick] = useState(0);
 
-    // Blend track-reactive RGB triplets with curated chromatic accents so the
-    // whole viewport always feels alive, luminous, and balanced in both themes.
-    const primaryRgb = theme.glowPrimaryRgb || '255, 59, 92';
-    const secondaryRgb = theme.glowSecondaryRgb || '168, 85, 247';
-    const tertiaryRgb = theme.glowTertiaryRgb || '56, 189, 248';
+    const [activeColors, setActiveColors] = useState<RgbPair>(() => {
+      if (trackKey) {
+        const persisted = getCachedAmbientPairByKey(trackKey);
+        if (persisted) return persisted;
+      }
+      if (coverUrl && sampledPairCache.has(coverUrl)) {
+        return sampledPairCache.get(coverUrl)!;
+      }
+      return fallbackPair;
+    });
+    const [previousColors, setPreviousColors] = useState<RgbPair>(fallbackPair);
+    const [isFadingIn, setIsFadingIn] = useState(true);
+    const activeColorsRef = React.useRef<RgbPair>(activeColors);
 
-    const alphaOrb1 = isDark ? 0.34 : 0.28;
-    const alphaOrb2 = isDark ? 0.28 : 0.23;
-    const alphaOrb3 = isDark ? 0.24 : 0.21;
-    const alphaOrb4 = isDark ? 0.22 : 0.19;
-    const alphaOrb5 = isDark ? 0.20 : 0.17;
-    const alphaAurora = isDark ? 0.14 : 0.11;
-    const alphaHorizon = isDark ? 0.18 : 0.14;
+    useEffect(() => {
+      activeColorsRef.current = activeColors;
+    }, [activeColors]);
+
+    useEffect(() => {
+      return subscribePaletteCacheUpdates((updatedKey) => {
+        if (!updatedKey || (trackKey && updatedKey === trackKey)) {
+          setPaletteTick((n) => n + 1);
+        }
+      });
+    }, [trackKey]);
+
+    useEffect(() => {
+      const targetFallback = isDark ? FALLBACK_PAIR_DARK : FALLBACK_PAIR_LIGHT;
+      let raf1 = 0;
+      let raf2 = 0;
+
+      const applyNextPair = (next: RgbPair) => {
+        const curr = activeColorsRef.current;
+        if (curr[0] === next[0] && curr[1] === next[1]) return;
+        activeColorsRef.current = next;
+        setPreviousColors(curr);
+        setActiveColors(next);
+        setIsFadingIn(false);
+        raf1 = window.requestAnimationFrame(() => {
+          raf2 = window.requestAnimationFrame(() => {
+            setIsFadingIn(true);
+          });
+        });
+      };
+
+      // Instant 0ms lookup from persisted IndexedDB palette cache keyed by trackKey
+      if (trackKey) {
+        const persisted = getCachedAmbientPairByKey(trackKey);
+        if (persisted) {
+          applyNextPair(persisted);
+          return () => {
+            if (raf1) window.cancelAnimationFrame(raf1);
+            if (raf2) window.cancelAnimationFrame(raf2);
+          };
+        }
+      }
+
+      if (!coverUrl) {
+        applyNextPair(targetFallback);
+        return () => {
+          if (raf1) window.cancelAnimationFrame(raf1);
+          if (raf2) window.cancelAnimationFrame(raf2);
+        };
+      }
+
+      const cached = sampledPairCache.get(coverUrl);
+      if (cached) {
+        applyNextPair(cached);
+        return () => {
+          if (raf1) window.cancelAnimationFrame(raf1);
+          if (raf2) window.cancelAnimationFrame(raf2);
+        };
+      }
+
+      let cancelled = false;
+      void sampleTwoColors(coverUrl).then((sampled) => {
+        if (cancelled) return;
+        const resolved = sampled || targetFallback;
+        sampledPairCache.set(coverUrl, resolved);
+        applyNextPair(resolved);
+      });
+
+      return () => {
+        cancelled = true;
+        if (raf1) window.cancelAnimationFrame(raf1);
+        if (raf2) window.cancelAnimationFrame(raf2);
+      };
+    }, [trackKey, coverUrl, isDark, paletteTick]);
+
+    const orb1Alpha = isDark ? 0.14 : 0.09;
+    const orb2Alpha = isDark ? 0.10 : 0.07;
+
+    // Soft wide-falloff radial gradients avoid expensive full-screen CSS blur() passes on Android WebView
+    const renderOrbs = (pair: RgbPair) => (
+      <>
+        <div
+          className="absolute -top-44 -left-36 w-[520px] h-[520px] sm:w-[700px] sm:h-[700px] rounded-full"
+          style={{
+            background: `radial-gradient(circle, rgba(${pair[0]}, ${orb1Alpha}) 0%, rgba(${pair[0]}, ${orb1Alpha * 0.42}) 36%, rgba(${pair[0]}, ${orb1Alpha * 0.12}) 60%, transparent 76%)`,
+          }}
+        />
+        <div
+          className="absolute -bottom-44 -right-32 w-[500px] h-[500px] sm:w-[680px] sm:h-[680px] rounded-full"
+          style={{
+            background: `radial-gradient(circle, rgba(${pair[1]}, ${orb2Alpha}) 0%, rgba(${pair[1]}, ${orb2Alpha * 0.4}) 38%, rgba(${pair[1]}, ${orb2Alpha * 0.1}) 62%, transparent 78%)`,
+          }}
+        />
+      </>
+    );
 
     return (
       <div
         aria-hidden="true"
-        className={`kafal-ambient-stage ${isPlaying ? '' : 'kafal-ambient-paused'}`}
+        style={{ transform: 'translateZ(0)' }}
+        className="fixed inset-0 z-0 pointer-events-none overflow-hidden"
       >
-        {/* Slow rotating conic aurora wash behind everything */}
+        {/* Outgoing GPU-composited layer */}
         <div
-          className="kafal-ambient-aurora"
-          style={{
-            background: `conic-gradient(from 40deg at 50% 42%, rgba(${primaryRgb}, ${alphaAurora}) 0deg, rgba(168, 85, 247, ${alphaAurora * 0.9}) 95deg, rgba(56, 189, 248, ${alphaAurora * 0.8}) 195deg, rgba(${secondaryRgb}, ${alphaAurora * 0.95}) 285deg, rgba(${primaryRgb}, ${alphaAurora}) 360deg)`,
-          }}
-        />
-
-        {/* Orb A — Primary track-reactive glow (upper left) */}
+          style={{ willChange: 'opacity', transform: 'translateZ(0)' }}
+          className="absolute inset-0"
+        >
+          {renderOrbs(previousColors)}
+        </div>
+        {/* Incoming GPU-composited layer cross-fading smoothly over 1000ms */}
         <div
-          className="kafal-ambient-blob kafal-ambient-orb-a -top-28 -left-24 w-[380px] h-[380px] sm:w-[560px] sm:h-[560px]"
+          className="absolute inset-0 transition-opacity duration-[1000ms] ease-in-out"
           style={{
-            background: `radial-gradient(circle, rgba(${primaryRgb}, ${alphaOrb1}) 0%, rgba(${primaryRgb}, ${alphaOrb1 * 0.32}) 45%, transparent 72%)`,
+            opacity: isFadingIn ? 1 : 0,
+            willChange: 'opacity',
+            transform: 'translateZ(0)',
           }}
-        />
-
-        {/* Orb B — Secondary violet/rose aura (upper right) */}
-        <div
-          className="kafal-ambient-blob kafal-ambient-orb-b top-[14%] -right-28 w-[360px] h-[360px] sm:w-[540px] sm:h-[540px]"
-          style={{
-            background: `radial-gradient(circle, rgba(168, 85, 247, ${alphaOrb2}) 0%, rgba(${secondaryRgb}, ${alphaOrb2 * 0.38}) 48%, transparent 74%)`,
-          }}
-        />
-
-        {/* Orb C — Cool sky/cyan counterbalance (lower left) */}
-        <div
-          className="kafal-ambient-blob kafal-ambient-orb-c -bottom-24 left-[8%] w-[360px] h-[360px] sm:w-[520px] sm:h-[520px]"
-          style={{
-            background: `radial-gradient(circle, rgba(56, 189, 248, ${alphaOrb3}) 0%, rgba(14, 165, 233, ${alphaOrb3 * 0.3}) 48%, transparent 74%)`,
-          }}
-        />
-
-        {/* Orb D — Warm harmonic coral/amber accent (mid-center breathing glow) */}
-        <div
-          className="kafal-ambient-blob kafal-ambient-orb-d top-[42%] left-[32%] w-[320px] h-[320px] sm:w-[460px] sm:h-[460px]"
-          style={{
-            background: `radial-gradient(circle, rgba(${tertiaryRgb}, ${alphaOrb4}) 0%, rgba(${primaryRgb}, ${alphaOrb4 * 0.25}) 52%, transparent 75%)`,
-          }}
-        />
-
-        {/* Orb E — Deep magenta/rose rim glow (bottom right near mini player & dock) */}
-        <div
-          className="kafal-ambient-blob kafal-ambient-orb-e -bottom-20 -right-16 w-[340px] h-[340px] sm:w-[500px] sm:h-[500px]"
-          style={{
-            background: `radial-gradient(circle, rgba(${secondaryRgb}, ${alphaOrb5}) 0%, rgba(255, 59, 92, ${alphaOrb5 * 0.35}) 48%, transparent 72%)`,
-          }}
-        />
-
-        {/* Top atmospheric halo wash behind the frosted glass header */}
-        <div
-          className="kafal-ambient-horizon-top"
-          style={{
-            background: `radial-gradient(ellipse 85% 55% at 50% 0%, rgba(${primaryRgb}, ${alphaHorizon}) 0%, rgba(168, 85, 247, ${alphaHorizon * 0.45}) 45%, transparent 76%)`,
-          }}
-        />
-
-        {/* Bottom ambient horizon glow lifting the glass Mini Player & Dock */}
-        <div
-          className="kafal-ambient-horizon-bottom"
-          style={{
-            background: `radial-gradient(ellipse 90% 60% at 50% 100%, rgba(${primaryRgb}, ${alphaHorizon * 1.05}) 0%, rgba(56, 189, 248, ${alphaHorizon * 0.42}) 48%, transparent 78%)`,
-          }}
-        />
+        >
+          {renderOrbs(activeColors)}
+        </div>
       </div>
     );
   }

@@ -40,14 +40,14 @@ export const QuickPicksGrid: React.FC<QuickPicksGridProps> = memo(({
               type="button"
               onClick={() => onSelectItem(item)}
               aria-label={`Open ${item.title}`}
-              className={`group min-h-[54px] rounded-xl p-1.5 pr-3 overflow-hidden flex items-center gap-2.5 text-left transition-all cursor-pointer kafal-press focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FF3B5C] ${
+              className={`group min-h-[58px] rounded-2xl p-2 pr-3 overflow-hidden flex items-center gap-2.5 text-left transition-all cursor-pointer kafal-press focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#10B981] ${
                 isActive
                   ? 'kafal-card-active'
-                  : 'kafal-glass-tile hover:border-[#FF3B5C]/40'
+                  : 'kafal-glass-tile hover:border-[#10B981]/40'
               }`}
             >
-              {/* Square 40x40 rounded-lg cover art */}
-              <div className="w-10 h-10 rounded-lg shrink-0 overflow-hidden bg-[#EFEFF1] dark:bg-[#1C1C22]">
+              {/* Square 42x42 rounded-xl cover art */}
+              <div className="w-[42px] h-[42px] rounded-xl shrink-0 overflow-hidden bg-[#EFEFF1] dark:bg-[#1C1C22]">
                 {item.kind === 'artist' && item.artist ? (
                   <ArtistPortraitAvatar
                     artist={item.artist}

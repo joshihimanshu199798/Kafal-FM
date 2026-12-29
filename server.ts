@@ -599,6 +599,19 @@ async function startServer() {
   });
   app.use(express.json({ limit: '1mb' }));
 
+  const ytSearchCache = new Map<string, { expiresAt: number; results: ServerYouTubeResult[] }>();
+  const saavnSearchCache = new Map<string, { expiresAt: number; payload: { data: { results: unknown[] } } }>();
+  const YT_CACHE_TTL_MS = 12 * 60 * 60 * 1000;
+  const SAAVN_CACHE_TTL_MS = 15 * 60 * 1000;
+
+  const setBoundedCache = <T,>(map: Map<string, T>, key: string, value: T, max = 500) => {
+    map.set(key, value);
+    if (map.size > max) {
+      const oldest = map.keys().next().value;
+      if (oldest !== undefined) map.delete(oldest);
+    }
+  };
+
   // Fast Server-Side YouTube Search Proxy (parses ytInitialData videoRenderer objects)
   app.get('/api/yt-search', async (req, res) => {
     const rawQ = String(req.query.q || '').trim().slice(0, 180);
@@ -608,7 +621,17 @@ async function startServer() {
       return;
     }
 
+    const cacheKey = `${rawQ.toLowerCase()}::${limit}`;
+    const hit = ytSearchCache.get(cacheKey);
+    if (hit && hit.expiresAt > Date.now()) {
+      res.json({ results: hit.results });
+      return;
+    }
+
     const results = await fetchYouTubeSearchResults(rawQ, limit);
+    if (results.length > 0) {
+      setBoundedCache(ytSearchCache, cacheKey, { expiresAt: Date.now() + YT_CACHE_TTL_MS, results });
+    }
     res.json({ results });
   });
 
@@ -618,6 +641,13 @@ async function startServer() {
     const limit = Math.min(12, Math.max(1, Number(req.query.limit) || 8));
     if (!rawQ) {
       res.json({ data: { results: [] } });
+      return;
+    }
+
+    const saavnCacheKey = `${rawQ.toLowerCase()}::${limit}`;
+    const saavnHit = saavnSearchCache.get(saavnCacheKey);
+    if (saavnHit && saavnHit.expiresAt > Date.now()) {
+      res.json(saavnHit.payload);
       return;
     }
 
@@ -661,7 +691,7 @@ async function startServer() {
         }>;
       };
 
-      const rows = Array.isArray(json?.results) ? json.results.slice(0, limit) : [];
+      const rows = Array.isArray(json?.results) ? json.results.slice(0, Math.min(limit, 6)) : [];
 
       const enriched = await Promise.all(
         rows.map(async (item) => {
@@ -669,12 +699,14 @@ async function startServer() {
           if (!enc) return null;
 
           let basePath = '';
+          const tokenCtrl = new AbortController();
+          const tokenTimer = setTimeout(() => tokenCtrl.abort(), 2400);
           try {
             const authResp = await fetch(
               `https://www.jiosaavn.com/api.php?__call=song.generateAuthToken` +
                 `&url=${encodeURIComponent(enc)}&bitrate=320&api_version=4&_format=json&ctx=web6dot0&_marker=0`,
               {
-                signal: controller.signal,
+                signal: tokenCtrl.signal,
                 headers: {
                   'User-Agent':
                     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
@@ -692,6 +724,8 @@ async function startServer() {
               .replace(/\/\/web\.saavncdn\.com\//i, '//aac.saavncdn.com/');
           } catch {
             return null;
+          } finally {
+            clearTimeout(tokenTimer);
           }
 
           if (!basePath || !basePath.includes('aac.saavncdn.com')) return null;
@@ -752,7 +786,14 @@ async function startServer() {
         })
       );
 
-      res.json({ data: { results: enriched.filter(Boolean) } });
+      const payload = { data: { results: enriched.filter(Boolean) } };
+      if (payload.data.results.length > 0) {
+        setBoundedCache(saavnSearchCache, saavnCacheKey, {
+          expiresAt: Date.now() + SAAVN_CACHE_TTL_MS,
+          payload,
+        });
+      }
+      res.json(payload);
     } catch {
       res.json({ data: { results: [] } });
     } finally {

@@ -16,6 +16,13 @@ import {
   subscribeInstantArtworkCache,
   upgradeArtworkInBackground,
 } from '../utils/instantArtworkResolver';
+import {
+  getCachedResolvedArtwork,
+  isLowResOrVideoThumbnailUrl,
+  normalizeMusicArtworkUrl,
+  resolveTrackArtwork,
+  subscribeResolvedArtwork,
+} from '../utils/trackArtworkPipeline';
 
 export type SafeCoverVariant = 'card' | 'tile' | 'avatar' | 'hero' | 'backdrop';
 
@@ -23,6 +30,8 @@ export interface SafeCoverImageProps {
   src?: string | null;
   videoId?: string | null;
   trackId?: string;
+  trackKey?: string;
+  durationSeconds?: number;
   uniqueOwnerId?: string;
   title?: string;
   artist?: string;
@@ -50,17 +59,18 @@ export interface SafeCoverImageProps {
 
 /**
  * Shared SafeCoverImage component:
- * - Renders getInstantArtwork() synchronously on the VERY FIRST PAINT (never strips ytimg.com,
- *   never blanks covers claimed by another card, never blocks UI waiting for API calls).
- * - Upgrades in the background via /api/artwork-search (1500ms timeout, max 4 concurrent,
- *   30-day IndexedDB cache, rootMargin 600px) and crossfades smoothly over 250ms once preloaded.
- * - Only rejects YouTube's 120x90 "not found" placeholder.
- * - On error: retries once with mqdefault.jpg, then falls back to DEFAULT_COVER_IMAGE.
+ * - Frame-1 synchronous render via trackArtworkPipeline cache -> normalized square art -> instant fallback
+ * - Upgrades googleusercontent.com (=w1000-h1000) & mzstatic.com (1000x1000bb) with safe onError fallback chain
+ * - Detects low-res, ytimg.com, or non-square loaded thumbnails and triggers free public iTunes Search fallback
+ *   keyed by canonical trackKey with AbortController/requestSeq cancellation on fast skips
+ * - Crossfades smoothly over 250ms once preloaded, never blocking UI or scroll
  */
 export const SafeCoverImage: React.FC<SafeCoverImageProps> = React.memo(({
   src,
   videoId,
   trackId,
+  trackKey,
+  durationSeconds,
   uniqueOwnerId,
   title,
   artist,
@@ -85,6 +95,7 @@ export const SafeCoverImage: React.FC<SafeCoverImageProps> = React.memo(({
   void enableRecovery;
 
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const requestSeqRef = useRef(0);
   const [cacheTick, setCacheTick] = useState(0);
   const [isNearViewport, setIsNearViewport] = useState<boolean>(
     () => variant === 'hero' || variant === 'backdrop' || loading === 'eager'
@@ -112,12 +123,23 @@ export const SafeCoverImage: React.FC<SafeCoverImageProps> = React.memo(({
     return () => observer.disconnect();
   }, [isNearViewport]);
 
-  // Re-check instant memory cache when startup IDB hydration finishes
+  // Re-check instant & pipeline caches only when THIS track (or full hydration) updates
+  const canonicalWatchKey = useMemo(
+    () => (trackKey || trackId || '').trim(),
+    [trackKey, trackId]
+  );
   useEffect(() => {
-    return subscribeInstantArtworkCache(() => {
-      setCacheTick((t) => t + 1);
+    const unsub1 = subscribeInstantArtworkCache(() => setCacheTick((t) => t + 1));
+    const unsub2 = subscribeResolvedArtwork((updatedKey) => {
+      if (!updatedKey || !canonicalWatchKey || updatedKey === canonicalWatchKey) {
+        setCacheTick((t) => t + 1);
+      }
     });
-  }, []);
+    return () => {
+      unsub1();
+      unsub2();
+    };
+  }, [canonicalWatchKey]);
 
   const cleanVideoId = useMemo(
     () => extractCleanYouTubeId(videoId) || extractCleanYouTubeId(src),
@@ -126,47 +148,99 @@ export const SafeCoverImage: React.FC<SafeCoverImageProps> = React.memo(({
   const displayTitle = (title || fallbackQueryTitle || alt || '').trim();
   const displayArtist = (artist || '').trim();
 
-  // Synchronous instant URL for very first paint (priority: cache -> src -> ytimg -> default)
-  const instantBaseUrl = useMemo(() => {
+  const trackMetaInput = useMemo(
+    () => ({
+      id: trackId || trackKey || undefined,
+      title: displayTitle,
+      artist: displayArtist,
+      thumbnailUrl: src || undefined,
+      youtubeId: cleanVideoId || undefined,
+      durationSeconds,
+    }),
+    [trackId, trackKey, displayTitle, displayArtist, src, cleanVideoId, durationSeconds]
+  );
+
+  // Normalize incoming direct src (upgrades googleusercontent =w1000-h1000 / mzstatic 1000x1000bb)
+  const normalizedDirect = useMemo(() => normalizeMusicArtworkUrl(src), [src]);
+
+  // Synchronous instant URL + ordered fallback chain for very first paint
+  const { instantBaseUrl, baseFallbackChain } = useMemo(() => {
     void cacheTick;
-    return getInstantArtwork({
+    const pipelineHit = preferSquareArt
+      ? getCachedResolvedArtwork(trackMetaInput)
+      : null;
+
+    if (pipelineHit && pipelineHit.url) {
+      const chain = [
+        ...pipelineHit.fallbackUrls,
+        normalizedDirect?.primaryUrl,
+        ...(normalizedDirect?.fallbackUrls || []),
+        sanitizeImageUrl(src),
+        buildYouTubeMqUrl(cleanVideoId),
+        DEFAULT_COVER_IMAGE,
+      ].filter((u, i, arr): u is string => Boolean(u) && u !== pipelineHit.url && arr.indexOf(u) === i);
+      return { instantBaseUrl: pipelineHit.url, baseFallbackChain: chain };
+    }
+
+    if (normalizedDirect && normalizedDirect.isMusicSquare) {
+      const chain = [
+        ...normalizedDirect.fallbackUrls,
+        buildYouTubeMqUrl(cleanVideoId),
+        DEFAULT_COVER_IMAGE,
+      ].filter((u, i, arr): u is string => Boolean(u) && u !== normalizedDirect.primaryUrl && arr.indexOf(u) === i);
+      return { instantBaseUrl: normalizedDirect.primaryUrl, baseFallbackChain: chain };
+    }
+
+    const legacyInstant = getInstantArtwork({
       id: trackId,
       title: displayTitle,
       artist: displayArtist,
       thumbnailUrl: src,
       youtubeId: cleanVideoId,
     });
-  }, [cacheTick, trackId, displayTitle, displayArtist, src, cleanVideoId]);
+    const chain = [
+      sanitizeImageUrl(src),
+      buildYouTubeMqUrl(cleanVideoId),
+      DEFAULT_COVER_IMAGE,
+    ].filter((u, i, arr): u is string => Boolean(u) && u !== legacyInstant && arr.indexOf(u) === i);
 
-  const mqFallbackUrl = useMemo(
-    () => buildYouTubeMqUrl(cleanVideoId),
-    [cleanVideoId]
-  );
+    return { instantBaseUrl: legacyInstant, baseFallbackChain: chain };
+  }, [
+    cacheTick,
+    preferSquareArt,
+    trackMetaInput,
+    normalizedDirect,
+    trackId,
+    displayTitle,
+    displayArtist,
+    src,
+    cleanVideoId,
+  ]);
 
-  // Track base image error fallback chain: 0 = instantBaseUrl, 1 = mqdefault, 2 = DEFAULT_COVER_IMAGE
-  const [fallbackStep, setFallbackStep] = useState<0 | 1 | 2>(0);
+  // Ordered fallback index walking 1000x1000 -> 600x600 -> original -> mqdefault -> default
+  const [fallbackIdx, setFallbackIdx] = useState(0);
   const [baseIsNonSquare, setBaseIsNonSquare] = useState(false);
   const [upgradedIsNonSquare, setUpgradedIsNonSquare] = useState(false);
 
   useEffect(() => {
-    setFallbackStep(0);
+    setFallbackIdx(0);
   }, [instantBaseUrl]);
 
   const activeBaseSrc = useMemo(() => {
-    if (fallbackStep === 0) return instantBaseUrl;
-    if (fallbackStep === 1 && mqFallbackUrl && mqFallbackUrl !== instantBaseUrl) {
-      return mqFallbackUrl;
-    }
-    return DEFAULT_COVER_IMAGE;
-  }, [fallbackStep, instantBaseUrl, mqFallbackUrl]);
+    if (fallbackIdx === 0) return instantBaseUrl;
+    const next = baseFallbackChain[fallbackIdx - 1];
+    return next || DEFAULT_COVER_IMAGE;
+  }, [fallbackIdx, instantBaseUrl, baseFallbackChain]);
 
   useEffect(() => {
     setBaseIsNonSquare(false);
-  }, [activeBaseSrc, trackId]);
+  }, [activeBaseSrc, trackId, trackKey]);
 
   // Background square-cover upgrade (never blocks base paint)
   const [upgradedSrc, setUpgradedSrc] = useState<string | null>(() => {
     if (!preferSquareArt) return null;
+    const pHit = getCachedResolvedArtwork(trackMetaInput);
+    if (pHit?.url && pHit.url !== activeBaseSrc) return pHit.url;
     const hit = getCachedUpgradedArtwork({
       id: trackId,
       title: displayTitle,
@@ -175,76 +249,126 @@ export const SafeCoverImage: React.FC<SafeCoverImageProps> = React.memo(({
     });
     return hit && hit !== activeBaseSrc ? hit : null;
   });
+  const [upgradedFallbackChain, setUpgradedFallbackChain] = useState<string[]>([]);
+  const [upgradedFallbackIdx, setUpgradedFallbackIdx] = useState(0);
   const [upgradedReady, setUpgradedReady] = useState(false);
 
   useEffect(() => {
     setUpgradedIsNonSquare(false);
-  }, [upgradedSrc, trackId]);
+  }, [upgradedSrc, trackId, trackKey]);
 
   const shouldRunBgUpgrade = Boolean(
     preferSquareArt &&
       variant !== 'backdrop' &&
       isNearViewport &&
       (displayTitle || displayArtist) &&
-      // Skip upgrade if direct src is already a clean non-YouTube cover
-      !(
-        sanitizeImageUrl(src) &&
-        !/ytimg\.com|img\.youtube\.com/i.test(sanitizeImageUrl(src) || '')
-      )
+      (baseIsNonSquare || isLowResOrVideoThumbnailUrl(activeBaseSrc))
   );
 
-  // Immediately clear any previous track's upgraded overlay whenever trackId or instantBaseUrl changes
+  // Immediately clear any previous track's upgraded overlay whenever identity or base changes
   useEffect(() => {
     setUpgradedSrc(null);
+    setUpgradedFallbackChain([]);
+    setUpgradedFallbackIdx(0);
     setUpgradedReady(false);
-  }, [trackId, instantBaseUrl]);
+  }, [trackId, trackKey, instantBaseUrl]);
 
   useEffect(() => {
     if (!shouldRunBgUpgrade) {
-      setUpgradedSrc(null);
-      setUpgradedReady(false);
       return;
     }
 
-    const cached = getCachedUpgradedArtwork({
-      id: trackId,
-      title: displayTitle,
-      artist: displayArtist,
-      youtubeId: cleanVideoId,
-    });
-    if (cached && cached !== instantBaseUrl) {
-      setUpgradedSrc(cached);
-      setUpgradedReady(true);
-      return;
-    }
-
+    const seq = ++requestSeqRef.current;
+    const controller = new AbortController();
     let cancelled = false;
-    const apiKind =
-      artworkKind === 'album'
-        ? 'album'
-        : artworkKind === 'mix'
-          ? 'mix'
-          : variant === 'avatar'
-            ? 'artist'
-            : 'song';
 
-    void upgradeArtworkInBackground({
+    const cachedPipe = getCachedResolvedArtwork(trackMetaInput);
+    if (cachedPipe?.url && cachedPipe.url !== instantBaseUrl && !baseIsNonSquare) {
+      setUpgradedSrc(cachedPipe.url);
+      setUpgradedFallbackChain(cachedPipe.fallbackUrls || []);
+      setUpgradedFallbackIdx(0);
+      setUpgradedReady(true);
+      return () => {
+        controller.abort();
+      };
+    }
+
+    const cachedLegacy = getCachedUpgradedArtwork({
       id: trackId,
       title: displayTitle,
       artist: displayArtist,
       youtubeId: cleanVideoId,
-      kind: apiKind,
-    }).then((foundUrl) => {
-      if (cancelled || !foundUrl || foundUrl === instantBaseUrl) return;
-      setUpgradedSrc(foundUrl);
-      setUpgradedReady(true);
     });
+    if (cachedLegacy && cachedLegacy !== instantBaseUrl && !baseIsNonSquare) {
+      setUpgradedSrc(cachedLegacy);
+      setUpgradedFallbackChain([]);
+      setUpgradedFallbackIdx(0);
+      setUpgradedReady(true);
+      return () => {
+        controller.abort();
+      };
+    }
+
+    const isSongOrTrack =
+      artworkKind === 'track' && variant !== 'avatar';
+
+    if (isSongOrTrack) {
+      // BitChord-inspired free public iTunes Search API resolver keyed by canonical trackKey
+      void resolveTrackArtwork(trackMetaInput, {
+        requestSeq: seq,
+        getCurrentSeq: () => requestSeqRef.current,
+        signal: controller.signal,
+        forceFallbackDueToAspect: baseIsNonSquare,
+      }).then((result) => {
+        if (
+          cancelled ||
+          seq !== requestSeqRef.current ||
+          !result.url ||
+          !result.isSquare ||
+          result.url === instantBaseUrl
+        ) {
+          return;
+        }
+        setUpgradedSrc(result.url);
+        setUpgradedFallbackChain(result.fallbackUrls || []);
+        setUpgradedFallbackIdx(0);
+        setUpgradedReady(false);
+      });
+    } else {
+      const apiKind =
+        artworkKind === 'album'
+          ? 'album'
+          : artworkKind === 'mix'
+            ? 'mix'
+            : variant === 'avatar'
+              ? 'artist'
+              : 'song';
+
+      void upgradeArtworkInBackground({
+        id: trackId,
+        title: displayTitle,
+        artist: displayArtist,
+        youtubeId: cleanVideoId,
+        kind: apiKind,
+      }).then((foundUrl) => {
+        if (cancelled || seq !== requestSeqRef.current || !foundUrl || foundUrl === instantBaseUrl) {
+          return;
+        }
+        setUpgradedSrc(foundUrl);
+        setUpgradedFallbackChain([]);
+        setUpgradedFallbackIdx(0);
+        setUpgradedReady(false);
+      });
+    }
 
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [
     shouldRunBgUpgrade,
+    baseIsNonSquare,
+    trackMetaInput,
     trackId,
     displayTitle,
     displayArtist,
@@ -255,13 +379,13 @@ export const SafeCoverImage: React.FC<SafeCoverImageProps> = React.memo(({
   ]);
 
   const handleBaseError = useCallback(() => {
-    setFallbackStep((prev) => {
-      if (prev === 0 && mqFallbackUrl && mqFallbackUrl !== instantBaseUrl) {
-        return 1;
+    setFallbackIdx((prev) => {
+      if (prev < baseFallbackChain.length) {
+        return prev + 1;
       }
-      return 2;
+      return baseFallbackChain.length + 1;
     });
-  }, [mqFallbackUrl, instantBaseUrl]);
+  }, [baseFallbackChain.length]);
 
   const handleBaseLoad = useCallback(
     (e: React.SyntheticEvent<HTMLImageElement>) => {
@@ -287,16 +411,34 @@ export const SafeCoverImage: React.FC<SafeCoverImageProps> = React.memo(({
     [activeBaseSrc, handleBaseError, onImageLoaded]
   );
 
+  const activeUpgradedSrc = useMemo(() => {
+    if (!upgradedSrc) return null;
+    if (upgradedFallbackIdx === 0) return upgradedSrc;
+    return upgradedFallbackChain[upgradedFallbackIdx - 1] || null;
+  }, [upgradedSrc, upgradedFallbackIdx, upgradedFallbackChain]);
+
   const handleUpgradedError = useCallback(() => {
+    if (upgradedFallbackIdx < upgradedFallbackChain.length) {
+      setUpgradedFallbackIdx((prev) => prev + 1);
+      return;
+    }
     setUpgradedSrc(null);
+    setUpgradedFallbackChain([]);
+    setUpgradedFallbackIdx(0);
     setUpgradedReady(false);
     setUpgradedIsNonSquare(false);
-  }, []);
+  }, [upgradedFallbackIdx, upgradedFallbackChain.length]);
 
   const handleUpgradedLoad = useCallback(
     (e: React.SyntheticEvent<HTMLImageElement>) => {
       const img = e.currentTarget;
-      if (isYouTubePlaceholderDimensions(img.naturalWidth, img.naturalHeight, upgradedSrc || '')) {
+      if (
+        isYouTubePlaceholderDimensions(
+          img.naturalWidth,
+          img.naturalHeight,
+          activeUpgradedSrc || ''
+        )
+      ) {
         handleUpgradedError();
         return;
       }
@@ -307,16 +449,16 @@ export const SafeCoverImage: React.FC<SafeCoverImageProps> = React.memo(({
         (ratio >= 1.12 || ratio <= 0.89);
       setUpgradedIsNonSquare(nonSquare);
       setUpgradedReady(true);
-      if (upgradedSrc) {
+      if (activeUpgradedSrc) {
         onImageLoaded?.({
-          src: upgradedSrc,
+          src: activeUpgradedSrc,
           naturalWidth: img.naturalWidth,
           naturalHeight: img.naturalHeight,
           isWidescreen: img.naturalHeight > 0 && ratio >= 1.22,
         });
       }
     },
-    [upgradedSrc, handleUpgradedError, onImageLoaded]
+    [activeUpgradedSrc, handleUpgradedError, onImageLoaded]
   );
 
   const effectiveLoading: 'eager' | 'lazy' =
@@ -333,28 +475,28 @@ export const SafeCoverImage: React.FC<SafeCoverImageProps> = React.memo(({
   }, [imgClassName]);
 
   const showingUpgraded = Boolean(
-    upgradedSrc && upgradedSrc !== activeBaseSrc && upgradedReady
+    activeUpgradedSrc && activeUpgradedSrc !== activeBaseSrc && upgradedReady
   );
   const activeNonSquare =
     variant !== 'backdrop' &&
     (showingUpgraded ? upgradedIsNonSquare : baseIsNonSquare);
   const activeBackdropSrc =
-    showingUpgraded && upgradedSrc ? upgradedSrc : activeBaseSrc;
+    showingUpgraded && activeUpgradedSrc ? activeUpgradedSrc : activeBaseSrc;
 
   return (
     <div
       ref={containerRef}
       className={`${hasExplicitPosition ? '' : 'relative '}overflow-hidden bg-[#14171D] ${className}`}
     >
-      {/* For 16:9 YouTube thumbnails or non-square artwork: blurred scaled-up fill behind full object-contain art */}
-      {activeNonSquare && activeBackdropSrc && (
+      {/* For non-square thumbnails on small cards/tiles only: skip heavy blur-xl on hero for locked 60fps */}
+      {activeNonSquare && activeBackdropSrc && variant !== 'hero' && (
         <img
           src={activeBackdropSrc}
           alt=""
           aria-hidden={true}
           decoding="async"
           referrerPolicy="no-referrer"
-          className="absolute inset-0 w-full h-full object-cover object-center scale-110 blur-xl opacity-85 pointer-events-none select-none"
+          className="absolute inset-0 w-full h-full object-cover object-center scale-110 blur-md opacity-75 pointer-events-none select-none"
         />
       )}
 
@@ -370,15 +512,17 @@ export const SafeCoverImage: React.FC<SafeCoverImageProps> = React.memo(({
         onError={handleBaseError}
         onLoad={handleBaseLoad}
         className={`${
-          variant !== 'backdrop' && baseIsNonSquare ? containImgClassName : imgClassName
+          variant !== 'backdrop' && variant !== 'hero' && baseIsNonSquare
+            ? containImgClassName
+            : imgClassName
         } relative z-[1] block`}
       />
 
       {/* Preloaded square upgrade layer crossfades smoothly (250ms) when available */}
-      {upgradedSrc && upgradedSrc !== activeBaseSrc && (
+      {activeUpgradedSrc && activeUpgradedSrc !== activeBaseSrc && (
         <img
-          key={upgradedSrc}
-          src={upgradedSrc}
+          key={activeUpgradedSrc}
+          src={activeUpgradedSrc}
           alt={variant === 'backdrop' ? '' : alt}
           aria-hidden={true}
           loading="eager"
@@ -387,8 +531,10 @@ export const SafeCoverImage: React.FC<SafeCoverImageProps> = React.memo(({
           onError={handleUpgradedError}
           onLoad={handleUpgradedLoad}
           className={`absolute inset-0 z-[2] ${
-            variant !== 'backdrop' && upgradedIsNonSquare ? containImgClassName : imgClassName
-          } transition-opacity duration-[250ms] ease-out ${
+            variant !== 'backdrop' && variant !== 'hero' && upgradedIsNonSquare
+              ? containImgClassName
+              : imgClassName
+          } transition-opacity duration-[220ms] ease-out ${
             upgradedReady ? 'opacity-100' : 'opacity-0'
           }`}
         />

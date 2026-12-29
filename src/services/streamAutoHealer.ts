@@ -138,7 +138,6 @@ export async function resolveWithAutoHeal(
   if (!track) return null;
 
   const preferredQuality = options.preferredQuality || '320kbps';
-  const maxAlternates = Math.max(1, Math.min(3, options.maxAlternates ?? 2));
   const excludedSet = new Set<string>([
     ...getFailedStreamUrls(track.id),
     ...(options.excludeUrls || []).map((u) => u.trim()).filter(Boolean),
@@ -160,54 +159,15 @@ export async function resolveWithAutoHeal(
         triedQueries,
       };
     }
-
-    if (primary?.streamUrl) {
-      excludedSet.add(primary.streamUrl.trim());
-    }
   } catch {
-    // Fall through to alternate studio matches
+    // Do not fall back to fuzzy stripped-title queries that could play a wrong track.
   }
 
-  // Primary failed or returned an excluded broken URL -> invalidate stale cache and query alternates
   invalidateCachedResolvedStream(track);
-
-  const alternateQueries = buildAlternateStudioQueries(
-    track,
-    options.forceQueryTitle,
-    maxAlternates
-  );
-
-  let attempts = 1;
-  for (const query of alternateQueries) {
-    attempts += 1;
-    triedQueries.push(query);
-    try {
-      const alt = await resolveTrackAudioStream(track, {
-        preferredQuality,
-        skipCache: true,
-        forceQueryTitle: query,
-      });
-      if (alt?.streamUrl && !isUrlExcluded(alt.streamUrl, excludedSet)) {
-        return {
-          ...alt,
-          healed: true,
-          attemptCount: attempts,
-          healedFromQuery: query,
-          triedQueries,
-        };
-      }
-      if (alt?.streamUrl) {
-        excludedSet.add(alt.streamUrl.trim());
-      }
-    } catch {
-      // Continue trying next alternate studio match
-    }
-  }
-
   recordAudioTierFailure(
     track.id,
     'alternates',
-    `All ${alternateQueries.length} alternate queries failed strict title+artist+duration verification`
+    'No exact track match found — fuzzy fallback substitution disabled'
   );
   return null;
 }

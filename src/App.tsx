@@ -126,6 +126,17 @@ import {
   subscribeFreeRecoEnrichment,
 } from './utils/freeRecoEnrichment';
 import { PersonalizedDiscoveryHub } from './components/PersonalizedDiscoveryHub';
+import { DailyMixShelf } from './components/DailyMixShelf';
+import {
+  DailyMixBundle,
+  GeneratedDailyMix,
+  getOrGenerateDailyMixes,
+  hydrateDailyMixStateFromIdb,
+  recordMixCompleted,
+  recordMixLike,
+  recordMixPlayStart,
+  recordMixSkip15s,
+} from './services/dailyMixEngine';
 import {
   clearSquareArtworkCache,
   preloadSquareArtworkForTracks,
@@ -138,6 +149,11 @@ import {
   preloadArtwork,
   warmArtworkCacheForTracks,
 } from './utils/instantArtworkResolver';
+import {
+  hydrateTrackArtworkCache,
+  resolveTrackArtwork,
+} from './utils/trackArtworkPipeline';
+import { hydrateTrackPaletteCache } from './utils/artworkAmbientGlow';
 import {
   buildInstantMoodStation,
   buildSmartShuffleQueue,
@@ -178,6 +194,7 @@ import { AlbumDetailModal } from './components/AlbumDetailModal';
 import { CreateCustomAlbumModal } from './components/CreateCustomAlbumModal';
 import { PlaylistAiDiscoveryHub } from './components/PlaylistAiDiscoveryHub';
 import { UnifiedBottomCapsuleDock } from './components/UnifiedBottomCapsuleDock';
+import { HeroThreeStatePlayer } from './components/heroPlayer/HeroThreeStatePlayer';
 import { useTasteProfile } from './hooks/useTasteProfile';
 import { SafeCoverImage } from './components/SafeCoverImage';
 import { MusicVideoPlayerModal } from './components/video/MusicVideoPlayerModal';
@@ -269,7 +286,11 @@ import {
 import { SettingsScreen } from './components/SettingsScreen';
 import { audioEngine } from './playback/audioEngine';
 import { useAudioEngine } from './playback/useAudioEngine';
-import { findTrackIndexByKey, getCanonicalTrackKey } from './playback/trackKey';
+import {
+  findTrackIndexByKey,
+  getCanonicalTrackKey,
+  normalizeQueueWithCanonicalKeys,
+} from './playback/trackKey';
 import {
   SavedCustomPlaylist,
   VaultSubTab,
@@ -288,10 +309,19 @@ import {
   ImportedPlaylistRecord,
   deleteImportedPlaylist,
   fetchAndImportSpotifyPlaylist,
+  hydrateImportedPlaylistsFromIdb,
   importedPlaylistToKafalTracks,
   loadImportedPlaylists,
   upsertImportedPlaylist,
 } from './services/spotifyImport';
+import {
+  loadCustomPlaylistsFromIdb,
+  loadCustomTracksFromIdb,
+  saveCustomPlaylistsToIdb,
+  saveCustomTracksToIdb,
+  upsertCustomPlaylistInIdb,
+  upsertCustomTracksBatchInIdb,
+} from './utils/libraryDb';
 import { WelcomeOnboardingScreen } from './components/WelcomeOnboardingScreen';
 import { ArtistSelectionScreen } from './components/ArtistSelectionScreen';
 import { LiveArtistSearchResults } from './components/LiveArtistSearchResults';
@@ -304,6 +334,7 @@ import {
 } from './utils/liveArtistSearch';
 import { LanguageMultiSelectPicker } from './components/LanguageMultiSelectPicker';
 import { SpotlightCarousel } from './components/SpotlightCarousel';
+import { EditorialVeloraShowcase } from './components/EditorialVeloraShowcase';
 import { CuratedPlaylistsList } from './components/CuratedPlaylistsList';
 import { EditorialTrackRow } from './components/EditorialTrackRow';
 import { LatestReleasesShelf } from './components/LatestReleasesShelf';
@@ -341,6 +372,7 @@ import {
 } from './services/streamAutoHealer';
 import {
   YouTubeFallbackResult,
+  cacheResolvedVideoId,
   lockManualYouTubeCandidate,
 } from './services/youtubeFallback';
 import { SpotlightSearch } from './components/SpotlightSearch';
@@ -440,6 +472,7 @@ import {
   SpotifySyncState,
   convertSpotifyPlaylistToKafalTracks,
   deriveSpotifyPreferenceUpdates,
+  hydrateSpotifySyncStateFromIdb,
   importPublicSpotifyPlaylistByUrl,
   readSpotifySyncState,
   syncConnectedSpotifyAccount,
@@ -469,7 +502,7 @@ const THEME_PRESETS: ThemePresetOption[] = [
     name: 'Obsidian Pulse',
     subtitle: 'Pitch obsidian · Coral-Crimson',
     defaultMode: 'nanda-devi-dark',
-    swatches: ['#09090B', '#141417', '#FF3B5C'],
+    swatches: ['#09090B', '#141417', '#10B981'],
     metaColorLight: '#09090B',
     metaColorDark: '#09090B',
   },
@@ -478,7 +511,7 @@ const THEME_PRESETS: ThemePresetOption[] = [
     name: 'Obsidian Pulse',
     subtitle: 'Pitch obsidian · Coral-Crimson',
     defaultMode: 'nanda-devi-dark',
-    swatches: ['#09090B', '#141417', '#FF3B5C'],
+    swatches: ['#09090B', '#141417', '#10B981'],
     metaColorLight: '#09090B',
     metaColorDark: '#09090B',
   },
@@ -487,7 +520,7 @@ const THEME_PRESETS: ThemePresetOption[] = [
     name: 'Obsidian Pulse',
     subtitle: 'Pitch obsidian · Coral-Crimson',
     defaultMode: 'nanda-devi-dark',
-    swatches: ['#09090B', '#141417', '#FF3B5C'],
+    swatches: ['#09090B', '#141417', '#10B981'],
     metaColorLight: '#09090B',
     metaColorDark: '#09090B',
   },
@@ -496,7 +529,7 @@ const THEME_PRESETS: ThemePresetOption[] = [
     name: 'Obsidian Pulse',
     subtitle: 'Pitch obsidian · Coral-Crimson',
     defaultMode: 'nanda-devi-dark',
-    swatches: ['#09090B', '#141417', '#FF3B5C'],
+    swatches: ['#09090B', '#141417', '#10B981'],
     metaColorLight: '#09090B',
     metaColorDark: '#09090B',
   },
@@ -815,7 +848,11 @@ function buildTrackFromLiveMatch(
     isInternetDiscovered: true,
   };
 
-  return attachInstantArtwork(normalizeTrackLanguageMetadata(rawTrack));
+  const built = attachInstantArtwork(normalizeTrackLanguageMetadata(rawTrack));
+  if (built.youtubeId) {
+    cacheResolvedVideoId(built);
+  }
+  return built;
 }
 
 function buildTrackFromGlobalFreeMatch(item: GlobalFreeTrackMatch): Track {
@@ -939,6 +976,8 @@ export function App() {
 
   useEffect(() => {
     void hydrateInstantArtworkCache();
+    void hydrateTrackArtworkCache();
+    void hydrateTrackPaletteCache();
     void hydrateTasteProfileFromIndexedDB().then((hydrated) => {
       setTasteProfile(hydrated);
     });
@@ -1104,7 +1143,7 @@ export function App() {
     root.removeAttribute('data-radius');
     const themeColorMeta = document.querySelector('meta[name="theme-color"]');
     if (themeColorMeta) {
-      themeColorMeta.setAttribute('content', isDarkMode ? '#09090B' : '#FFFFFF');
+      themeColorMeta.setAttribute('content', isDarkMode ? '#080A09' : '#F0F4F2');
     }
     try {
       localStorage.setItem('kafal_theme_mode', isDarkMode ? 'dark' : 'light');
@@ -1233,13 +1272,63 @@ export function App() {
     Record<string, Partial<Track>>
   >({});
 
-  // Persisted side effects
+  // Hydrate playlists, custom tracks, imported playlists, and Spotify sync state from IndexedDB
+  const libraryHydratedRef = useRef(false);
   useEffect(() => {
-    try {
-      localStorage.setItem(CUSTOM_TRACKS_KEY, JSON.stringify(customTracks));
-    } catch {
-      // ignore
-    }
+    let cancelled = false;
+    void Promise.all([
+      loadCustomTracksFromIdb(),
+      loadCustomPlaylistsFromIdb<SavedCustomPlaylist>(),
+      hydrateImportedPlaylistsFromIdb(),
+      hydrateSpotifySyncStateFromIdb(),
+    ])
+      .then(([idbTracks, idbPlaylists, idbImported, idbSync]) => {
+        if (cancelled) return;
+        if (idbTracks.length > 0) {
+          setCustomTracks((prev) => mergeUniqueTracks(idbTracks, prev));
+        }
+        if (idbPlaylists.length > 0) {
+          setCustomPlaylists((prev) => {
+            const byId = new Map<string, SavedCustomPlaylist>();
+            for (const p of idbPlaylists) byId.set(p.id, p);
+            for (const p of prev) {
+              if (!byId.has(p.id)) byId.set(p.id, p);
+            }
+            return Array.from(byId.values()).sort(
+              (a, b) => (b.createdAt || 0) - (a.createdAt || 0)
+            );
+          });
+        }
+        if (idbImported.length > 0) {
+          setImportedPlaylists((prev) => {
+            const byId = new Map<string, ImportedPlaylistRecord>();
+            for (const p of idbImported) byId.set(p.id, p);
+            for (const p of prev) {
+              if (!byId.has(p.id)) byId.set(p.id, p);
+            }
+            return Array.from(byId.values());
+          });
+        }
+        if (idbSync && (idbSync.lastSyncedAt || idbSync.playlists.length > 0)) {
+          setSpotifySyncState(idbSync);
+        }
+        libraryHydratedRef.current = true;
+      })
+      .catch(() => {
+        libraryHydratedRef.current = true;
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Persisted side effects: heavy libraries live in IndexedDB (never block main thread or hit localStorage quota)
+  useEffect(() => {
+    if (!libraryHydratedRef.current && customTracks.length === 0) return;
+    const timer = globalThis.setTimeout(() => {
+      void saveCustomTracksToIdb(customTracks);
+    }, 150);
+    return () => globalThis.clearTimeout(timer);
   }, [customTracks]);
 
   useEffect(() => {
@@ -1259,14 +1348,11 @@ export function App() {
   }, [customAlbums]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(
-        CUSTOM_PLAYLISTS_KEY,
-        JSON.stringify(customPlaylists)
-      );
-    } catch {
-      // ignore
-    }
+    if (!libraryHydratedRef.current && customPlaylists.length === 0) return;
+    const timer = globalThis.setTimeout(() => {
+      void saveCustomPlaylistsToIdb(customPlaylists);
+    }, 120);
+    return () => globalThis.clearTimeout(timer);
   }, [customPlaylists]);
 
   useEffect(() => {
@@ -1514,8 +1600,96 @@ export function App() {
   const isLoop = repeatMode === 'one';
   const durationRef = useRef<number>(240);
   const [isEndOfSongSleepFading, setIsEndOfSongSleepFading] = useState(false);
-  const [volume] = useState(92);
-  const [isMuted] = useState(false);
+  const [volume, setVolume] = useState<number>(() => {
+    try {
+      const raw = localStorage.getItem('kafal_fm_volume_v1');
+      if (raw !== null && raw.trim() !== '') {
+        const saved = Number(raw);
+        if (Number.isFinite(saved) && saved >= 0 && saved <= 100) {
+          return Math.round(saved);
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return 92;
+  });
+  const [isMuted, setIsMuted] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('kafal_fm_muted_v1') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const lastNonZeroVolumeRef = useRef<number>(volume > 0 ? volume : 92);
+  if (volume > 0) {
+    lastNonZeroVolumeRef.current = volume;
+  }
+
+  useEffect(() => {
+    try {
+      const effectiveLevel = isMuted || volume <= 0 ? 0 : Math.max(0, Math.min(1, volume / 100));
+      audioEngine.setVolume(effectiveLevel);
+    } catch {
+      // never freeze UI if audio element is unavailable
+    }
+  }, [volume, isMuted]);
+
+  const handleVolumeChange = useCallback((nextVol: number) => {
+    const clamped = Math.max(0, Math.min(100, Math.round(Number.isFinite(nextVol) ? nextVol : 92)));
+    setVolume(clamped);
+    if (clamped > 0) {
+      lastNonZeroVolumeRef.current = clamped;
+      setIsMuted(false);
+    } else {
+      setIsMuted(true);
+    }
+    try {
+      localStorage.setItem('kafal_fm_volume_v1', String(clamped));
+      localStorage.setItem('kafal_fm_muted_v1', clamped <= 0 ? '1' : '0');
+    } catch {
+      // ignore
+    }
+    try {
+      audioEngine.setVolume(clamped / 100);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const handleToggleMute = useCallback(() => {
+    const currentlyMuted = isMuted || volume <= 0;
+    if (currentlyMuted) {
+      const restore =
+        lastNonZeroVolumeRef.current >= 10 ? lastNonZeroVolumeRef.current : 92;
+      setIsMuted(false);
+      setVolume(restore);
+      try {
+        localStorage.setItem('kafal_fm_muted_v1', '0');
+        localStorage.setItem('kafal_fm_volume_v1', String(restore));
+      } catch {
+        // ignore
+      }
+      try {
+        audioEngine.setVolume(restore / 100);
+      } catch {
+        // ignore
+      }
+    } else {
+      if (volume > 0) lastNonZeroVolumeRef.current = volume;
+      setIsMuted(true);
+      try {
+        localStorage.setItem('kafal_fm_muted_v1', '1');
+      } catch {
+        // ignore
+      }
+      try {
+        audioEngine.setVolume(0);
+      } catch {
+        // ignore
+      }
+    }
+  }, [isMuted, volume]);
   const [playbackRate, setPlaybackRate] = useState(1);
   const [seekRequest, setSeekRequest] = useState<{
     time: number;
@@ -2274,10 +2448,7 @@ export function App() {
       const serializedTitles = JSON.stringify(customSongNames);
       localStorage.setItem(CUSTOM_SONG_NAMES_KEY, serializedTitles);
       localStorage.setItem(CUSTOM_TITLES_KEY, serializedTitles);
-      localStorage.setItem(
-        CUSTOM_PLAYLISTS_KEY,
-        JSON.stringify(customPlaylists)
-      );
+      void saveCustomPlaylistsToIdb(customPlaylists);
       localStorage.setItem(FAVORITES_STORAGE_KEY, JSON.stringify(favorites));
       localStorage.setItem(
         FOLLOWED_ARTISTS_KEY,
@@ -2717,6 +2888,7 @@ export function App() {
       recordRecentlyPlayed(track);
       recordExploreTrackPlayed(track);
       recordSignalPlayStart(track);
+      recordMixPlayStart(track);
       setTasteProfile(recordTastePlayedTrack(track));
       setRecentPlayedIds(readRecentPlayedIds());
 
@@ -2762,6 +2934,9 @@ export function App() {
       autoMixId: string | null = null
     ) => {
       setPlaybackTrigger('user-tap');
+      if (track.youtubeId) {
+        cacheResolvedVideoId(track);
+      }
 
       // Local device audio files (blob: ObjectURL) and user-imported custom/Spotify playlist tracks play immediately with their full queue
       if (
@@ -2774,12 +2949,13 @@ export function App() {
             track.languageLabel === 'Spotify Import' ||
             !isValidTrackForLanguages(track, selectedLanguages)))
       ) {
-        const localSource =
+        const rawLocalSource =
           customQueue && customQueue.length > 0
             ? customQueue
             : sessionLocalTracks.length > 0
               ? sessionLocalTracks
               : [track];
+        const localSource = normalizeQueueWithCanonicalKeys(rawLocalSource);
         const targetKey = getCanonicalTrackKey(track);
         const foundIdx = findTrackIndexByKey(localSource, targetKey, track.id);
         const nextQueue = foundIdx >= 0 ? localSource : [track, ...localSource];
@@ -2800,15 +2976,18 @@ export function App() {
 
       // Build a strictly language-scoped activeQueue so Next / Up Next stay language-clean,
       // while ALWAYS preserving and playing the tapped track itself.
-      const sourceQueue =
-        customQueue && customQueue.length > 0 ? customQueue : modeTracks;
-      let baseQueue = buildLanguageScopedQueue({
-        track,
-        sourceQueue,
-        catalogPool: modeTracks,
-        selectedLanguages,
-        scopeMode,
-      });
+      const normalizedSource = normalizeQueueWithCanonicalKeys(
+        customQueue && customQueue.length > 0 ? customQueue : modeTracks
+      );
+      let baseQueue = normalizeQueueWithCanonicalKeys(
+        buildLanguageScopedQueue({
+          track,
+          sourceQueue: normalizedSource,
+          catalogPool: modeTracks,
+          selectedLanguages,
+          scopeMode,
+        })
+      );
       const requestedKey = getCanonicalTrackKey(track);
       const baseIdx = findTrackIndexByKey(baseQueue, requestedKey, track.id);
       if (baseIdx === -1) {
@@ -3313,6 +3492,13 @@ export function App() {
       if (
         skippedCandidate &&
         lastTimeUpdateRef.current > 0 &&
+        lastTimeUpdateRef.current <= 15
+      ) {
+        recordMixSkip15s(skippedCandidate);
+      }
+      if (
+        skippedCandidate &&
+        lastTimeUpdateRef.current > 0 &&
         lastTimeUpdateRef.current < 25
       ) {
         recordExploreTrackSkipped(skippedCandidate);
@@ -3558,6 +3744,7 @@ export function App() {
         if (active && completed70TrackIdRef.current !== active.id) {
           completed70TrackIdRef.current = active.id;
           recordSignalCompleted(active);
+          recordMixCompleted(active);
           setTasteProfile(recordTasteComplete70Signal(active));
         }
       }
@@ -3893,6 +4080,69 @@ export function App() {
     [showToast]
   );
 
+  // Persist each completed import batch immediately to IndexedDB so partial imports are never lost
+  const handleImportPlaylistBatch = useCallback(
+    async (batch: {
+      playlistId: string;
+      playlistName: string;
+      description: string;
+      moodTags?: string[];
+      trackIds: string[];
+      newCustomTracks: Track[];
+      sourceApp: ImportPlaylistCompletePayload['sourceApp'];
+      spotifyId?: string;
+      sourceUrl?: string;
+      coverUrl?: string;
+      batchTracks: Track[];
+    }) => {
+      if (batch.newCustomTracks.length > 0) {
+        await upsertCustomTracksBatchInIdb(batch.newCustomTracks);
+        setCustomTracks((prev) =>
+          mergeUniqueTracks(batch.newCustomTracks, prev)
+        );
+      }
+      const partialPlaylist: SavedCustomPlaylist = {
+        id: batch.playlistId,
+        name: batch.playlistName,
+        description: batch.description,
+        moodTags: batch.moodTags,
+        trackIds: batch.trackIds,
+        createdAt: Date.now(),
+      };
+      await upsertCustomPlaylistInIdb(partialPlaylist);
+      setCustomPlaylists((prev) => {
+        const filtered = prev.filter((p) => p.id !== batch.playlistId);
+        return [partialPlaylist, ...filtered];
+      });
+      if ((batch.sourceApp === 'spotify' || batch.spotifyId) && batch.batchTracks.length > 0) {
+        const partialImported: ImportedPlaylistRecord = {
+          id: batch.playlistId,
+          spotifyId: batch.spotifyId || batch.playlistId,
+          title: batch.playlistName,
+          description: batch.description,
+          coverUrl: batch.coverUrl || batch.batchTracks[0]?.thumbnailUrl || '',
+          source: 'spotify',
+          sourceUrl:
+            batch.sourceUrl ||
+            (batch.spotifyId ? `https://open.spotify.com/playlist/${batch.spotifyId}` : ''),
+          tracks: batch.batchTracks.map((t, idx) => ({
+            id: t.id || `sp-imp-${batch.playlistId}-${idx}`,
+            title: t.title,
+            artist: t.artist,
+            album: t.album || t.albumTitle,
+            durationSeconds: t.durationSeconds || 210,
+            thumbnailUrl: t.thumbnailUrl || batch.coverUrl,
+            youtubeId: t.youtubeId || undefined,
+          })),
+          importedAt: Date.now(),
+          updatedAt: Date.now(),
+        };
+        upsertImportedPlaylist(partialImported);
+      }
+    },
+    []
+  );
+
   const applySyncedSpotifyStateToLibrary = useCallback(
     (
       nextSyncState: SpotifySyncState,
@@ -4210,7 +4460,17 @@ export function App() {
       setSpotifyFeedback(null);
       try {
         // Primary CORS-safe Spotify oEmbed + embed/proxy chain (never saves 0-track playlists)
-        const directRes = await fetchAndImportSpotifyPlaylist(rawUrl);
+        const directRes = await fetchAndImportSpotifyPlaylist(rawUrl, {
+          onPartialPlaylist: (partial) => {
+            setImportedPlaylists(loadImportedPlaylists());
+            setActiveImportedPlaylist((prev) =>
+              prev && prev.id === partial.id ? partial : prev
+            );
+          },
+          onProgress: (p) => {
+            setSpotifyFeedback({ ok: true, message: p.message });
+          },
+        });
         if (directRes.ok) {
           const imported = directRes.data;
           setImportedPlaylists(loadImportedPlaylists());
@@ -4325,6 +4585,12 @@ export function App() {
       try {
         const res = await fetchAndImportSpotifyPlaylist(playlist.sourceUrl, {
           bypassCache: true,
+          onPartialPlaylist: (partial) => {
+            setImportedPlaylists(loadImportedPlaylists());
+            setActiveImportedPlaylist((prev) =>
+              prev && prev.id === partial.id ? partial : prev
+            );
+          },
         });
         if (!res.ok) {
           showToast(res.userMessage);
@@ -4527,6 +4793,7 @@ export function App() {
       });
       recordSignalLike(trackId, !removed);
       if (targetTrack) {
+        recordMixLike(targetTrack, !removed);
         setTasteProfile(recordTasteLikeSignal(targetTrack, !removed));
       }
       showToast(
@@ -6006,6 +6273,9 @@ export function App() {
 
     // Synchronously prefetch instant URLs for the next 3 queue tracks and top horizontal shelves
     prefetchTrackArtwork(nextThreeInQueue, 3);
+    nextThreeInQueue.slice(0, 3).forEach((t) => {
+      void resolveTrackArtwork(t);
+    });
     prefetchTrackArtwork([...dwHead, ...rrHead, ...albHead], 20);
 
     if (!warmedExploreArtworkRef.current && exploreScopedTracks.length > 0) {
@@ -6420,6 +6690,78 @@ export function App() {
         selectedLanguages
       ),
     [recentlyPlayedTracks, selectedLanguages]
+  );
+
+  // Daily Mixes & Smart Playlist Discovery (zero-cost, IndexedDB-backed, 50/30/20 recipe)
+  const [dailyMixBundle, setDailyMixBundle] = useState<DailyMixBundle | null>(
+    null
+  );
+  const [isRefreshingDailyMix, setIsRefreshingDailyMix] = useState(false);
+  const dailyMixFavoritesRef = useRef<string[]>(favorites);
+  const dailyMixPlayCountsRef = useRef<Record<string, number>>(playCounts);
+  dailyMixFavoritesRef.current = favorites;
+  dailyMixPlayCountsRef.current = playCounts;
+  const dailyMixHasCatalog = allTracks.length > 0;
+  const dailyMixLangKey = useMemo(
+    () => [...exploreScopedLanguages].sort().join(','),
+    [exploreScopedLanguages]
+  );
+
+  useEffect(() => {
+    if (!dailyMixHasCatalog) return;
+    let cancelled = false;
+    void (async () => {
+      const { bundle: cached } = await hydrateDailyMixStateFromIdb();
+      if (!cancelled && cached && cached.mixes.length > 0) {
+        setDailyMixBundle((prev) => prev || cached);
+      }
+      const next = await getOrGenerateDailyMixes({
+        allTracks: allTracksRef.current,
+        favorites: dailyMixFavoritesRef.current,
+        playCounts: dailyMixPlayCountsRef.current,
+        selectedLanguages: exploreScopedLanguages,
+      });
+      if (!cancelled) {
+        setDailyMixBundle(next);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [dailyMixHasCatalog, dailyMixLangKey, exploreScopedLanguages]);
+
+  const handleRefreshDailyMixes = useCallback(async () => {
+    if (isRefreshingDailyMix || allTracksRef.current.length === 0) return;
+    setIsRefreshingDailyMix(true);
+    try {
+      const next = await getOrGenerateDailyMixes({
+        allTracks: allTracksRef.current,
+        favorites: dailyMixFavoritesRef.current,
+        playCounts: dailyMixPlayCountsRef.current,
+        selectedLanguages: exploreScopedLanguages,
+        forceRefresh: true,
+      });
+      setDailyMixBundle(next);
+      showToast('Daily Mixes refreshed');
+    } finally {
+      setIsRefreshingDailyMix(false);
+    }
+  }, [isRefreshingDailyMix, exploreScopedLanguages, showToast]);
+
+  const handleSaveDailyMixAsPlaylist = useCallback(
+    (mix: GeneratedDailyMix) => {
+      if (!mix || mix.tracks.length === 0) return;
+      const existingIds = new Set(allTracksRef.current.map((t) => t.id));
+      const newTracks = mix.tracks.filter((t) => !existingIds.has(t.id));
+      if (newTracks.length > 0) {
+        setCustomTracks((prev) => mergeUniqueTracks(newTracks, prev));
+      }
+      handleSaveQueueAsPlaylist(
+        mix.title,
+        mix.tracks.map((t) => t.id)
+      );
+    },
+    [handleSaveQueueAsPlaylist]
   );
 
   // AI Music Curator (powered by server-side Gemini Interactions API)
@@ -7794,69 +8136,26 @@ export function App() {
 
       {/* MAIN APP COLUMN */}
       <div className="relative z-10 flex-1 flex flex-col min-w-0 lg:h-dvh lg:overflow-y-auto">
-        {/* SOFT GLASS TOP BAR */}
+        {/* TOP HEADER (Restored Classic Centered Layout · Graphite Studio & Acid Mint Theme) */}
         <header
-          className="sticky top-0 z-30 kafal-soft-glass-header"
+          className="sticky top-0 z-30 bg-[var(--bg-canvas)]/98 border-b border-[var(--border-hairline)]"
           style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
         >
-          <div className="max-w-5xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
-            {/* Clean Kafal FM Wordmark + Minimal Emblem */}
-            <button
-              type="button"
-              onClick={() => {
-                setActiveTab('explore');
-                setSelectedArtist(null);
-                setExploreSubPanel('none');
-              }}
-              className="flex items-center gap-2.5 min-w-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF3B5C] rounded-lg"
-            >
-              <span
-                aria-hidden="true"
-                className="w-8 h-8 rounded-full bg-gradient-to-br from-[#FF3B5C] via-[#FF6B81] to-[#A855F7] flex items-center justify-center shrink-0 shadow-[0_6px_18px_-4px_rgba(255,59,92,0.55)]"
-              >
-                <Sparkles className="w-4 h-4 text-white" />
-              </span>
-              <span className="font-display font-bold text-[19px] tracking-tight text-[#09090B] dark:text-white leading-none whitespace-nowrap">
-                Kafal FM
-              </span>
-              <span className="font-devanagari text-xs font-semibold text-[#FF3B5C] leading-none whitespace-nowrap hidden sm:inline">
-                काफल
-              </span>
-            </button>
-
-            {/* Right Controls: Live Equalizer + Theme Toggle + Circular Search Icon */}
-            <div className="flex items-center gap-2 shrink-0">
-              {isPlaying && (
-                <button
-                  type="button"
-                  onClick={() => setIsFullScreenOpen(true)}
-                  aria-label="Open Now Playing"
-                  title="Now Playing"
-                  className="w-10 h-10 rounded-full hover:bg-black/5 dark:hover:bg-white/10 flex items-center justify-center shrink-0 cursor-pointer transition-colors"
-                >
-                  <span className="flex items-end gap-[2.5px] h-3.5">
-                    <span className="w-[2.5px] h-full rounded-full bg-[#FF3B5C] origin-bottom animate-eq-1" />
-                    <span className="w-[2.5px] h-full rounded-full bg-[#FF6B81] origin-bottom animate-eq-2" />
-                    <span className="w-[2.5px] h-full rounded-full bg-[#FF3B5C] origin-bottom animate-eq-3" />
-                  </span>
-                </button>
-              )}
+          <div className="max-w-5xl mx-auto px-4 sm:px-6 h-14 grid grid-cols-[1fr_auto_1fr] items-center gap-2">
+            {/* Left: Home + Quick Search */}
+            <div className="flex items-center gap-1.5 min-w-0 justify-self-start">
               <button
                 type="button"
                 onClick={() => {
-                  const next = theme === 'nanda-devi-dark' ? 'light' : 'dark';
-                  handleChangeThemePreference(next);
-                  showToast(next === 'light' ? 'Switched to White theme' : 'Switched to Obsidian Pulse (Dark)');
+                  setActiveTab('explore');
+                  setSelectedArtist(null);
+                  setExploreSubPanel('none');
                 }}
-                aria-label={theme === 'nanda-devi-dark' ? 'Switch to White theme' : 'Switch to Dark theme'}
-                title={theme === 'nanda-devi-dark' ? 'Switch to White theme' : 'Switch to Dark theme'}
-                className="w-10 h-10 rounded-full bg-[#F7F7F8] dark:bg-[#141417] border border-black/[0.08] dark:border-white/[0.08] hover:border-black/20 dark:hover:border-white/20 flex items-center justify-center text-[#09090B] dark:text-white transition-colors cursor-pointer active:scale-95"
+                aria-label="Go to Home"
+                title="Home"
+                className="w-9 h-9 rounded-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--accent)]/50 flex items-center justify-center text-[var(--text-primary)] transition-colors cursor-pointer active:scale-95 shrink-0"
               >
-                {theme === 'nanda-devi-dark' ? (
-                  <Sun className="w-[18px] h-[18px]" />
-                ) : (
-                  <Moon className="w-[18px] h-[18px]" />
-                )}
+                <Home className="w-[17px] h-[17px]" />
               </button>
               <button
                 type="button"
@@ -7864,10 +8163,63 @@ export function App() {
                   setIsSearchOpen(true);
                   window.setTimeout(() => searchInputRef.current?.focus(), 60);
                 }}
-                aria-label="Search songs, albums, and artists"
-                className="w-10 h-10 rounded-full kafal-glass-tile hover:border-[#FF3B5C]/45 flex items-center justify-center text-[#09090B] dark:text-white transition-all cursor-pointer active:scale-95"
+                aria-label="Search music"
+                title="Search"
+                className="w-9 h-9 rounded-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--accent)]/50 flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer active:scale-95 shrink-0"
               >
-                <Search className="w-[18px] h-[18px]" />
+                <Search className="w-[17px] h-[17px]" />
+              </button>
+            </div>
+
+            {/* Center: Kafal FM Wordmark */}
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('explore');
+                setSelectedArtist(null);
+                setExploreSubPanel('none');
+              }}
+              className="flex items-center justify-center gap-2 min-w-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] rounded-full px-2 py-1"
+            >
+              <span className="font-display font-extrabold text-[18px] tracking-[-0.025em] text-[var(--text-primary)] leading-none whitespace-nowrap">
+                Kafal FM
+              </span>
+              {isPlaying && (
+                <span className="flex items-end gap-[2px] h-3 shrink-0" aria-hidden="true">
+                  <span className="w-[2px] h-full rounded-[1px] bg-[var(--accent)] origin-bottom animate-eq-1" />
+                  <span className="w-[2px] h-full rounded-[1px] bg-[var(--accent-glow)] origin-bottom animate-eq-2" />
+                  <span className="w-[2px] h-full rounded-[1px] bg-[var(--accent)] origin-bottom animate-eq-3" />
+                </span>
+              )}
+            </button>
+
+            {/* Right: Light/Dark Theme Toggle + Settings */}
+            <div className="flex items-center gap-1.5 shrink-0 justify-self-end">
+              <button
+                type="button"
+                onClick={() => {
+                  const next = theme === 'nanda-devi-dark' ? 'light' : 'dark';
+                  handleChangeThemePreference(next);
+                  showToast(next === 'light' ? 'Switched to Graphite Light' : 'Switched to Graphite Obsidian');
+                }}
+                aria-label={theme === 'nanda-devi-dark' ? 'Switch to Graphite Light' : 'Switch to Graphite Obsidian'}
+                title={theme === 'nanda-devi-dark' ? 'Light theme' : 'Dark theme'}
+                className="w-9 h-9 rounded-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--accent)]/50 flex items-center justify-center text-[var(--text-primary)] transition-colors cursor-pointer active:scale-95"
+              >
+                {theme === 'nanda-devi-dark' ? (
+                  <Sun className="w-[17px] h-[17px]" />
+                ) : (
+                  <Moon className="w-[17px] h-[17px]" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('profile')}
+                aria-label="Open settings and profile"
+                title="Settings"
+                className="w-9 h-9 rounded-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--accent)]/50 flex items-center justify-center text-[var(--text-primary)] transition-colors cursor-pointer active:scale-95"
+              >
+                <Settings className="w-[17px] h-[17px]" />
               </button>
             </div>
           </div>
@@ -7875,7 +8227,7 @@ export function App() {
           {/* Offline Notice (only when offline) */}
           {isOffline && (
             <div className="max-w-5xl mx-auto px-4 sm:px-6 pb-2">
-              <div className="px-4 py-1.5 rounded-xl bg-[#FF3B5C]/12 backdrop-blur-xl border border-[#FF3B5C]/30 text-[#E11D48] dark:text-[#FF6B81] text-xs font-semibold flex items-center justify-center gap-2">
+              <div className="px-3.5 py-1.5 rounded-full bg-[var(--accent)]/12 border border-[var(--accent)]/30 text-[var(--accent-text)] text-xs font-semibold flex items-center justify-center gap-2">
                 <WifiOff className="w-3.5 h-3.5" />
                 <span>
                   Offline — {offlineEntriesList.length} saved Vault tracks ready.
@@ -7887,8 +8239,8 @@ export function App() {
           {/* Optional PWA Install Notice */}
           {(pwa.isInstallable || pwa.isIOS) && !pwa.isInstalled && !pwa.isDismissed && (
             <div className="max-w-5xl mx-auto px-4 sm:px-6 pb-2">
-              <div className="px-3.5 py-2 rounded-xl kafal-glass-tile flex items-center justify-between gap-2.5 text-xs">
-                <span className="font-medium text-[#52525B] dark:text-[#A1A1AA] truncate">
+              <div className="px-3.5 py-2 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] flex items-center justify-between gap-2.5 text-xs">
+                <span className="font-medium text-[var(--text-secondary)] truncate">
                   {pwa.isInstallable
                     ? 'Install Kafal FM for lock-screen playback'
                     : 'Tap Share → Add to Home Screen'}
@@ -7898,7 +8250,7 @@ export function App() {
                     <button
                       type="button"
                       onClick={() => void pwa.install()}
-                      className="px-3 py-1 rounded-full bg-[#FF3B5C] text-white text-[11px] font-bold cursor-pointer"
+                      className="px-3 py-1 rounded-full bg-[var(--accent)] text-[#080A09] text-[11px] font-bold cursor-pointer"
                     >
                       Install
                     </button>
@@ -7907,7 +8259,7 @@ export function App() {
                     type="button"
                     onClick={pwa.dismissBanner}
                     aria-label="Dismiss install banner"
-                    className="text-[#71717A] hover:text-white cursor-pointer"
+                    className="text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -7917,94 +8269,45 @@ export function App() {
           )}
         </header>
 
-        {/* SINGLE-LINE HORIZONTALLY SCROLLABLE FILTER STRIP (All · User Languages · Albums) */}
+        {/* QUICK DISCOVERY UTILITY STRIP (Albums · Languages · Shuffle) */}
         {activeTab === 'explore' && exploreSubPanel === 'none' && (
           <nav
-            aria-label="Active language filter"
-            className="bg-transparent"
+            aria-label="Quick discovery controls"
+            className="max-w-5xl w-full mx-auto px-4 sm:px-6 pt-3 flex items-center gap-2 overflow-x-auto no-scrollbar"
           >
-            <div
-              role="tablist"
-              aria-label="Filter Explore shelves by language"
-              className="max-w-5xl mx-auto pt-3 pb-1 flex items-center gap-2 overflow-x-auto no-scrollbar px-4 sm:px-6 scroll-px-4"
+            <button
+              type="button"
+              onClick={() => setExploreSubPanel('albums')}
+              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--accent)]/50 text-xs font-semibold text-[var(--text-primary)] whitespace-nowrap shrink-0 cursor-pointer active:scale-95 transition-colors"
             >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={exploreActiveLanguage === 'all'}
-                onClick={() => setExploreActiveLanguage('all')}
-                className={`min-h-[36px] px-4 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                  exploreActiveLanguage === 'all'
-                    ? 'bg-[#FF3B5C] text-white'
-                    : 'bg-[#F7F7F8] dark:bg-[#141417] text-[#52525B] dark:text-[#A1A1AA] border border-black/[0.08] dark:border-white/[0.06] hover:text-[#09090B] dark:hover:text-white'
-                }`}
-              >
-                All
-              </button>
-
-              {exploreQuickLanguages.map((lang) => {
-                const isActive = exploreActiveLanguage === lang.id;
-                return (
-                  <button
-                    key={lang.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={isActive}
-                    onClick={() =>
-                      setExploreActiveLanguage((prev) =>
-                        prev === lang.id ? 'all' : lang.id
-                      )
-                    }
-                    className={`min-h-[36px] px-4 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                      isActive
-                        ? 'bg-[#FF3B5C] text-white'
-                        : 'bg-[#F7F7F8] dark:bg-[#141417] text-[#52525B] dark:text-[#A1A1AA] border border-black/[0.08] dark:border-white/[0.06] hover:text-[#09090B] dark:hover:text-white'
-                    }`}
-                  >
-                    {lang.label}
-                  </button>
-                );
-              })}
-
-              <button
-                type="button"
-                onClick={() => setExploreSubPanel('albums')}
-                aria-label="Browse all Albums and EPs"
-                className="min-h-[36px] px-4 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 bg-[#F7F7F8] dark:bg-[#141417] text-[#09090B] dark:text-white border border-black/[0.08] dark:border-white/[0.06] hover:border-black/20 dark:hover:border-white/20 transition-colors cursor-pointer"
-              >
-                <Disc3 className="w-3.5 h-3.5 text-[#FF3B5C] shrink-0" />
-                <span>Albums</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={openQuickLanguageEditor}
-                aria-label="Edit selected languages"
-                title="Add or remove languages"
-                className="min-h-[36px] px-4 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 inline-flex items-center gap-1 bg-transparent text-[#52525B] dark:text-[#A1A1AA] border border-dashed border-black/15 dark:border-white/[0.12] hover:text-[#09090B] dark:hover:text-white hover:border-black/30 dark:hover:border-white/25 transition-colors cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5 shrink-0" />
-                <span>Languages</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleTriggerGenreShuffle}
-                aria-label={
-                  activeGenreShuffle
-                    ? `Genre Shuffle active: ${activeGenreShuffle.genre}. Tap for another genre.`
-                    : 'Genre Shuffle'
-                }
-                title="Genre Shuffle"
-                className={`w-9 h-9 rounded-full shrink-0 inline-flex items-center justify-center cursor-pointer transition-colors ${
-                  activeGenreShuffle
-                    ? 'bg-[#FF3B5C] text-white'
-                    : 'bg-[#F7F7F8] dark:bg-[#141417] text-[#52525B] dark:text-[#A1A1AA] border border-black/[0.08] dark:border-white/[0.06] hover:text-[#09090B] dark:hover:text-white'
-                }`}
-              >
-                <Shuffle className="w-3.5 h-3.5 shrink-0" />
-              </button>
-            </div>
+              <Disc3 className="w-3.5 h-3.5 text-[var(--accent)]" />
+              <span>Albums</span>
+            </button>
+            <button
+              type="button"
+              onClick={openQuickLanguageEditor}
+              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--accent)]/50 text-xs font-semibold text-[var(--text-primary)] whitespace-nowrap shrink-0 cursor-pointer active:scale-95 transition-colors"
+            >
+              <Music className="w-3.5 h-3.5 text-[var(--accent)]" />
+              <span>
+                {formatActiveLanguagesSummary(selectedLanguages, customLanguages) || 'Languages'}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const pool = exploreScopedTracks.length > 0 ? exploreScopedTracks : modeTracks;
+                if (pool.length === 0) return;
+                const shuffled = [...pool].sort(() => Math.random() - 0.5);
+                setIsShuffle(true);
+                handleSelectTrack(shuffled[0], shuffled);
+                showToast('Shuffling your library');
+              }}
+              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full bg-[var(--accent)] text-[#080A09] text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer active:scale-95 transition-transform"
+            >
+              <Shuffle className="w-3.5 h-3.5" />
+              <span>Shuffle</span>
+            </button>
           </nav>
         )}
 
@@ -8110,6 +8413,20 @@ export function App() {
                     onPlayPause={handlePlayPause}
                   />
 
+                  {/* 1b. Editorial Showcase (Exclusive Banners · Blast Today Discs · Ranked Portrait Strip) */}
+                  <EditorialVeloraShowcase
+                    tracks={exploreScopedTracks}
+                    mixes={dailyClusterMixes}
+                    currentTrackId={resolvedCurrentTrack?.id || null}
+                    isPlaying={isPlaying}
+                    onSelectTrack={(track, q) =>
+                      handleSelectTrack(track, q, undefined, 'selected-languages')
+                    }
+                    onPlayMix={handlePlayAutoMix}
+                    onTogglePlayPause={handlePlayPause}
+                    onOpenAlbums={() => setExploreSubPanel('albums')}
+                  />
+
                   {/* 2. Quick Picks Jump Grid */}
                   <QuickPicksGrid
                     items={quickPickItems}
@@ -8172,6 +8489,22 @@ export function App() {
                       handleSelectTrack(track, queue, undefined, 'selected-languages')
                     }
                     onSaveAlbum={handleSaveAiAlbum}
+                  />
+
+                  {/* 3a. Daily Mixes & Smart Discovery (50% favorites · 30% new · 20% discovery) */}
+                  <DailyMixShelf
+                    bundle={dailyMixBundle}
+                    isRefreshing={isRefreshingDailyMix}
+                    currentTrackId={resolvedCurrentTrack?.id || null}
+                    isPlaying={isPlaying}
+                    onRefresh={() => {
+                      void handleRefreshDailyMixes();
+                    }}
+                    onPlayTrack={(track, queue) =>
+                      handleSelectTrack(track, queue, undefined, 'selected-languages')
+                    }
+                    onTogglePlayPause={handlePlayPause}
+                    onSaveMixAsPlaylist={handleSaveDailyMixAsPlaylist}
                   />
 
                   {/* 3b. Personalized Discovery (Release Radar, Song Shelves, Album Shelves) */}
@@ -8329,7 +8662,7 @@ export function App() {
                         }
                         className={`min-h-[38px] px-3.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                           exploreSubPanel === 'radio'
-                            ? 'bg-[#FF3B5C] text-white'
+                            ? 'bg-[#10B981] text-white'
                             : 'bg-[#F7F7F8] dark:bg-[#141417] text-[#52525B] dark:text-[#A1A1AA] border border-black/[0.08] dark:border-white/[0.06] hover:text-[#09090B] dark:hover:text-white'
                         }`}
                       >
@@ -8343,7 +8676,7 @@ export function App() {
                         }
                         className={`min-h-[38px] px-3.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                           exploreSubPanel === 'ai-mood'
-                            ? 'bg-[#FF3B5C] text-white'
+                            ? 'bg-[#10B981] text-white'
                             : 'bg-[#F7F7F8] dark:bg-[#141417] text-[#52525B] dark:text-[#A1A1AA] border border-black/[0.08] dark:border-white/[0.06] hover:text-[#09090B] dark:hover:text-white'
                         }`}
                       >
@@ -8357,7 +8690,7 @@ export function App() {
                         }
                         className={`min-h-[38px] px-3.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                           exploreSubPanel === 'atlas'
-                            ? 'bg-[#FF3B5C] text-white'
+                            ? 'bg-[#10B981] text-white'
                             : 'bg-[#F7F7F8] dark:bg-[#141417] text-[#52525B] dark:text-[#A1A1AA] border border-black/[0.08] dark:border-white/[0.06] hover:text-[#09090B] dark:hover:text-white'
                         }`}
                       >
@@ -8375,7 +8708,7 @@ export function App() {
                       <button
                         type="button"
                         onClick={() => setIsAddSongOpen(true)}
-                        className="min-h-[38px] px-3.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer text-[#E11D48] dark:text-[#FF3B5C] hover:bg-[#FF3B5C]/10 transition-colors"
+                        className="min-h-[38px] px-3.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer text-[#059669] dark:text-[#10B981] hover:bg-[#10B981]/10 transition-colors"
                       >
                         <Plus className="w-3.5 h-3.5" />
                         <span>Add Song</span>
@@ -9594,27 +9927,29 @@ export function App() {
               (t) => cachedTrackIds.has(t.id)
             );
             return (
-              <MediaPlayerScreen
-                preferredFocus={mediaPlayerFocus}
-                onOpenGlobalEqualizer={() => setIsEqualizerOpen(true)}
-                onPauseStreamingMusic={() => setIsPlaying(false)}
-                streamingLibrary={{
-                  recentTracks: scopedRecentlyPlayedTracks,
-                  likedTracks: scopedLikedTracks,
-                  recommendedTracks: exploreScopedTracks,
-                  downloadedTracks,
-                  savedAlbums: savedCatalogAlbums,
-                  playlists: scopedCustomPlaylists,
-                  allTracks: [...sessionLocalTracks, ...allTracks],
-                  onPlayTrack: (t, q) => handleSelectTrack(t, q),
-                  onPlayAlbum: (album) => handlePlayCatalogAlbum(album, 0),
-                  onOpenAlbum: (album) => setActiveDetailAlbum(album),
-                  onPlayPlaylist: (_pl, tracks) => {
-                    if (tracks[0]) handleSelectTrack(tracks[0], tracks);
-                  },
-                  onGoToExplore: () => setActiveTab('explore'),
-                }}
-              />
+              <div className="animate-fade-in-up">
+                <MediaPlayerScreen
+                  preferredFocus={mediaPlayerFocus}
+                  onOpenGlobalEqualizer={() => setIsEqualizerOpen(true)}
+                  onPauseStreamingMusic={() => setIsPlaying(false)}
+                  streamingLibrary={{
+                    recentTracks: scopedRecentlyPlayedTracks,
+                    likedTracks: scopedLikedTracks,
+                    recommendedTracks: exploreScopedTracks,
+                    downloadedTracks,
+                    savedAlbums: savedCatalogAlbums,
+                    playlists: scopedCustomPlaylists,
+                    allTracks: [...sessionLocalTracks, ...allTracks],
+                    onPlayTrack: (t, q) => handleSelectTrack(t, q),
+                    onPlayAlbum: (album) => handlePlayCatalogAlbum(album, 0),
+                    onOpenAlbum: (album) => setActiveDetailAlbum(album),
+                    onPlayPlaylist: (_pl, tracks) => {
+                      if (tracks[0]) handleSelectTrack(tracks[0], tracks);
+                    },
+                    onGoToExplore: () => setActiveTab('explore'),
+                  }}
+                />
+              </div>
             );
           })()}
 
@@ -10018,12 +10353,76 @@ export function App() {
             window.setTimeout(() => searchInputRef.current?.focus(), 60);
           }}
           isYouTubeFallbackActive={isYouTubeFallbackActive}
+          isSearchOpen={isSearchOpen}
           isDark={theme === 'nanda-devi-dark'}
+          heroPlayer={
+            <HeroThreeStatePlayer
+              currentTrack={resolvedCurrentTrack}
+              activeQueue={activeQueue}
+              allTracks={modeTracks}
+              currentIndex={currentIndex}
+              isPlaying={isPlaying}
+              isFavorite={isCurrentFavorite}
+              isShuffle={isShuffle}
+              repeatMode={repeatMode}
+              volume={volume}
+              isMuted={isMuted}
+              sleepTimerMode={sleepTimerMode}
+              playbackRate={playbackRate}
+              eqPreset={eqPreset}
+              isDark={theme === 'nanda-devi-dark'}
+              isExpandedControlled={isFullScreenOpen}
+              onExpandedChange={(expanded) => {
+                if (expanded) setHasUserInitiatedPlayback(true);
+                setIsFullScreenOpen(expanded);
+              }}
+              onPlayPause={handlePlayPause}
+              onNextTrack={() => handleNextTrack()}
+              onPreviousTrack={handlePrevTrack}
+              onSeek={handleSeek}
+              onSelectQueueIndex={handleSelectQueueIndex}
+              onSelectLibraryTrack={(t, list) =>
+                handleSelectTrack(t, list, undefined, 'selected-languages')
+              }
+              onToggleFavorite={(id) => handleToggleFavorite(id)}
+              onToggleShuffle={handleToggleShuffle}
+              onCycleRepeatMode={handleCycleRepeatMode}
+              onVolumeChange={handleVolumeChange}
+              onToggleMute={handleToggleMute}
+              onSelectSleepTimer={(mode) => {
+                setSleepTimerMode(mode);
+                showToast(
+                  mode === 'off'
+                    ? 'Sleep timer off'
+                    : mode === 'end-of-song'
+                      ? 'Sleep timer: End of track'
+                      : `Sleep timer: ${mode}m`
+                );
+              }}
+              onSelectPlaybackRate={(rate) => {
+                setPlaybackRate(rate);
+                showToast(`Speed ${rate === 1.25 ? '1.25×' : `${rate.toFixed(1)}×`}`);
+              }}
+              onSelectEqPreset={(preset) => {
+                handleSelectEqPreset(preset);
+                showToast(`EQ: ${preset === 'Bass Boost' ? 'Bass' : preset === 'Vocal Clarity' ? 'Vocal' : preset === 'Acoustic' ? 'Studio' : preset}`);
+              }}
+              onOpenVersionPicker={(pickerTrack) => setVersionPickerTrack(pickerTrack)}
+              sourceQualityLabel={
+                resolvedSourceLabel
+                  ? resolvedSourceLabel.length > 14
+                    ? 'Audio · HQ'
+                    : resolvedSourceLabel
+                  : 'Audio · HQ'
+              }
+            />
+          }
         />
       </div>
 
       {/* PERSISTENT RIGHT-DOCK (Desktop) & FULL-SCREEN NOW PLAYING SHEET */}
       <Dossier360Sheet
+        hideVisualOverlay={true}
         isDark={theme === 'nanda-devi-dark'}
         track={resolvedCurrentTrack}
         activeQueue={activeQueue}
@@ -10211,31 +10610,31 @@ export function App() {
         }}
       />
 
-      {/* FULL-SCREEN SEARCH & GENRE BROWSE VIEW */}
+      {/* FULL-SCREEN SWISS AUDIO RACK SEARCH VIEW */}
       {isSearchOpen && (
         <div
-          className="fixed inset-0 z-50 bg-white/62 dark:bg-[#0B0B12]/58 backdrop-blur-3xl backdrop-saturate-200 overflow-y-auto"
+          className="fixed inset-0 z-50 bg-[var(--bg-canvas)] overflow-y-auto"
           role="dialog"
           aria-modal="true"
           aria-label="Search"
         >
-          <div className="w-full max-w-4xl mx-auto min-h-full px-4 sm:px-6 pt-5 pb-28 space-y-5">
-            <div className="flex items-center justify-between px-0.5">
+          <div className="w-full max-w-4xl mx-auto min-h-full px-4 sm:px-6 pt-4 pb-28 space-y-4">
+            <div className="sticky top-0 z-10 bg-[var(--bg-canvas)] pb-3 pt-1 flex items-center justify-between border-b border-[var(--border-hairline)]">
               <div className="min-w-0">
-                <h3 className="font-display font-black text-[30px] sm:text-[34px] leading-none tracking-[-0.03em] kafal-text-primary">
+                <h3 className="font-display font-extrabold text-[22px] leading-none tracking-[-0.025em] text-[var(--text-primary)]">
                   Search
                 </h3>
-                <p className="text-[11px] font-medium kafal-text-muted mt-1">
-                  Kafal FM, YouTube &amp; Free Indie Audio
+                <p className="font-mono text-[10.5px] text-[var(--text-secondary)] mt-1">
+                  Tracks · Playlists · Artists
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setIsSearchOpen(false)}
                 aria-label="Close search"
-                className="w-10 h-10 rounded-full flex items-center justify-center kafal-glass-tile kafal-text-primary hover:border-[#FF3B5C]/45 cursor-pointer transition-all shrink-0"
+                className="w-9 h-9 rounded-[6px] flex items-center justify-center bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[var(--text-primary)] hover:border-[var(--accent)]/50 cursor-pointer transition-colors shrink-0"
               >
-                <X className="w-4.5 h-4.5" />
+                <X className="w-4 h-4" />
               </button>
             </div>
 
@@ -10332,11 +10731,11 @@ export function App() {
                       { id: 'all', label: 'All' },
                       {
                         id: 'songs',
-                        label: `Songs (${localSearchMatches.length})`,
+                        label: `Tracks (${localSearchMatches.length})`,
                       },
                       {
                         id: 'albums',
-                        label: `Albums (${searchMatchingAlbums.length})`,
+                        label: `Playlists (${searchMatchingAlbums.length})`,
                       },
                       {
                         id: 'artists',
@@ -10348,10 +10747,10 @@ export function App() {
                       key={tab.id}
                       type="button"
                       onClick={() => setSearchFilterTab(tab.id)}
-                      className={`px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                      className={`h-8 px-3 rounded-[6px] text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                         searchFilterTab === tab.id
-                          ? 'bg-[#FF3B5C] text-white'
-                          : 'bg-[#F7F7F8] dark:bg-[#141417] text-[#52525B] dark:text-[#A1A1AA] hover:text-[#09090B] dark:hover:text-white border border-black/[0.08] dark:border-white/[0.06]'
+                          ? 'bg-[var(--accent)] text-[#080A09] border border-[var(--accent)]'
+                          : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-hairline)]'
                       }`}
                     >
                       {tab.label}
@@ -10581,6 +10980,7 @@ export function App() {
         allTracks={allTracks}
         selectedLanguages={exploreScopedLanguages}
         tasteDna={tasteDna}
+        onImportBatch={handleImportPlaylistBatch}
         onImportComplete={handleImportExternalPlaylist}
       />
 

@@ -2,9 +2,16 @@ import { Track } from '../data/tracks';
 import { canUseSameOriginApi } from '../utils/capacitorRuntime';
 import {
   extractSpotifyPlaylistId,
-  fetchSpotifyPlaylistItems,
+  fetchSpotifyPlaylistItemsPaginated,
   readStoredSpotifySession,
 } from './spotifyAuth';
+import {
+  STORE_IMPORTED_PLAYLISTS,
+  ensureLibraryMigratedToIdb,
+  idbDeleteKeys,
+  idbGetAll,
+  idbPutMany,
+} from '../utils/libraryDb';
 
 export const IMPORTED_PLAYLISTS_STORAGE_KEY = 'kafal_imported_playlists_v1';
 
@@ -16,6 +23,15 @@ export interface ImportedPlaylistTrack {
   durationSeconds: number;
   thumbnailUrl?: string;
   spotifyUri?: string;
+  youtubeId?: string;
+}
+
+export interface SpotifyImportProgress {
+  loaded: number;
+  total: number;
+  batchIndex: number;
+  stage: 'connecting' | 'fetching' | 'saving' | 'done';
+  message: string;
 }
 
 export interface ImportedPlaylistRecord {
@@ -112,6 +128,7 @@ function sanitizeTrack(
     durationSeconds,
     thumbnailUrl: sanitizeHttpsUrl(raw.thumbnailUrl) || fallbackCover || undefined,
     spotifyUri: typeof raw.spotifyUri === 'string' ? raw.spotifyUri.trim() : undefined,
+    youtubeId: typeof raw.youtubeId === 'string' && raw.youtubeId.trim() ? raw.youtubeId.trim() : undefined,
   };
 }
 
@@ -121,7 +138,10 @@ function deduplicateImportedTracks(
   const seen = new Set<string>();
   const clean: ImportedPlaylistTrack[] = [];
   for (const t of tracks) {
-    const key = `${t.title.toLowerCase()}::${t.artist.toLowerCase()}`;
+    // Prefer exact spotifyUri when present so distinct versions/remixes are never dropped
+    const key = t.spotifyUri
+      ? `uri:${t.spotifyUri}`
+      : `ta:${t.title.toLowerCase()}::${t.artist.toLowerCase()}`;
     if (seen.has(key)) continue;
     seen.add(key);
     clean.push(t);
@@ -129,72 +149,110 @@ function deduplicateImportedTracks(
   return clean;
 }
 
-/**
- * Reads persisted imported Spotify playlists from `localStorage` (`kafal_imported_playlists_v1`).
- * Automatically filters out any invalid or empty `0-track` playlists.
- */
-export function loadImportedPlaylists(): ImportedPlaylistRecord[] {
+function sanitizePlaylistList(rawList: unknown[]): ImportedPlaylistRecord[] {
+  const valid: ImportedPlaylistRecord[] = [];
+  for (const item of rawList) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Partial<ImportedPlaylistRecord>;
+    const id = typeof rec.id === 'string' && rec.id.trim() ? rec.id.trim() : '';
+    const spotifyId =
+      typeof rec.spotifyId === 'string' && rec.spotifyId.trim()
+        ? rec.spotifyId.trim()
+        : id.replace(/^sp-(?:pl|imp)-/, '');
+    const title = decodeHtmlEntities(String(rec.title || ''));
+    const coverUrl = sanitizeHttpsUrl(rec.coverUrl);
+    const rawTracks = Array.isArray(rec.tracks) ? rec.tracks : [];
+    const tracks = deduplicateImportedTracks(
+      rawTracks
+        .map((t, idx) => sanitizeTrack(t, spotifyId || id, idx, coverUrl))
+        .filter((t): t is ImportedPlaylistTrack => Boolean(t))
+    );
+
+    // Never retain empty 0-track playlists
+    if (!id || !title || tracks.length === 0) continue;
+
+    valid.push({
+      id,
+      spotifyId: spotifyId || id,
+      title,
+      description:
+        typeof rec.description === 'string' && rec.description.trim()
+          ? decodeHtmlEntities(rec.description)
+          : `Imported from Spotify · ${tracks.length} tracks`,
+      coverUrl: coverUrl || tracks[0]?.thumbnailUrl || '',
+      source: 'spotify',
+      sourceUrl:
+        sanitizeHttpsUrl(rec.sourceUrl) ||
+        (spotifyId ? `https://open.spotify.com/playlist/${spotifyId}` : ''),
+      ownerName:
+        typeof rec.ownerName === 'string' && rec.ownerName.trim()
+          ? decodeHtmlEntities(rec.ownerName)
+          : undefined,
+      tracks,
+      importedAt:
+        typeof rec.importedAt === 'number' && Number.isFinite(rec.importedAt)
+          ? rec.importedAt
+          : Date.now(),
+      updatedAt:
+        typeof rec.updatedAt === 'number' && Number.isFinite(rec.updatedAt)
+          ? rec.updatedAt
+          : Date.now(),
+    });
+  }
+  return valid.sort((a, b) => (b.updatedAt || b.importedAt || 0) - (a.updatedAt || a.importedAt || 0));
+}
+
+let importedMemoryCache: ImportedPlaylistRecord[] | null = null;
+let importedHydrationPromise: Promise<ImportedPlaylistRecord[]> | null = null;
+
+function readLegacyImportedFromLocalStorage(): ImportedPlaylistRecord[] {
   if (typeof window === 'undefined') return [];
   try {
     const raw = window.localStorage.getItem(IMPORTED_PLAYLISTS_STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-
-    const valid: ImportedPlaylistRecord[] = [];
-    for (const item of parsed) {
-      if (!item || typeof item !== 'object') continue;
-      const rec = item as Partial<ImportedPlaylistRecord>;
-      const id = typeof rec.id === 'string' && rec.id.trim() ? rec.id.trim() : '';
-      const spotifyId =
-        typeof rec.spotifyId === 'string' && rec.spotifyId.trim()
-          ? rec.spotifyId.trim()
-          : id.replace(/^sp-(?:pl|imp)-/, '');
-      const title = decodeHtmlEntities(String(rec.title || ''));
-      const coverUrl = sanitizeHttpsUrl(rec.coverUrl);
-      const rawTracks = Array.isArray(rec.tracks) ? rec.tracks : [];
-      const tracks = deduplicateImportedTracks(
-        rawTracks
-          .map((t, idx) => sanitizeTrack(t, spotifyId || id, idx, coverUrl))
-          .filter((t): t is ImportedPlaylistTrack => Boolean(t))
-      );
-
-      // Never retain empty 0-track playlists
-      if (!id || !title || tracks.length === 0) continue;
-
-      valid.push({
-        id,
-        spotifyId: spotifyId || id,
-        title,
-        description:
-          typeof rec.description === 'string' && rec.description.trim()
-            ? decodeHtmlEntities(rec.description)
-            : `Imported from Spotify · ${tracks.length} tracks`,
-        coverUrl: coverUrl || tracks[0]?.thumbnailUrl || '',
-        source: 'spotify',
-        sourceUrl:
-          sanitizeHttpsUrl(rec.sourceUrl) ||
-          (spotifyId ? `https://open.spotify.com/playlist/${spotifyId}` : ''),
-        ownerName:
-          typeof rec.ownerName === 'string' && rec.ownerName.trim()
-            ? decodeHtmlEntities(rec.ownerName)
-            : undefined,
-        tracks,
-        importedAt:
-          typeof rec.importedAt === 'number' && Number.isFinite(rec.importedAt)
-            ? rec.importedAt
-            : Date.now(),
-        updatedAt:
-          typeof rec.updatedAt === 'number' && Number.isFinite(rec.updatedAt)
-            ? rec.updatedAt
-            : Date.now(),
-      });
-    }
-
-    return valid;
+    return sanitizePlaylistList(parsed);
   } catch {
     return [];
   }
+}
+
+/**
+ * Hydrates imported Spotify playlists from IndexedDB (migrating legacy localStorage if present).
+ */
+export function hydrateImportedPlaylistsFromIdb(): Promise<ImportedPlaylistRecord[]> {
+  if (importedHydrationPromise) return importedHydrationPromise;
+  importedHydrationPromise = (async () => {
+    await ensureLibraryMigratedToIdb();
+    const idbRows = await idbGetAll<ImportedPlaylistRecord>(STORE_IMPORTED_PLAYLISTS);
+    if (idbRows.length > 0) {
+      const cleaned = sanitizePlaylistList(idbRows);
+      importedMemoryCache = cleaned;
+      return cleaned;
+    }
+    const legacy = readLegacyImportedFromLocalStorage();
+    importedMemoryCache = legacy;
+    if (legacy.length > 0) {
+      void idbPutMany(STORE_IMPORTED_PLAYLISTS, legacy);
+    }
+    return legacy;
+  })();
+  return importedHydrationPromise;
+}
+
+/**
+ * Reads imported Spotify playlists synchronously from the in-memory mirror
+ * (seeded from legacy localStorage before IndexedDB hydration completes).
+ */
+export function loadImportedPlaylists(): ImportedPlaylistRecord[] {
+  if (importedMemoryCache !== null) return importedMemoryCache;
+  const legacy = readLegacyImportedFromLocalStorage();
+  importedMemoryCache = legacy;
+  if (typeof indexedDB !== 'undefined' && !importedHydrationPromise) {
+    void hydrateImportedPlaylistsFromIdb();
+  }
+  return legacy;
 }
 
 export function saveImportedPlaylists(
@@ -204,16 +262,14 @@ export function saveImportedPlaylists(
   const clean = playlists.filter(
     (pl) => pl && typeof pl.id === 'string' && Array.isArray(pl.tracks) && pl.tracks.length > 0
   );
-  if (typeof window !== 'undefined') {
-    try {
-      window.localStorage.setItem(
-        IMPORTED_PLAYLISTS_STORAGE_KEY,
-        JSON.stringify(clean)
-      );
-    } catch {
-      // Ignore storage quota errors cleanly
-    }
+  const prev = importedMemoryCache || [];
+  const nextIds = new Set(clean.map((p) => p.id));
+  const deletedIds = prev.map((p) => p.id).filter((id) => !nextIds.has(id));
+  importedMemoryCache = clean;
+  if (deletedIds.length > 0) {
+    void idbDeleteKeys(STORE_IMPORTED_PLAYLISTS, deletedIds);
   }
+  void idbPutMany(STORE_IMPORTED_PLAYLISTS, clean, { chunkSize: 30 });
   return clean;
 }
 
@@ -227,15 +283,45 @@ export function upsertImportedPlaylist(
   const filtered = existing.filter(
     (pl) => pl.id !== incoming.id && pl.spotifyId !== incoming.spotifyId
   );
-  return saveImportedPlaylists([incoming, ...filtered]);
+  const next = [incoming, ...filtered];
+  importedMemoryCache = next;
+  // Write only the updated record asynchronously to IndexedDB (never blocks UI thread)
+  void idbPutMany(STORE_IMPORTED_PLAYLISTS, [incoming]);
+  return next;
+}
+
+export async function upsertImportedPlaylistAsync(
+  incoming: ImportedPlaylistRecord
+): Promise<ImportedPlaylistRecord[]> {
+  if (!incoming || !Array.isArray(incoming.tracks) || incoming.tracks.length === 0) {
+    return loadImportedPlaylists();
+  }
+  const existing = loadImportedPlaylists();
+  const filtered = existing.filter(
+    (pl) => pl.id !== incoming.id && pl.spotifyId !== incoming.spotifyId
+  );
+  const next = [incoming, ...filtered];
+  importedMemoryCache = next;
+  await idbPutMany(STORE_IMPORTED_PLAYLISTS, [incoming]);
+  return next;
 }
 
 export function deleteImportedPlaylist(playlistId: string): ImportedPlaylistRecord[] {
   const existing = loadImportedPlaylists();
+  const removed = existing.filter(
+    (pl) => pl.id === playlistId || pl.spotifyId === playlistId
+  );
   const next = existing.filter(
     (pl) => pl.id !== playlistId && pl.spotifyId !== playlistId
   );
-  return saveImportedPlaylists(next);
+  importedMemoryCache = next;
+  if (removed.length > 0) {
+    void idbDeleteKeys(
+      STORE_IMPORTED_PLAYLISTS,
+      removed.map((pl) => pl.id)
+    );
+  }
+  return next;
 }
 
 async function fetchWithTimeout(
@@ -467,7 +553,12 @@ export function parseSpotifyEmbedHtml(
  */
 export async function fetchAndImportSpotifyPlaylist(
   rawUrlOrUri: string,
-  options: { bypassCache?: boolean } = {}
+  options: {
+    bypassCache?: boolean;
+    batchSize?: number;
+    onProgress?: (progress: SpotifyImportProgress) => void;
+    onPartialPlaylist?: (partial: ImportedPlaylistRecord) => void;
+  } = {}
 ): Promise<SpotifyImportResult<ImportedPlaylistRecord>> {
   try {
     const playlistId = extractSpotifyPlaylistId(rawUrlOrUri);
@@ -560,46 +651,123 @@ export async function fetchAndImportSpotifyPlaylist(
       return { ok: true, data: record, fromCache: false };
     };
 
-    // Tier 1: Authenticated Personal-tier Spotify API if user connected PKCE
+    // Tier 1: Authenticated Personal-tier Spotify API with safe batch pagination (25–50 songs/batch)
+    // Persists every completed batch immediately to IndexedDB so partial imports are never lost.
     const activeSession = readStoredSpotifySession();
     if (activeSession) {
-      const itemsRes = await fetchSpotifyPlaylistItems(playlistId, 50);
-      if (itemsRes.ok && itemsRes.data.length > 0) {
-        const mapped = itemsRes.data
-          .map((t, idx) =>
-            sanitizeTrack(
-              {
-                id: t.id || `sp-imp-${playlistId}-${idx}`,
-                title: t.title,
-                artist: t.artist,
-                album: t.album,
-                durationSeconds: t.durationSeconds || 210,
-                thumbnailUrl: t.thumbnailUrl,
-              },
-              playlistId,
-              idx
-            )
-          )
-          .filter((t): t is ImportedPlaylistTrack => Boolean(t));
+      options.onProgress?.({
+        loaded: 0,
+        total: 0,
+        batchIndex: 0,
+        stage: 'connecting',
+        message: 'Connecting to Spotify playlist...',
+      });
+      const accumulatedTracks: ImportedPlaylistTrack[] = [];
+      const oembedEarly = await oembedPromise.catch(() => null);
+      const batchSize = Math.min(50, Math.max(25, options.batchSize ?? 50));
 
-        if (mapped.length > 0) {
-          return await finalizeAndSave({ tracks: mapped });
+      const itemsRes = await fetchSpotifyPlaylistItemsPaginated(playlistId, {
+        batchSize,
+        onBatch: async ({ loaded, total, batchIndex, batchItems }) => {
+          const offsetBase = accumulatedTracks.length;
+          const mappedBatch = batchItems
+            .map((t, idx) =>
+              sanitizeTrack(
+                {
+                  id: t.id || `sp-imp-${playlistId}-${offsetBase + idx}`,
+                  title: t.title,
+                  artist: t.artist,
+                  album: t.album,
+                  durationSeconds: t.durationSeconds || 210,
+                  thumbnailUrl: t.thumbnailUrl,
+                  spotifyUri: t.uri,
+                },
+                playlistId,
+                offsetBase + idx,
+                oembedEarly?.coverUrl
+              )
+            )
+            .filter((t): t is ImportedPlaylistTrack => Boolean(t));
+
+          if (mappedBatch.length > 0) {
+            accumulatedTracks.push(...mappedBatch);
+            const deduped = deduplicateImportedTracks(accumulatedTracks);
+            const now = Date.now();
+            const partialRecord: ImportedPlaylistRecord = {
+              id: `sp-pl-${playlistId}`,
+              spotifyId: playlistId,
+              title: decodeHtmlEntities(oembedEarly?.title || '') || 'Spotify Playlist',
+              description: `Imported from Spotify · ${deduped.length} tracks`,
+              coverUrl:
+                sanitizeHttpsUrl(oembedEarly?.coverUrl) ||
+                sanitizeHttpsUrl(deduped[0]?.thumbnailUrl) ||
+                '',
+              source: 'spotify',
+              sourceUrl: canonicalUrl,
+              tracks: deduped,
+              importedAt: cachedMatch?.importedAt || now,
+              updatedAt: now,
+            };
+            await upsertImportedPlaylistAsync(partialRecord);
+            options.onPartialPlaylist?.(partialRecord);
+            options.onProgress?.({
+              loaded,
+              total,
+              batchIndex,
+              stage: 'saving',
+              message: `Saved batch ${batchIndex} (${deduped.length}${total > 0 ? `/${total}` : ''} tracks)...`,
+            });
+          }
+        },
+      });
+
+      if (itemsRes.ok && accumulatedTracks.length > 0) {
+        const finalized = await finalizeAndSave({
+          title: oembedEarly?.title,
+          coverUrl: oembedEarly?.coverUrl,
+          tracks: accumulatedTracks,
+        });
+        if (finalized.ok) {
+          options.onProgress?.({
+            loaded: finalized.data.tracks.length,
+            total: finalized.data.tracks.length,
+            batchIndex: 1,
+            stage: 'done',
+            message: itemsRes.data.partial
+              ? `Saved ${finalized.data.tracks.length} tracks (partial import — retry to fetch more).`
+              : `Imported ${finalized.data.tracks.length} tracks.`,
+          });
+          if (itemsRes.data.partial) {
+            return {
+              ...finalized,
+              notice: `Imported ${finalized.data.tracks.length} tracks before Spotify rate-limited the connection. Saved safely to device.`,
+            };
+          }
         }
+        return finalized;
       }
     }
 
-    // Tier 2: Same-origin Express proxy (`/api/import-playlist-url`) — zero browser CORS issues on Web
+    // Tier 2: Same-origin Express proxy (`/api/import-playlist-url`) with 1 automatic retry
     if (canUseSameOriginApi()) {
-      try {
-        const res = await fetchWithTimeout(
-          '/api/import-playlist-url',
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ url: canonicalUrl }),
-          },
-          9500
-        );
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        try {
+          options.onProgress?.({
+            loaded: 0,
+            total: 0,
+            batchIndex: attempt,
+            stage: 'fetching',
+            message: attempt === 0 ? 'Reading playlist tracklist...' : 'Retrying playlist fetch...',
+          });
+          const res = await fetchWithTimeout(
+            '/api/import-playlist-url',
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ url: canonicalUrl }),
+            },
+            9500
+          );
         const payload = (await res.json().catch(() => ({}))) as {
           ok?: boolean;
           error?: string;
@@ -650,8 +818,12 @@ export async function fetchAndImportSpotifyPlaylist(
             });
           }
         }
-      } catch {
-        // Fall through to CORS-safe embed fallback chain
+        break;
+        } catch {
+          if (attempt === 0) {
+            await new Promise((r) => globalThis.setTimeout(r, 450));
+          }
+        }
       }
     }
 
@@ -753,7 +925,7 @@ export function importedSpotifyTrackToKafalTrack(
     languageLabel: 'Spotify Import',
     folkForm: 'Imported Track',
     instruments: ['Vocals'],
-    youtubeId: '',
+    youtubeId: item.youtubeId || '',
     youtubeSearchQuery: `${cleanTitle} ${cleanArtist} official audio`,
     thumbnailUrl: cover || undefined,
     durationSeconds:

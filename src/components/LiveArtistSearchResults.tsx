@@ -183,7 +183,7 @@ export const LiveArtistSearchResults: React.FC<
 
       {results.length > 0 && (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          {results.map((artist) => {
+          {Array.from(new Map(results.map((a) => [a.id, a])).values()).map((artist) => {
             const isFollowing = followedSet.has(artist.id);
             return (
               <div
@@ -275,7 +275,7 @@ export const LiveArtistSearchResults: React.FC<
           className="w-full kafal-card rounded-2xl p-3.5 flex items-center justify-between gap-3 border border-[var(--border-hairline)] hover:border-[var(--accent-primary)]/50 cursor-pointer kafal-press text-left"
         >
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-full bg-[#FF3B5C]/12 text-[#E11D48] dark:text-[#FF3B5C] flex items-center justify-center shrink-0">
+            <div className="w-10 h-10 rounded-full bg-[#10B981]/12 text-[#059669] dark:text-[#10B981] flex items-center justify-center shrink-0">
               <Plus className="w-5 h-5" />
             </div>
             <div className="min-w-0">

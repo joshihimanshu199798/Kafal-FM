@@ -269,7 +269,7 @@ const VaultTrackRow: React.FC<VaultTrackRowProps> = ({
   };
 
   return (
-    <div className="relative overflow-hidden rounded-2xl">
+    <div className="relative overflow-hidden rounded-2xl [content-visibility:auto] [contain-intrinsic-size:0_68px]">
       {/* Reveal background when swiping right to queue */}
       {swipeX > 6 && (
         <div
@@ -348,6 +348,7 @@ const VaultTrackRow: React.FC<VaultTrackRowProps> = ({
             videoId={track.youtubeId}
             thumbnailUrl={track.thumbnailUrl}
             region={track.region}
+            loading="lazy"
             alt={displayTitle}
             artist={displayArtist}
             className="w-full h-full"
@@ -585,10 +586,17 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
   const [expandedPlaylistId, setExpandedPlaylistId] = useState<string | null>(
     null
   );
+  const [expandedTrackLimit, setExpandedTrackLimit] = useState(40);
+  const [customPlaylistLimit, setCustomPlaylistLimit] = useState(24);
+  const [importedPlaylistLimit, setImportedPlaylistLimit] = useState(24);
   const [renamingPlaylistId, setRenamingPlaylistId] = useState<string | null>(
     null
   );
   const [renamePlaylistDraft, setRenamePlaylistDraft] = useState('');
+
+  useEffect(() => {
+    setExpandedTrackLimit(40);
+  }, [expandedPlaylistId]);
 
   useEffect(() => {
     if (highlightedPlaylistId) {
@@ -1648,6 +1656,7 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
                       )
                     );
                   })
+                  .slice(0, importedPlaylistLimit)
                   .map((pl) => {
                     const isRefreshingThis = refreshingImportedPlaylistId === pl.id;
                     const isThisPlaying = Boolean(
@@ -1690,7 +1699,7 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
                               fallbackQueryTitle={leadTrack?.title || pl.title}
                               fallbackCandidates={fallbackCandidates}
                               artworkKind="mix"
-                              loading="eager"
+                              loading="lazy"
                               alt={pl.title}
                               variant="card"
                               className="w-full h-full aspect-square"
@@ -1789,6 +1798,34 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
                     );
                   })}
               </div>
+              {(() => {
+                const matchingImportedCount = importedPlaylists
+                  .filter((pl) => Boolean(pl && pl.id && Array.isArray(pl.tracks) && pl.tracks.length > 0))
+                  .filter((pl) => {
+                    if (!normalizedQuery) return true;
+                    return (
+                      pl.title.toLowerCase().includes(normalizedQuery) ||
+                      (pl.ownerName || '').toLowerCase().includes(normalizedQuery) ||
+                      pl.tracks.some(
+                        (t) =>
+                          t.title.toLowerCase().includes(normalizedQuery) ||
+                          t.artist.toLowerCase().includes(normalizedQuery)
+                      )
+                    );
+                  }).length;
+                if (matchingImportedCount <= importedPlaylistLimit) return null;
+                return (
+                  <div className="pt-2 flex justify-center">
+                    <button
+                      type="button"
+                      onClick={() => setImportedPlaylistLimit((n) => n + 24)}
+                      className="min-h-[38px] px-5 py-1.5 rounded-full kafal-feature-pill text-xs font-bold cursor-pointer kafal-press"
+                    >
+                      Show more playlists ({matchingImportedCount - importedPlaylistLimit} remaining)
+                    </button>
+                  </div>
+                );
+              })()}
             </div>
           )}
 
@@ -1932,7 +1969,7 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
               </div>
             ) : (
               <div className="space-y-3">
-                {filteredCustomPlaylists.map((pl) => {
+                {filteredCustomPlaylists.slice(0, customPlaylistLimit).map((pl) => {
                   const plTracks = sortTracks(
                     pl.trackIds
                       .map((id) => trackById.get(id))
@@ -1968,6 +2005,7 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
                               videoId={leadTrack.youtubeId}
                               thumbnailUrl={leadTrack.thumbnailUrl}
                               region={leadTrack.region}
+                              loading="lazy"
                               alt={pl.name}
                               artist={leadTrack.artist}
                               className="w-full h-full"
@@ -2326,7 +2364,7 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
                                 )}
 
                                 <div className="divide-y divide-[var(--border-hairline)]">
-                                  {plTracks.map((track) => (
+                                  {plTracks.slice(0, expandedTrackLimit).map((track) => (
                                     <VaultTrackRow
                                       key={`${pl.id}-${track.id}`}
                                       track={track}
@@ -2354,6 +2392,17 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
                                       onToggleSelect={() => toggleBulkTrackId(track.id)}
                                     />
                                   ))}
+                                  {plTracks.length > expandedTrackLimit && (
+                                    <div className="pt-3 flex justify-center">
+                                      <button
+                                        type="button"
+                                        onClick={() => setExpandedTrackLimit((n) => n + 40)}
+                                        className="min-h-[38px] px-5 py-1.5 rounded-full kafal-feature-pill text-xs font-bold cursor-pointer kafal-press"
+                                      >
+                                        Load more ({plTracks.length - expandedTrackLimit} remaining)
+                                      </button>
+                                    </div>
+                                  )}
                                 </div>
                               </div>
                             )}
@@ -2386,6 +2435,17 @@ export const VaultScreen: React.FC<VaultScreenProps> = ({
                     </div>
                   );
                 })}
+                {filteredCustomPlaylists.length > customPlaylistLimit && (
+                  <div className="pt-2 flex justify-center">
+                    <button
+                      type="button"
+                      onClick={() => setCustomPlaylistLimit((n) => n + 24)}
+                      className="min-h-[38px] px-5 py-1.5 rounded-full kafal-feature-pill text-xs font-bold cursor-pointer kafal-press"
+                    >
+                      Show more playlists ({filteredCustomPlaylists.length - customPlaylistLimit} remaining)
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </div>

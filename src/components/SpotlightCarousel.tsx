@@ -216,7 +216,7 @@ const CoverFlowCard: React.FC<CoverFlowCardProps> = React.memo(
               aria-label={isPlayingThis ? 'Pause track' : 'Play track'}
               className={`absolute bottom-2 right-2 w-8.5 h-8.5 rounded-full flex items-center justify-center cursor-pointer active:scale-95 transition-transform backdrop-blur-md shadow-lg ${
                 isPlayingThis
-                  ? 'bg-[#FF3B5C] text-white'
+                  ? 'bg-[#10B981] text-white'
                   : 'bg-black/60 hover:bg-black/80 text-white border border-white/20'
               }`}
             >
@@ -483,7 +483,7 @@ export const SpotlightCarousel: React.FC<SpotlightCarouselProps> = ({
         onPointerUp={handlePointerEnd}
         onPointerCancel={handlePointerEnd}
         onWheel={handleWheel}
-        className="relative w-full h-[246px] sm:h-[268px] flex items-center justify-center overflow-hidden rounded-[28px] select-none touch-pan-y cursor-grab active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF3B5C]"
+        className="relative w-full h-[246px] sm:h-[268px] flex items-center justify-center overflow-hidden rounded-[28px] select-none touch-pan-y cursor-grab active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#10B981]"
         style={{ perspective: '920px' }}
       >
         {/* Soft Dynamic Ambient Color Wash Behind Active Cover */}

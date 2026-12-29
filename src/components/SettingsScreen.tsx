@@ -49,6 +49,7 @@ import {
   subscribeAudioDspSettings,
 } from '../services/audioDspEngine';
 import { audioEngine } from '../playback/audioEngine';
+import { useAudioEngine } from '../playback/useAudioEngine';
 
 interface SettingsScreenProps {
   // 1. Listening Languages & Preferred Artists
@@ -257,11 +258,12 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   const [confirmPrivacyAction, setConfirmPrivacyAction] = useState<
     null | 'history' | 'recommendations' | 'artwork'
   >(null);
+  const playbackEngine = useAudioEngine();
   const [logCopyStatus, setLogCopyStatus] = useState<'idle' | 'copied' | 'error'>('idle');
   const resolvedLogCount =
     typeof playbackLogCount === 'number'
       ? playbackLogCount
-      : audioEngine.getPlaybackLog().length;
+      : playbackEngine.logCount;
 
   const handleCopyLogClick = useCallback(async () => {
     let ok = false;
@@ -1404,6 +1406,18 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               {resolvedLogCount} / 100
             </span>
           </div>
+
+          <M3SwitchRow
+            id="kafal-smart-buffering-toggle"
+            checked={playbackEngine.smartBufferingEnabled}
+            onChange={() => {
+              playbackEngine.setSmartBufferingEnabled(
+                !playbackEngine.smartBufferingEnabled
+              );
+            }}
+            label="Smart Track Buffering"
+            description="Off by default. Pre-buffers more audio ahead of playback to cushion short network drops during listening and seeking."
+          />
 
           <div className="flex flex-wrap items-center gap-2 pt-1">
             <button

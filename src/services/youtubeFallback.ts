@@ -20,9 +20,17 @@ import {
   verifyCachedMatch,
 } from '../utils/trackMatchScorer';
 
+import {
+  clearYtVideoCacheInIdb,
+  deleteYtVideoCacheKeysFromIdb,
+  loadYtVideoCacheFromIdb,
+  upsertYtVideoCacheEntriesInIdb,
+  type StoredYtVideoCacheEntry,
+} from '../utils/libraryDb';
+
 export const YT_FALLBACK_CACHE_KEY = 'kafal_yt_fallback_cache_v1';
 const CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
-const CACHE_MAX_ENTRIES = 300;
+const CACHE_MAX_ENTRIES = 2500;
 const REQUEST_TIMEOUT_MS = 6500;
 
 export interface YouTubeFallbackResult {
@@ -209,57 +217,98 @@ function getCacheKeysForTrack(track: Pick<Track, 'id' | 'title' | 'artist'>): st
   return keys;
 }
 
-function readCacheMap(): Record<string, CacheEntry> {
-  if (typeof localStorage === 'undefined') return {};
+const ytCacheMemory = new Map<string, CacheEntry>();
+let ytCacheHydrated = false;
+let ytCacheHydrationPromise: Promise<void> | null = null;
+let legacySeeded = false;
+
+function seedMemoryFromLegacyLocalStorage(): void {
+  if (legacySeeded || typeof localStorage === 'undefined') return;
+  legacySeeded = true;
   try {
     const raw = localStorage.getItem(YT_FALLBACK_CACHE_KEY);
-    if (!raw) return {};
+    if (!raw) return;
     const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
-    return parsed as Record<string, CacheEntry>;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
+    for (const [k, v] of Object.entries(parsed as Record<string, CacheEntry>)) {
+      if (v && typeof v.videoId === 'string' && !ytCacheMemory.has(k)) {
+        ytCacheMemory.set(k, v);
+      }
+    }
   } catch {
-    return {};
+    // ignore
   }
 }
 
-function writeCacheMap(map: Record<string, CacheEntry>): void {
-  if (typeof localStorage === 'undefined') return;
-  try {
-    const entries = Object.entries(map);
-    if (entries.length > CACHE_MAX_ENTRIES) {
-      entries.sort((a, b) => (b[1]?.savedAt || 0) - (a[1]?.savedAt || 0));
-      const trimmed = Object.fromEntries(entries.slice(0, CACHE_MAX_ENTRIES));
-      localStorage.setItem(YT_FALLBACK_CACHE_KEY, JSON.stringify(trimmed));
-      return;
-    }
-    localStorage.setItem(YT_FALLBACK_CACHE_KEY, JSON.stringify(map));
-  } catch {
-    // ignore storage quota errors
+export function hydrateYouTubeVideoCacheFromIdb(): Promise<void> {
+  if (ytCacheHydrationPromise) return ytCacheHydrationPromise;
+  seedMemoryFromLegacyLocalStorage();
+  ytCacheHydrationPromise = loadYtVideoCacheFromIdb()
+    .then((entries) => {
+      for (const entry of entries) {
+        if (!entry?.cacheKey || !entry.videoId) continue;
+        const { cacheKey, ...rest } = entry;
+        const existing = ytCacheMemory.get(cacheKey);
+        const existingTs = existing?.savedAt || existing?.timestamp || 0;
+        const nextTs = rest.savedAt || rest.timestamp || 0;
+        if (!existing || nextTs >= existingTs) {
+          ytCacheMemory.set(cacheKey, rest);
+        }
+      }
+      ytCacheHydrated = true;
+    })
+    .catch(() => {
+      ytCacheHydrated = true;
+    });
+  return ytCacheHydrationPromise;
+}
+
+function ensureCacheSeeded(): void {
+  if (!legacySeeded) {
+    seedMemoryFromLegacyLocalStorage();
   }
+  if (!ytCacheHydrated && !ytCacheHydrationPromise && typeof indexedDB !== 'undefined') {
+    void hydrateYouTubeVideoCacheFromIdb();
+  }
+}
+
+function pruneMemoryCacheIfNeeded(): string[] {
+  if (ytCacheMemory.size <= CACHE_MAX_ENTRIES) return [];
+  const entries = Array.from(ytCacheMemory.entries());
+  entries.sort((a, b) => (b[1]?.savedAt || 0) - (a[1]?.savedAt || 0));
+  const evictedKeys: string[] = [];
+  for (let i = CACHE_MAX_ENTRIES; i < entries.length; i += 1) {
+    const key = entries[i][0];
+    ytCacheMemory.delete(key);
+    evictedKeys.push(key);
+  }
+  return evictedKeys;
 }
 
 function removeCacheKeys(keys: string[]): void {
-  const map = readCacheMap();
-  let changed = false;
+  if (keys.length === 0) return;
+  ensureCacheSeeded();
+  const removed: string[] = [];
   for (const k of keys) {
-    if (k in map) {
-      delete map[k];
-      changed = true;
+    if (ytCacheMemory.delete(k)) {
+      removed.push(k);
     }
   }
-  if (changed) writeCacheMap(map);
+  if (removed.length > 0) {
+    void deleteYtVideoCacheKeysFromIdb(removed);
+  }
 }
 
 export function getCachedYouTubeFallback(
   track: Pick<Track, 'id' | 'title' | 'artist' | 'durationSeconds'>
 ): YouTubeFallbackResult | null {
-  const map = readCacheMap();
+  ensureCacheSeeded();
   const keys = getCacheKeysForTrack(track);
   const now = Date.now();
   const parsed = parseTrackEntities(track as Track);
 
   for (const key of keys) {
-    const entry = map[key];
+    const entry = ytCacheMemory.get(key);
     if (!entry || !isValidYouTubeVideoId(entry.videoId)) continue;
     const savedAt = entry.timestamp || entry.savedAt || 0;
     const ttl = entry.manualLock ? 90 * 24 * 60 * 60 * 1000 : CACHE_TTL_MS;
@@ -317,7 +366,7 @@ function saveCacheEntry(
   track: Pick<Track, 'id' | 'title' | 'artist'>,
   result: YouTubeFallbackResult
 ): void {
-  const map = readCacheMap();
+  ensureCacheSeeded();
   const keys = getCacheKeysForTrack(track);
   const now = Date.now();
   const entry: CacheEntry = {
@@ -334,10 +383,48 @@ function saveCacheEntry(
     thumbnailUrl: result.thumbnailUrl,
     manualLock: result.manualLock,
   };
+  const toPersist: StoredYtVideoCacheEntry[] = [];
   for (const key of keys) {
-    map[key] = entry;
+    ytCacheMemory.set(key, entry);
+    toPersist.push({ ...entry, cacheKey: key });
   }
-  writeCacheMap(map);
+  const evicted = pruneMemoryCacheIfNeeded();
+  void upsertYtVideoCacheEntriesInIdb(toPersist);
+  if (evicted.length > 0) {
+    void deleteYtVideoCacheKeysFromIdb(evicted);
+  }
+}
+
+/**
+ * Immediately stores a track's winning YouTube/YouTube Music videoId in IndexedDB
+ * (keyed by normalized title + artist and track id) so future taps skip searching completely.
+ */
+export function cacheResolvedVideoId(
+  track: Pick<
+    Track,
+    'id' | 'title' | 'artist' | 'youtubeId' | 'durationSeconds' | 'thumbnailUrl'
+  > | null | undefined,
+  explicitVideoId?: string
+): void {
+  if (!track) return;
+  const videoId = extractCleanYouTubeId(explicitVideoId || track.youtubeId || '');
+  if (!isValidYouTubeVideoId(videoId)) return;
+  const now = Date.now();
+  saveCacheEntry(track, {
+    videoId,
+    title: track.title,
+    channel: track.artist,
+    matchedTitle: track.title,
+    matchedArtist: track.artist,
+    durationSeconds: track.durationSeconds,
+    thumbnailUrl: track.thumbnailUrl,
+    source: 'track-id',
+    confidence: 1,
+    score: 1,
+    timestamp: now,
+    musicUrl: buildYouTubeMusicWatchUrl(videoId),
+    embedUrl: buildYouTubeMusicEmbedUrl(videoId),
+  });
 }
 
 /**
@@ -376,11 +463,14 @@ export function lockManualYouTubeCandidate(
 }
 
 export function clearYouTubeFallbackCache(): void {
-  if (typeof localStorage === 'undefined') return;
-  try {
-    localStorage.removeItem(YT_FALLBACK_CACHE_KEY);
-  } catch {
-    // ignore
+  ytCacheMemory.clear();
+  void clearYtVideoCacheInIdb();
+  if (typeof localStorage !== 'undefined') {
+    try {
+      localStorage.removeItem(YT_FALLBACK_CACHE_KEY);
+    } catch {
+      // ignore
+    }
   }
 }
 
@@ -394,6 +484,7 @@ function rankCandidates(
   const targetTitle = parsed.cleanTitle || track.title || '';
   const targetArtist = parsed.primaryArtist || track.artist || '';
   const ranked: YouTubeFallbackResult[] = [];
+  const coreTitleFallback: YouTubeFallbackResult[] = [];
   const seenIds = new Set<string>();
 
   for (const cand of candidates) {
@@ -412,9 +503,8 @@ function rankCandidates(
         isYouTube: true,
       }
     );
-    if (!breakdown.accepted) continue;
-    seenIds.add(cand.videoId);
-    ranked.push({
+
+    const candidateResult: YouTubeFallbackResult = {
       videoId: cand.videoId.trim(),
       title: cand.title,
       channel: cand.channel,
@@ -428,10 +518,29 @@ function rankCandidates(
       timestamp: Date.now(),
       musicUrl: buildYouTubeMusicWatchUrl(cand.videoId),
       embedUrl: buildYouTubeMusicEmbedUrl(cand.videoId),
-    });
+    };
+
+    if (breakdown.accepted) {
+      seenIds.add(cand.videoId);
+      ranked.push(candidateResult);
+      continue;
+    }
+
+    // Keep highest-scoring non-junk core-title matches so label/cast metadata differences never halt playback
+    const isHardReject =
+      !breakdown.rejectReason ||
+      breakdown.rejectReason.startsWith('disallowed-variant:') ||
+      breakdown.rejectReason === 'too-short' ||
+      breakdown.rejectReason === 'too-long' ||
+      breakdown.rejectReason === 'empty-title';
+    if (!isHardReject && breakdown.titleScore >= 0.55) {
+      seenIds.add(cand.videoId);
+      coreTitleFallback.push(candidateResult);
+    }
   }
 
-  return ranked.sort((a, b) => (b.score || 0) - (a.score || 0)).slice(0, limit);
+  const pool = ranked.length > 0 ? ranked : coreTitleFallback;
+  return pool.sort((a, b) => (b.score || 0) - (a.score || 0)).slice(0, limit);
 }
 
 function pickBestCandidate(

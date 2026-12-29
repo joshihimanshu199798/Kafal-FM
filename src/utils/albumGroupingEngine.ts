@@ -1381,7 +1381,6 @@ export async function hydrateAlbumFromItunes(
         ...t,
         thumbnailUrl: highResCover || t.thumbnailUrl,
         durationSeconds: hit?.durationSeconds || t.durationSeconds,
-        audioUrl: t.audioUrl || hit?.previewUrl,
       };
     });
 
@@ -1430,7 +1429,6 @@ export async function hydrateAlbumFromItunes(
           trackNumber: idx + 1,
           durationSeconds: rec.durationSeconds || matched.durationSeconds,
           thumbnailUrl: highResCover || matched.thumbnailUrl,
-          audioUrl: matched.audioUrl || rec.previewUrl,
         });
       }
 
@@ -1455,7 +1453,7 @@ export async function hydrateAlbumFromItunes(
         energy: leadTrack?.energy || 'medium',
         thumbnailUrl: highResCover || leadTrack?.thumbnailUrl,
         youtubeId: leadTrack?.youtubeId || album.coverYoutubeId || '',
-        audioUrl: rec.previewUrl || leadTrack?.audioUrl,
+        audioUrl: leadTrack?.audioUrl,
       });
     });
 

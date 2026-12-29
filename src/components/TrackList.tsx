@@ -4,6 +4,7 @@ import { Track } from '../data/tracks';
 import { SmartSearchMatch } from '../utils/smartSearch';
 import { TrackArtwork } from './TrackArtwork';
 import { PulsingHeartIcon } from './PulsingHeartIcon';
+import { useProgressiveList } from '../hooks/useProgressiveList';
 
 interface TrackListProps {
   matches: SmartSearchMatch[];
@@ -32,9 +33,15 @@ export const TrackList: React.FC<TrackListProps> = ({
     return `${mins}:${secs < 10 ? '0' : ''}${secs}`;
   };
 
+  const progressiveMatches = useProgressiveList(matches, {
+    initialCount: 40,
+    stepCount: 40,
+    resetKey: matches.length > 0 ? `${matches[0].track.id}:${matches.length}` : 'empty',
+  });
+
   return (
     <div className="space-y-1.5">
-      {matches.map(({ track, matchedLyric }, idx) => {
+      {progressiveMatches.visibleItems.map(({ track, matchedLyric }, idx) => {
         const isCurrent = currentTrack.id === track.id;
         const isFavorite = favorites.includes(track.id);
         const isCachedOffline = Boolean(offlineCachedMap[track.id]);
@@ -52,7 +59,7 @@ export const TrackList: React.FC<TrackListProps> = ({
               }
             }}
             style={{ animationDelay: `${Math.min(idx, 12) * 25}ms` }}
-            className={`group flex items-center gap-3.5 px-3.5 py-3 rounded-2xl transition-all cursor-pointer select-none animate-fade-in-up ${
+            className={`group flex items-center gap-3.5 px-3.5 py-3 rounded-2xl transition-all cursor-pointer select-none animate-fade-in-up [content-visibility:auto] [contain-intrinsic-size:0_72px] ${
               isCurrent
                 ? 'kafal-glass-track-row-active'
                 : 'kafal-glass-track-row'
@@ -95,6 +102,7 @@ export const TrackList: React.FC<TrackListProps> = ({
                 videoId={track.youtubeId}
                 thumbnailUrl={track.thumbnailUrl}
                 region={track.region}
+                loading="lazy"
                 alt={track.title}
                 artist={track.artist}
                 className="w-full h-full"
@@ -192,6 +200,20 @@ export const TrackList: React.FC<TrackListProps> = ({
           </div>
         );
       })}
+      {progressiveMatches.hasMore && (
+        <div
+          ref={progressiveMatches.sentinelRef}
+          className="pt-2.5 flex justify-center"
+        >
+          <button
+            type="button"
+            onClick={progressiveMatches.loadMore}
+            className="min-h-[38px] px-5 py-1.5 rounded-full kafal-feature-pill text-xs font-bold cursor-pointer kafal-press"
+          >
+            Load more ({progressiveMatches.remainingCount} remaining)
+          </button>
+        </div>
+      )}
     </div>
   );
 };

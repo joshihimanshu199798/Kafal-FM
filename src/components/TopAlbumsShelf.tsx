@@ -69,7 +69,7 @@ export const TopAlbumsShelf: React.FC<TopAlbumsShelfProps> = ({
             <button
               type="button"
               onClick={onViewAllAlbums}
-              className="text-xs font-semibold text-[#FF3B5C] hover:text-[#FF6B81] inline-flex items-center gap-0.5 transition-colors cursor-pointer whitespace-nowrap"
+              className="text-xs font-semibold text-[#10B981] hover:text-[#34D399] inline-flex items-center gap-0.5 transition-colors cursor-pointer whitespace-nowrap"
             >
               <span>See all</span>
               <ChevronRight className="w-3.5 h-3.5" />
@@ -106,8 +106,8 @@ export const TopAlbumsShelf: React.FC<TopAlbumsShelfProps> = ({
               }}
               className="group w-[148px] sm:w-[168px] shrink-0 snap-start text-left flex flex-col gap-2 cursor-pointer"
             >
-              {/* Crisp Rounded Square Cover Art */}
-              <div className="relative aspect-square w-full rounded-xl overflow-hidden bg-[#F7F7F8] dark:bg-[#141417]">
+              {/* Crisp Soft-Rounded Square Cover Art */}
+              <div className="relative aspect-square w-full rounded-[22px] overflow-hidden bg-[#F7F7F8] dark:bg-[#141417] shadow-[0_14px_28px_-16px_rgba(9,9,11,0.28)] dark:shadow-[0_16px_32px_-16px_rgba(0,0,0,0.75)]">
                 <SafeCoverImage
                   trackId={album.id}
                   uniqueOwnerId={`album:${album.id}`}
@@ -130,7 +130,7 @@ export const TopAlbumsShelf: React.FC<TopAlbumsShelfProps> = ({
                 {album.isCustomAlbum && (
                   <span
                     aria-label="Custom album"
-                    className="absolute top-2 left-2 w-6 h-6 rounded-full bg-black/65 text-[#FF3B5C] flex items-center justify-center backdrop-blur-sm"
+                    className="absolute top-2 left-2 w-6 h-6 rounded-full bg-black/65 text-[#10B981] flex items-center justify-center backdrop-blur-sm"
                   >
                     <Sparkles className="w-3 h-3" />
                   </span>
@@ -150,7 +150,7 @@ export const TopAlbumsShelf: React.FC<TopAlbumsShelfProps> = ({
                     }
                     className={`absolute top-2 right-2 w-8 h-8 rounded-full flex items-center justify-center backdrop-blur-md transition-colors cursor-pointer ${
                       isSaved
-                        ? 'bg-[#FF3B5C] text-white'
+                        ? 'bg-[#10B981] text-white'
                         : 'bg-black/50 text-white/85 hover:bg-black/75'
                     }`}
                   >
@@ -175,7 +175,7 @@ export const TopAlbumsShelf: React.FC<TopAlbumsShelfProps> = ({
                       ? `Pause ${album.title}`
                       : `Play ${album.title}`
                   }
-                  className="absolute bottom-2 right-2 w-9 h-9 rounded-full bg-[#FF3B5C] text-white flex items-center justify-center shadow-lg opacity-95 group-hover:scale-105 active:scale-95 transition-transform cursor-pointer"
+                  className="absolute bottom-2 right-2 w-9 h-9 rounded-full bg-[#10B981] text-white flex items-center justify-center shadow-lg opacity-95 group-hover:scale-105 active:scale-95 transition-transform cursor-pointer"
                 >
                   {isAlbumPlayingNow ? (
                     <Pause className="w-3.5 h-3.5 fill-current" />
@@ -189,7 +189,7 @@ export const TopAlbumsShelf: React.FC<TopAlbumsShelfProps> = ({
               <div className="min-w-0 space-y-0.5">
                 <p
                   className={`text-[13.5px] font-semibold truncate leading-snug ${
-                    isAlbumActive ? 'text-[#E11D48] dark:text-[#FF3B5C]' : 'text-[#09090B] dark:text-white'
+                    isAlbumActive ? 'text-[#059669] dark:text-[#10B981]' : 'text-[#09090B] dark:text-white'
                   }`}
                 >
                   {album.title}
@@ -263,7 +263,7 @@ export const AlbumsHubBrowser: React.FC<AlbumsHubBrowserProps> = ({
           <button
             type="button"
             onClick={onBack}
-            className="min-h-[40px] px-3.5 rounded-full kafal-glass-tile text-xs font-semibold text-[#09090B] dark:text-white inline-flex items-center gap-1.5 hover:border-[#FF3B5C]/45 cursor-pointer"
+            className="min-h-[40px] px-3.5 rounded-full kafal-glass-tile text-xs font-semibold text-[#09090B] dark:text-white inline-flex items-center gap-1.5 hover:border-[#10B981]/45 cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             <span>Back</span>
@@ -281,7 +281,7 @@ export const AlbumsHubBrowser: React.FC<AlbumsHubBrowserProps> = ({
         <button
           type="button"
           onClick={onCreateAlbum}
-          className="min-h-[40px] px-4 rounded-full bg-[#FF3B5C] hover:bg-[#FF526F] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer active:scale-95 transition-transform"
+          className="min-h-[40px] px-4 rounded-full bg-[#10B981] hover:bg-[#059669] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer active:scale-95 transition-transform"
         >
           <Plus className="w-4 h-4" />
           <span>Create Album</span>
@@ -307,7 +307,7 @@ export const AlbumsHubBrowser: React.FC<AlbumsHubBrowserProps> = ({
               onClick={() => setFilterMode(tab.id)}
               className={`min-h-[36px] px-4 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-all ${
                 active
-                  ? 'bg-[#FF3B5C] text-white shadow-[0_6px_18px_-4px_rgba(255,59,92,0.5)]'
+                  ? 'bg-[#10B981] text-white shadow-[0_6px_18px_-4px_rgba(16, 185, 129,0.5)]'
                   : 'kafal-glass-tile text-[#52525B] dark:text-[#A1A1AA] hover:text-[#09090B] dark:hover:text-white'
               }`}
             >
@@ -385,7 +385,7 @@ export const AlbumsHubBrowser: React.FC<AlbumsHubBrowserProps> = ({
                       aria-label={isSaved ? 'Unsave album' : 'Save album'}
                       className={`absolute top-2 right-2 w-8 h-8 rounded-full flex items-center justify-center backdrop-blur-md transition-colors cursor-pointer ${
                         isSaved
-                          ? 'bg-[#FF3B5C] text-white'
+                          ? 'bg-[#10B981] text-white'
                           : 'bg-black/50 text-white/85 hover:bg-black/75'
                       }`}
                     >
@@ -406,7 +406,7 @@ export const AlbumsHubBrowser: React.FC<AlbumsHubBrowserProps> = ({
                       }
                     }}
                     aria-label={isAlbumPlayingNow ? 'Pause album' : 'Play album'}
-                    className="absolute bottom-2 right-2 w-9 h-9 rounded-full bg-[#FF3B5C] text-white flex items-center justify-center shadow-lg cursor-pointer hover:scale-105 transition-transform"
+                    className="absolute bottom-2 right-2 w-9 h-9 rounded-full bg-[#10B981] text-white flex items-center justify-center shadow-lg cursor-pointer hover:scale-105 transition-transform"
                   >
                     {isAlbumPlayingNow ? (
                       <Pause className="w-3.5 h-3.5 fill-current" />
@@ -419,7 +419,7 @@ export const AlbumsHubBrowser: React.FC<AlbumsHubBrowserProps> = ({
                 <div className="min-w-0 space-y-0.5">
                   <p
                     className={`text-sm font-semibold truncate ${
-                      isAlbumActive ? 'text-[#E11D48] dark:text-[#FF3B5C]' : 'text-[#09090B] dark:text-white'
+                      isAlbumActive ? 'text-[#059669] dark:text-[#10B981]' : 'text-[#09090B] dark:text-white'
                     }`}
                   >
                     {album.title}

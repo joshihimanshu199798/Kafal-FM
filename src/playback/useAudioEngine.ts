@@ -22,7 +22,13 @@ export interface UseAudioEngineResult extends AudioEngineSnapshot {
   setQueue: (queue: Track[], activeTrack?: Track | null) => void;
   setVolume: (volume: number) => void;
   setPlaybackRate: (rate: number) => void;
-  recordEvent: (stage: string, detail: string, trackKey?: string) => void;
+  setSmartBufferingEnabled: (enabled: boolean) => void;
+  recordEvent: (
+    stage: string,
+    detail: string,
+    trackKey?: string,
+    meta?: { code?: string | number; reason?: string }
+  ) => void;
   getPlaybackLog: () => readonly PlaybackLogEntry[];
   clearPlaybackLog: () => void;
   copyPlaybackLog: () => Promise<boolean>;
@@ -64,9 +70,17 @@ export function useAudioEngine(): UseAudioEngineResult {
     (rate: number) => audioEngine.setPlaybackRate(rate),
     []
   );
+  const setSmartBufferingEnabled = useCallback(
+    (enabled: boolean) => audioEngine.setSmartBufferingEnabled(enabled),
+    []
+  );
   const recordEvent = useCallback(
-    (stage: string, detail: string, trackKey?: string) =>
-      audioEngine.recordEvent(stage, detail, trackKey),
+    (
+      stage: string,
+      detail: string,
+      trackKey?: string,
+      meta?: { code?: string | number; reason?: string }
+    ) => audioEngine.recordEvent(stage, detail, trackKey, meta),
     []
   );
   const getPlaybackLog = useCallback(() => audioEngine.getPlaybackLog(), []);
@@ -115,6 +129,7 @@ export function useAudioEngine(): UseAudioEngineResult {
     setQueue,
     setVolume,
     setPlaybackRate,
+    setSmartBufferingEnabled,
     recordEvent,
     getPlaybackLog,
     clearPlaybackLog,

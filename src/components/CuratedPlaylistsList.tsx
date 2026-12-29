@@ -11,6 +11,7 @@ import {
   SHELF_VIEWPORT,
   createShelfCardVariants,
 } from '../utils/shelfMotion';
+import { useProgressiveList } from '../hooks/useProgressiveList';
 
 type PlaylistWithLanguage = CuratedPlaylist & {
   languageLabel?: string;
@@ -79,11 +80,21 @@ export const CuratedPlaylistsList: React.FC<CuratedPlaylistsListProps> = ({
     .map((entry) => entry.playlist.id)
     .join('|');
 
-  const selectedPlaylistTracks = selectedPlaylist
-    ? selectedPlaylist.trackIds
-        .map((id) => allTracks.find((t) => t.id === id))
-        .filter((t): t is Track => Boolean(t))
-    : [];
+  const selectedPlaylistTracks = useMemo(
+    () =>
+      selectedPlaylist
+        ? selectedPlaylist.trackIds
+            .map((id) => allTracks.find((t) => t.id === id))
+            .filter((t): t is Track => Boolean(t))
+        : [],
+    [selectedPlaylist, allTracks]
+  );
+
+  const progressiveTracks = useProgressiveList(selectedPlaylistTracks, {
+    initialCount: 40,
+    stepCount: 40,
+    resetKey: selectedPlaylist?.id || null,
+  });
 
   return (
     <section aria-label={sectionTitle} className="space-y-3">
@@ -163,6 +174,7 @@ export const CuratedPlaylistsList: React.FC<CuratedPlaylistsListProps> = ({
                     artist: t.artist,
                   }))}
                   artworkKind="mix"
+                  loading="lazy"
                   className="w-full h-full rounded-xl"
                   imgClassName="w-full h-full object-cover object-center group-hover:scale-[1.04] transition-transform duration-300"
                 />
@@ -269,7 +281,7 @@ export const CuratedPlaylistsList: React.FC<CuratedPlaylistsListProps> = ({
             </div>
           </div>
           <div className="divide-y divide-[var(--border-hairline)]">
-            {selectedPlaylistTracks.map((track, idx) => (
+            {progressiveTracks.visibleItems.map((track, idx) => (
               <EditorialTrackRow
                 key={track.id}
                 index={idx}
@@ -289,6 +301,20 @@ export const CuratedPlaylistsList: React.FC<CuratedPlaylistsListProps> = ({
                 onAddToQueue={(e) => onAddTrackToQueue(track, e)}
               />
             ))}
+            {progressiveTracks.hasMore && (
+              <div
+                ref={progressiveTracks.sentinelRef}
+                className="pt-3 flex justify-center"
+              >
+                <button
+                  type="button"
+                  onClick={progressiveTracks.loadMore}
+                  className="min-h-[36px] px-4 py-1.5 rounded-full kafal-feature-pill text-xs font-bold cursor-pointer kafal-press"
+                >
+                  Load more ({progressiveTracks.remainingCount} remaining)
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}

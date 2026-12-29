@@ -247,7 +247,12 @@ export const YouTubeFallbackEmbed: React.FC<YouTubeFallbackEmbedProps> = ({
     if (seekRequest.timestamp === lastSeekTsRef.current) return;
     lastSeekTsRef.current = seekRequest.timestamp;
     try {
-      ytPlayerRef.current.seekTo?.(Math.max(0, seekRequest.time), true);
+      const dur = ytPlayerRef.current.getDuration?.() ?? 0;
+      const safeTarget =
+        Number.isFinite(dur) && dur > 2
+          ? Math.max(0, Math.min(seekRequest.time, dur - 1))
+          : Math.max(0, seekRequest.time);
+      ytPlayerRef.current.seekTo?.(safeTarget, true);
     } catch {
       // ignore
     }

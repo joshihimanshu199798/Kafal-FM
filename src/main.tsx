@@ -2,11 +2,20 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import { hydrateThumbnailBlobsFromIdb } from './utils/offlineCache';
+import { ensureLibraryMigratedToIdb } from './utils/libraryDb';
+import { hydrateYouTubeVideoCacheFromIdb } from './services/youtubeFallback';
+import { hydrateImportedPlaylistsFromIdb } from './services/spotifyImport';
+import { hydrateSpotifySyncStateFromIdb } from './services/spotifySyncService';
 import './index.css';
 
-// Warm in-memory Blob URL cache from IndexedDB immediately at startup so
-// cached covers render instantaneously on first paint without network flicker.
+// Warm in-memory Blob URL cache, playlists, and resolved videoId cache from IndexedDB
+// immediately at startup without blocking first paint or hitting localStorage limits.
 void hydrateThumbnailBlobsFromIdb();
+void ensureLibraryMigratedToIdb().then(() => {
+  void hydrateYouTubeVideoCacheFromIdb();
+  void hydrateImportedPlaylistsFromIdb();
+  void hydrateSpotifySyncStateFromIdb();
+});
 
 // ============================================================================
 // STARTUP CATALOG V9 MIGRATION & STALE CACHE PURGE

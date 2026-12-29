@@ -171,7 +171,7 @@ export const EditorialTrackRow: React.FC<EditorialTrackRowProps> = ({
               e.stopPropagation();
               onTryYouTube(e);
             }}
-            className="min-h-[28px] px-2.5 py-1 rounded-full bg-[#FF3B5C]/15 border border-[#FF3B5C]/35 hover:bg-[#FF3B5C]/25 text-[#FF3B5C] text-[10px] font-bold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer transition-colors shrink-0 mr-1"
+            className="min-h-[28px] px-2.5 py-1 rounded-full bg-[#10B981]/15 border border-[#10B981]/35 hover:bg-[#10B981]/25 text-[#10B981] text-[10px] font-bold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer transition-colors shrink-0 mr-1"
             title="Play this song using YouTube Music fallback"
           >
             <Youtube className="w-3 h-3 shrink-0" />
@@ -260,7 +260,7 @@ export const EditorialTrackRow: React.FC<EditorialTrackRowProps> = ({
                     onTryYouTube(e);
                     setMenuOpen(false);
                   }}
-                  className="w-full px-3 py-2 rounded-xl text-left text-xs font-semibold text-[#FF3B5C] hover:bg-[#FF3B5C]/12 flex items-center gap-2.5 cursor-pointer transition-colors"
+                  className="w-full px-3 py-2 rounded-xl text-left text-xs font-semibold text-[#10B981] hover:bg-[#10B981]/12 flex items-center gap-2.5 cursor-pointer transition-colors"
                 >
                   <Youtube className="w-3.5 h-3.5 shrink-0" />
                   <span>Try YouTube Fallback</span>

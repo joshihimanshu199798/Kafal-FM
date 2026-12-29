@@ -169,8 +169,8 @@ const GENRE_CATEGORY_DEFS: GenreCategoryDef[] = [
     id: 'romantic-khuded',
     title: 'Romantic',
     subtitle: 'Love songs, ballads & khuded',
-    gradient: 'linear-gradient(135deg, #E11D48 0%, #FB7185 100%)',
-    tintHex: '#E11D48',
+    gradient: 'linear-gradient(135deg, #059669 0%, #FB7185 100%)',
+    tintHex: '#059669',
     accentFrom: 'rgba(225, 29, 72, 0.95)',
     match: (t) =>
       /\b(romantic|love|ballad|melodic|khuded|ritu)\b/i.test(
@@ -447,7 +447,7 @@ export const SearchGenreBrowseGrid: React.FC<SearchGenreBrowseGridProps> = ({
                     }}
                     className={`w-full flex items-center gap-3 py-3 px-1.5 rounded-xl text-left transition-colors cursor-pointer group ${
                       isCurrent
-                        ? 'bg-[#FF3B5C]/10'
+                        ? 'bg-[#10B981]/10'
                         : 'hover:bg-black/[0.04] dark:hover:bg-white/[0.05]'
                     }`}
                   >
@@ -477,8 +477,8 @@ export const SearchGenreBrowseGrid: React.FC<SearchGenreBrowseGridProps> = ({
                       <p
                         className={`font-display font-bold text-[13.5px] truncate ${
                           isCurrent
-                            ? 'text-[#FF3B5C]'
-                            : 'kafal-text-primary group-hover:text-[#FF3B5C] transition-colors'
+                            ? 'text-[#10B981]'
+                            : 'kafal-text-primary group-hover:text-[#10B981] transition-colors'
                         }`}
                       >
                         {track.title}
@@ -524,7 +524,7 @@ export const SearchGenreBrowseGrid: React.FC<SearchGenreBrowseGridProps> = ({
                     key={cat.id}
                     type="button"
                     onClick={() => setActiveCategoryId(cat.id)}
-                    className="relative aspect-[1.5/1] w-full rounded-[20px] overflow-hidden text-left cursor-pointer group active:scale-[0.96] transition-transform duration-150 shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-[#FF3B5C]"
+                    className="relative aspect-[1.5/1] w-full rounded-[20px] overflow-hidden text-left cursor-pointer group active:scale-[0.96] transition-transform duration-150 shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-[#10B981]"
                     style={{ background: cat.gradient }}
                   >
                     {/* Right-side real artwork treatment with seamless feathered blend */}

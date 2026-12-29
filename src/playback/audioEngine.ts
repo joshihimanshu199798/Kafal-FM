@@ -9,7 +9,13 @@ import {
   resetPlaybackProgress,
   updatePlaybackProgress,
 } from '../utils/playbackProgressStore';
-import { findTrackIndexByKey, getCanonicalTrackKey } from './trackKey';
+import {
+  findTrackIndexByKey,
+  getCanonicalTrackKey,
+  verifyResolvedMatchesTrack,
+} from './trackKey';
+import { resolveTrackArtwork } from '../utils/trackArtworkPipeline';
+import { prefetchTrackAmbientPalette } from '../utils/artworkAmbientGlow';
 
 export type EnginePlaybackStatus =
   | 'idle'
@@ -24,6 +30,8 @@ export interface PlaybackLogEntry {
   trackKey: string;
   stage: string;
   detail: string;
+  code?: string | number;
+  reason?: string;
 }
 
 export interface AudioEngineSnapshot {
@@ -39,6 +47,7 @@ export interface AudioEngineSnapshot {
   sourceLabel: string | null;
   volume: number;
   playbackRate: number;
+  smartBufferingEnabled: boolean;
   isNativeBridge: boolean;
   requestSeq: number;
   logCount: number;
@@ -82,6 +91,17 @@ const KafalPlaybackNative = registerPlugin<KafalPlaybackPlugin>('KafalPlayback')
 const MAX_LOG_ENTRIES = 100;
 const PREFETCH_REMAINING_SECONDS = 20;
 const TRANSIENT_RETRY_DELAY_MS = 450;
+const SMART_BUFFERING_STORAGE_KEY = 'kafal_smart_buffering_v1';
+const RESOLVE_TIMEOUT_MS = 6000;
+
+function readSmartBufferingPreference(): boolean {
+  try {
+    if (typeof localStorage === 'undefined') return false;
+    return localStorage.getItem(SMART_BUFFERING_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
 
 interface TransportCallbacks {
   onNext?: () => void;
@@ -145,6 +165,9 @@ class KafalAudioEngine {
   private volume = 1;
   private playbackRate = 1;
   private preferredQuality: '96kbps' | '192kbps' | '320kbps' = '320kbps';
+  private smartBufferingEnabled = readSmartBufferingPreference();
+  private waitingBufferTimer: ReturnType<typeof setTimeout> | null = null;
+  private smoothPlayPrefetchTimer: ReturnType<typeof setTimeout> | null = null;
   private nativeListenersBound = false;
   private transportCallbacks: TransportCallbacks = {};
   private mediaSessionCleanup: (() => void) | null = null;
@@ -172,6 +195,7 @@ class KafalAudioEngine {
       sourceLabel: this.sourceLabel,
       volume: this.volume,
       playbackRate: this.playbackRate,
+      smartBufferingEnabled: this.smartBufferingEnabled,
       isNativeBridge: hasNativeKafalPlaybackPlugin(),
       requestSeq: this.requestSeq,
       logCount: this.eventLog.length,
@@ -205,12 +229,19 @@ class KafalAudioEngine {
     return this.snapshot;
   };
 
-  public recordEvent(stage: string, detail: string, trackKey?: string): void {
+  public recordEvent(
+    stage: string,
+    detail: string,
+    trackKey?: string,
+    meta?: { code?: string | number; reason?: string }
+  ): void {
     const entry: PlaybackLogEntry = {
       timestamp: new Date().toISOString(),
       trackKey: trackKey || this.currentTrackKey || 'none',
       stage,
       detail: String(detail || '').slice(0, 260),
+      ...(meta?.code !== undefined && meta?.code !== '' ? { code: meta.code } : {}),
+      ...(meta?.reason ? { reason: String(meta.reason).slice(0, 200) } : {}),
     };
     this.eventLog.push(entry);
     if (this.eventLog.length > MAX_LOG_ENTRIES) {
@@ -235,13 +266,16 @@ class KafalAudioEngine {
     const header = [
       `Kafal FM Playback Log (${this.eventLog.length} entries)`,
       `Platform: ${hasNativeKafalPlaybackPlugin() ? 'Android Media3 Native' : 'Web HTML5 Audio'}`,
+      `Smart Track Buffering: ${this.smartBufferingEnabled ? 'ON' : 'OFF'}`,
       `Current trackKey: ${this.currentTrackKey || 'none'}`,
       `Status: ${this.status}`,
       '---',
     ];
-    const lines = this.eventLog.map(
-      (e) => `[${e.timestamp}] (${e.trackKey}) ${e.stage}: ${e.detail}`
-    );
+    const lines = this.eventLog.map((e) => {
+      const codePart = e.code !== undefined ? ` [code=${e.code}]` : '';
+      const reasonPart = e.reason ? ` reason="${e.reason}"` : '';
+      return `[${e.timestamp}] (${e.trackKey}) ${e.stage}${codePart}: ${e.detail}${reasonPart}`;
+    });
     return [...header, ...lines].join('\n');
   }
 
@@ -252,6 +286,31 @@ class KafalAudioEngine {
 
   public setPreferredQuality(quality: '96kbps' | '192kbps' | '320kbps'): void {
     this.preferredQuality = quality;
+  }
+
+  public setSmartBufferingEnabled(enabled: boolean): void {
+    const next = Boolean(enabled);
+    if (this.smartBufferingEnabled === next) return;
+    this.smartBufferingEnabled = next;
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(SMART_BUFFERING_STORAGE_KEY, String(next));
+      }
+    } catch {
+      // ignore storage errors
+    }
+    if (this.audioEl) {
+      this.audioEl.preload = next ? 'auto' : 'metadata';
+    }
+    this.recordEvent(
+      'setting',
+      `smartBuffering=${next ? 'on' : 'off'}`
+    );
+    this.emit();
+  }
+
+  public isSmartBufferingEnabled(): boolean {
+    return this.smartBufferingEnabled;
   }
 
   public setQueue(nextQueue: Track[], activeTrack?: Track | null): void {
@@ -271,10 +330,31 @@ class KafalAudioEngine {
     this.requestSeq += 1;
     const seq = this.requestSeq;
     const key = getCanonicalTrackKey(track);
+
+    if (this.waitingBufferTimer) {
+      globalThis.clearTimeout(this.waitingBufferTimer);
+      this.waitingBufferTimer = null;
+    }
+    if (this.smoothPlayPrefetchTimer) {
+      globalThis.clearTimeout(this.smoothPlayPrefetchTimer);
+      this.smoothPlayPrefetchTimer = null;
+    }
     if (this.activeAbortController) {
       this.activeAbortController.abort();
       this.activeAbortController = null;
     }
+    // Immediately pause any previously playing source so rapid taps never overlap audio
+    if (this.audioEl && !this.audioEl.paused) {
+      try {
+        this.audioEl.pause();
+      } catch {
+        // ignore
+      }
+    }
+    if (hasNativeKafalPlaybackPlugin()) {
+      void KafalPlaybackNative.pause().catch(() => {});
+    }
+
     this.currentTrack = track;
     this.currentTrackKey = key;
     if (Array.isArray(nextQueue)) {
@@ -301,24 +381,56 @@ class KafalAudioEngine {
     if (this.audioEl) return this.audioEl;
 
     const el = new Audio();
-    el.preload = 'auto';
+    el.preload = this.smartBufferingEnabled ? 'auto' : 'metadata';
     el.setAttribute('playsinline', '');
     el.setAttribute('webkit-playsinline', '');
     el.crossOrigin = 'anonymous';
     el.volume = this.volume;
     el.playbackRate = this.playbackRate;
 
+    el.addEventListener('waiting', () => {
+      if (!this.smartBufferingEnabled || !this.currentTrack || this.status !== 'playing') {
+        return;
+      }
+      if (this.waitingBufferTimer) return;
+      const cushionSeq = this.requestSeq;
+      const cushionTrack = this.currentTrack;
+      const cushionKey = getCanonicalTrackKey(cushionTrack);
+      this.recordEvent('buffer-cushion', 'waiting with smart buffering enabled', cushionKey);
+      this.waitingBufferTimer = globalThis.setTimeout(() => {
+        this.waitingBufferTimer = null;
+        if (cushionSeq !== this.requestSeq || !this.audioEl) return;
+        if (this.audioEl.readyState < 3 && !this.audioEl.paused) {
+          this.handleTransientPlaybackFailure(
+            cushionSeq,
+            cushionTrack,
+            'Buffering stalled after smart cushion timeout',
+            'BUFFER_STALL'
+          );
+        }
+      }, 9000);
+    });
+
     el.addEventListener('playing', () => {
+      if (this.waitingBufferTimer) {
+        globalThis.clearTimeout(this.waitingBufferTimer);
+        this.waitingBufferTimer = null;
+      }
       this.status = 'playing';
       this.errorMessage = null;
       this.recordEvent('playing', `t=${el.currentTime.toFixed(1)}s`);
       void mediaSessionService.setPlaybackState({ playbackState: 'playing' });
       mediaSessionService.syncNativeBackgroundKeepAlive(true);
       this.transportCallbacks.onPlayStateExternal?.(true);
+      this.scheduleSmoothPlayPrefetch();
       this.emit();
     });
 
     el.addEventListener('pause', () => {
+      if (this.smoothPlayPrefetchTimer) {
+        globalThis.clearTimeout(this.smoothPlayPrefetchTimer);
+        this.smoothPlayPrefetchTimer = null;
+      }
       if (this.status === 'loading' || this.status === 'error' || this.status === 'ended') {
         return;
       }
@@ -351,6 +463,10 @@ class KafalAudioEngine {
     });
 
     el.addEventListener('ended', () => {
+      if (this.smoothPlayPrefetchTimer) {
+        globalThis.clearTimeout(this.smoothPlayPrefetchTimer);
+        this.smoothPlayPrefetchTimer = null;
+      }
       if (this.lastEndedSeq === this.requestSeq) return;
       this.lastEndedSeq = this.requestSeq;
       this.status = 'ended';
@@ -367,7 +483,12 @@ class KafalAudioEngine {
       if (!this.currentTrack || this.status === 'idle') return;
       const code = el.error?.code;
       const reason = el.error?.message || `MediaError code=${code ?? 'unknown'}`;
-      this.handleTransientPlaybackFailure(this.requestSeq, this.currentTrack, reason);
+      this.handleTransientPlaybackFailure(
+        this.requestSeq,
+        this.currentTrack,
+        reason,
+        code
+      );
     });
 
     this.audioEl = el;
@@ -428,7 +549,12 @@ class KafalAudioEngine {
       }
       if (!this.currentTrack) return;
       const reason = event.message || `Native ExoPlayer error ${event.code ?? ''}`.trim();
-      this.handleTransientPlaybackFailure(this.requestSeq, this.currentTrack, reason);
+      this.handleTransientPlaybackFailure(
+        this.requestSeq,
+        this.currentTrack,
+        reason,
+        event.code
+      );
     }).catch(() => {});
   }
 
@@ -493,10 +619,20 @@ class KafalAudioEngine {
     });
   }
 
-  private maybePrefetchNextTrack(cur: number, dur: number): void {
-    if (!Number.isFinite(dur) || dur <= 0) return;
-    const remaining = dur - cur;
-    if (remaining > PREFETCH_REMAINING_SECONDS || remaining < 1) return;
+  private scheduleSmoothPlayPrefetch(): void {
+    if (this.smoothPlayPrefetchTimer) {
+      globalThis.clearTimeout(this.smoothPlayPrefetchTimer);
+      this.smoothPlayPrefetchTimer = null;
+    }
+    const seq = this.requestSeq;
+    this.smoothPlayPrefetchTimer = globalThis.setTimeout(() => {
+      this.smoothPlayPrefetchTimer = null;
+      if (seq !== this.requestSeq || this.status !== 'playing') return;
+      this.prefetchNextTrackNow('smooth-3s');
+    }, 3000);
+  }
+
+  public prefetchNextTrackNow(reason = 'manual'): void {
     if (this.queue.length < 2 || !this.currentTrackKey) return;
 
     const idx = findTrackIndexByKey(
@@ -512,10 +648,13 @@ class KafalAudioEngine {
     if (!nextKey || this.prefetchedKeys.has(nextKey)) return;
     this.prefetchedKeys.add(nextKey);
 
-    this.recordEvent('prefetch', `next=${nextKey} (${Math.round(remaining)}s left)`, nextKey);
+    this.recordEvent('prefetch', `next=${nextKey} (${reason})`, nextKey);
+    // Warm square artwork & dominant ambient palette silently in background
+    void resolveTrackArtwork(nextTrack).catch(() => {});
+    void prefetchTrackAmbientPalette(nextTrack).catch(() => {});
     void resolveTrackAudioStream(nextTrack, {
       preferredQuality: this.preferredQuality,
-      skipCache: true,
+      skipCache: false,
     })
       .then((res) => {
         if (res?.streamUrl) {
@@ -528,10 +667,18 @@ class KafalAudioEngine {
       });
   }
 
+  private maybePrefetchNextTrack(cur: number, dur: number): void {
+    if (!Number.isFinite(dur) || dur <= 0) return;
+    const remaining = dur - cur;
+    if (remaining > PREFETCH_REMAINING_SECONDS || remaining < 1) return;
+    this.prefetchNextTrackNow(`${Math.round(remaining)}s left`);
+  }
+
   private handleTransientPlaybackFailure(
     seq: number,
     track: Track,
-    reason: string
+    reason: string,
+    code?: string | number
   ): void {
     if (seq !== this.requestSeq) return;
     const trackKey = getCanonicalTrackKey(track);
@@ -541,8 +688,9 @@ class KafalAudioEngine {
       this.retryCountBySeq.set(seq, retries + 1);
       this.recordEvent(
         'retry',
-        `attempt=1 reason="${reason}"`,
-        trackKey
+        `attempt=1`,
+        trackKey,
+        { code, reason }
       );
       this.inMemoryPrefetched.delete(trackKey);
       globalThis.setTimeout(() => {
@@ -555,7 +703,7 @@ class KafalAudioEngine {
     // Never auto-skip on transient errors — surface a clear error state instead.
     this.status = 'error';
     this.errorMessage = `Unable to play "${track.title}". Tap Retry to resolve a fresh stream.`;
-    this.recordEvent('error', `exhausted retries: ${reason}`, trackKey);
+    this.recordEvent('error', 'exhausted retries', trackKey, { code, reason });
     void mediaSessionService.setPlaybackState({ playbackState: 'paused' });
     this.transportCallbacks.onPlayStateExternal?.(false);
     this.emit();
@@ -574,10 +722,25 @@ class KafalAudioEngine {
       }
     }
 
-    // Resolve fresh URL on demand — never from localStorage / IndexedDB
-    return resolveTrackAudioStream(track, {
-      preferredQuality: this.preferredQuality,
-      skipCache: true,
+    // Resolve fresh URL on demand with timeout — never from localStorage / IndexedDB
+    return new Promise<ResolvedAudioStreamResult | null>((resolve, reject) => {
+      const timer = globalThis.setTimeout(() => {
+        reject(new Error(`Stream resolution timed out after ${RESOLVE_TIMEOUT_MS}ms`));
+      }, RESOLVE_TIMEOUT_MS);
+
+      resolveTrackAudioStream(track, {
+        preferredQuality: this.preferredQuality,
+        skipCache: skipCache,
+      }).then(
+        (res) => {
+          globalThis.clearTimeout(timer);
+          resolve(res);
+        },
+        (err) => {
+          globalThis.clearTimeout(timer);
+          reject(err);
+        }
+      );
     });
   }
 
@@ -603,17 +766,52 @@ class KafalAudioEngine {
     } catch (err) {
       if (seq !== this.requestSeq || controller.signal.aborted) return;
       const msg = err instanceof Error ? err.message : 'Stream lookup failed';
-      this.handleTransientPlaybackFailure(seq, track, msg);
+      this.handleTransientPlaybackFailure(seq, track, msg, 'RESOLVE_TIMEOUT');
       return;
     }
 
-    if (seq !== this.requestSeq || controller.signal.aborted) {
-      this.recordEvent('stale-drop', `dropped seq=${seq} (current=${this.requestSeq})`, key);
+    if (
+      seq !== this.requestSeq ||
+      controller.signal.aborted ||
+      this.currentTrackKey !== key
+    ) {
+      this.recordEvent(
+        'stale-drop',
+        `dropped seq=${seq} (current=${this.requestSeq})`,
+        key
+      );
       return;
     }
 
     if (!resolved?.streamUrl) {
-      this.handleTransientPlaybackFailure(seq, track, 'No playable stream URL returned');
+      this.handleTransientPlaybackFailure(
+        seq,
+        track,
+        'No exact playable stream URL returned',
+        'NO_EXACT_MATCH'
+      );
+      return;
+    }
+
+    if (
+      !verifyResolvedMatchesTrack(track, {
+        title: resolved.title,
+        artist: resolved.artist,
+        source: resolved.source,
+      })
+    ) {
+      this.recordEvent(
+        'mismatch-drop',
+        `resolved "${resolved.title || ''}" did not match "${track.title}"`,
+        key,
+        { code: 'TRACK_KEY_MISMATCH', reason: 'Rejected mismatched stream candidate' }
+      );
+      this.handleTransientPlaybackFailure(
+        seq,
+        track,
+        'Resolved stream did not match requested song',
+        'TRACK_KEY_MISMATCH'
+      );
       return;
     }
 
@@ -668,10 +866,24 @@ class KafalAudioEngine {
       el.src = resolved.streamUrl;
       el.playbackRate = this.playbackRate;
       el.volume = this.volume;
+      el.muted = this.volume <= 0;
       if (startAtSeconds > 0) {
-        el.currentTime = startAtSeconds;
+        try {
+          el.currentTime = startAtSeconds;
+        } catch {
+          // ignore if metadata not yet loaded
+        }
       }
-      await el.play();
+      const playPromise = el.play();
+      if (playPromise && typeof playPromise.then === 'function') {
+        await Promise.race([
+          playPromise,
+          new Promise<void>((resolve) => {
+            window.setTimeout(resolve, 6500);
+          }),
+        ]);
+      }
+      if (seq !== this.requestSeq) return;
     } catch (err) {
       if (seq !== this.requestSeq) return;
       const msg = err instanceof Error ? err.message : 'Browser play() rejected';
@@ -723,17 +935,30 @@ class KafalAudioEngine {
       return;
     }
 
+    const resumeSeq = this.requestSeq;
     const el = this.ensureWebAudioElement();
     if (!el || !el.src) {
       await this.loadTrack(this.currentTrack, { startAtSeconds: this.currentTime });
       return;
     }
     try {
-      await el.play();
+      el.volume = this.volume;
+      el.muted = this.volume <= 0;
+      const playPromise = el.play();
+      if (playPromise && typeof playPromise.then === 'function') {
+        await Promise.race([
+          playPromise,
+          new Promise<void>((resolve) => {
+            window.setTimeout(resolve, 4500);
+          }),
+        ]);
+      }
+      if (resumeSeq !== this.requestSeq) return;
       this.status = 'playing';
       this.errorMessage = null;
       this.emit();
     } catch (err) {
+      if (resumeSeq !== this.requestSeq) return;
       const msg = err instanceof Error ? err.message : 'Resume failed';
       this.recordEvent('resume-error', msg);
     }
@@ -753,9 +978,18 @@ class KafalAudioEngine {
       return;
     }
     if (this.audioEl) {
-      this.audioEl.pause();
+      try {
+        this.audioEl.pause();
+      } catch {
+        // ignore paused element errors
+      }
     }
     this.status = 'paused';
+    try {
+      void mediaSessionService.setPlaybackState({ playbackState: 'paused' });
+    } catch {
+      // ignore media session bridge errors
+    }
     this.emit();
   }
 
@@ -806,9 +1040,13 @@ class KafalAudioEngine {
       }
     }
     if (this.audioEl) {
-      this.audioEl.pause();
-      this.audioEl.removeAttribute('src');
-      this.audioEl.load();
+      try {
+        this.audioEl.pause();
+        this.audioEl.removeAttribute('src');
+        this.audioEl.load();
+      } catch {
+        // ignore detached media element errors
+      }
     }
     this.status = 'idle';
     this.currentTime = 0;
@@ -822,7 +1060,12 @@ class KafalAudioEngine {
     const clamped = Math.max(0, Math.min(1, Number.isFinite(vol) ? vol : 1));
     this.volume = clamped;
     if (this.audioEl) {
-      this.audioEl.volume = clamped;
+      try {
+        this.audioEl.volume = clamped;
+        this.audioEl.muted = clamped <= 0;
+      } catch {
+        // ignore Android WebView restricted volume errors
+      }
     }
     this.emit();
   }
@@ -831,7 +1074,11 @@ class KafalAudioEngine {
     const clamped = Math.max(0.5, Math.min(2, Number.isFinite(rate) ? rate : 1));
     this.playbackRate = clamped;
     if (this.audioEl) {
-      this.audioEl.playbackRate = clamped;
+      try {
+        this.audioEl.playbackRate = clamped;
+      } catch {
+        // ignore
+      }
     }
     this.emit();
   }

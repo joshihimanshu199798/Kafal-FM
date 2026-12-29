@@ -66,6 +66,7 @@ const NOISE_WORDS = new Set([
   'radio',
   'single',
   'visualizer',
+  'visualiser',
   'motion',
   'poster',
   'teaser',
@@ -79,6 +80,22 @@ const NOISE_WORDS = new Set([
   'label',
   'topic',
   'vevo',
+  'starring',
+  'cast',
+  'directed',
+  'director',
+  'film',
+  'movie',
+  'series',
+  'tseries',
+  'saregama',
+  'yrf',
+  'tips',
+  'vyrl',
+  'universal',
+  'warner',
+  'columbia',
+  'atlantic',
 ]);
 
 /**
@@ -469,32 +486,32 @@ export function scoreTrackCandidate(
     candTitle
   );
 
-  // Hard gate: strong title match required
-  if (titleScore < 0.6) {
+  // Hard gate: core song title must reasonably match
+  if (titleScore < 0.56) {
     return {
       accepted: false,
       rejectReason: `low-title-match:${titleScore.toFixed(2)}`,
-      score: titleScore * 0.6 + artistScore * 0.4,
+      score: titleScore * 0.74 + artistScore * 0.26,
       titleScore,
       artistScore,
       durationDiffSec,
     };
   }
 
-  // Hard gate: when artist is known, artist MUST match (prevents unrelated same-title songs!)
-  if (hasTargetArtist && artistScore < 0.5) {
+  // Never block on exact label/cast metadata when the normalized core song title is a strong match
+  if (hasTargetArtist && artistScore < 0.42 && titleScore < 0.78) {
     return {
       accepted: false,
       rejectReason: `low-artist-match:${artistScore.toFixed(2)}`,
-      score: titleScore * 0.55 + artistScore * 0.45,
+      score: titleScore * 0.7 + artistScore * 0.3,
       titleScore,
       artistScore,
       durationDiffSec,
     };
   }
 
-  // Composite score (0..1)
-  let composite = titleScore * 0.58 + artistScore * 0.42;
+  // Composite score (0..1) — normalized core song title is the primary criterion
+  let composite = titleScore * 0.74 + artistScore * 0.26;
 
   // Duration closeness bonus (when both known and already within ±45s)
   if (typeof durationDiffSec === 'number') {
@@ -502,7 +519,7 @@ export function scoreTrackCandidate(
     else if (durationDiffSec <= 25) composite += 0.025;
   }
 
-  // YouTube Music / Topic / Official Artist Channel prioritization
+  // YouTube Music / Topic / Official Audio / Lyric Video prioritization
   if (candidate.isYouTube) {
     const cleanChanNorm = normalizeTrackMatchText(candChannel.replace(/-\s*topic\b/gi, ' '));
     const cleanTargetArtistNorm = normalizeTrackMatchText(
@@ -514,13 +531,14 @@ export function scoreTrackCandidate(
       (cleanChanNorm === cleanTargetArtistNorm ||
         cleanChanNorm.includes(cleanTargetArtistNorm));
 
-    if (/-\s*topic\b/i.test(candChannel)) composite += 0.16;
-    else if (channelMatchesArtist) composite += 0.12;
-    else if (/\bvevo\b/i.test(candChannel)) composite += 0.11;
+    if (/-\s*topic\b/i.test(candChannel)) composite += 0.18;
+    else if (channelMatchesArtist) composite += 0.13;
+    else if (/\bvevo\b/i.test(candChannel)) composite += 0.12;
     else if (PREFERRED_YT_CHANNEL_RE.test(candChannel)) composite += 0.08;
 
-    if (/\bofficial\s*audio\b/i.test(candTitle)) composite += 0.07;
-    else if (/\baudio\b/i.test(candTitle)) composite += 0.03;
+    if (/\bofficial\s*audio\b/i.test(candTitle)) composite += 0.10;
+    else if (/\b(?:lyric(?:s|al)?\s*video|official\s*lyrics?)\b/i.test(candTitle)) composite += 0.08;
+    else if (/\b(?:audio|lyric(?:s|al)?)\b/i.test(candTitle)) composite += 0.04;
 
     if (/\bold\s*version\b/i.test(candTitle) && !/\bold\s*version\b/i.test(targetTitle)) {
       composite -= 0.08;
@@ -528,7 +546,7 @@ export function scoreTrackCandidate(
   }
 
   const finalScore = Math.max(0, Math.min(1, Number(composite.toFixed(3))));
-  const minComposite = hasTargetArtist ? 0.6 : 0.68;
+  const minComposite = titleScore >= 0.78 ? 0.54 : hasTargetArtist ? 0.56 : 0.6;
 
   if (finalScore < minComposite) {
     return {

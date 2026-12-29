@@ -83,17 +83,23 @@ function buildAcronym(value: string): string {
 }
 
 function slugifyArtistId(name: string): string {
-  const base = normalizeSearchText(name)
+  const norm = normalizeSearchText(name);
+  const fullAscii = norm
     .replace(/[^a-z0-9\s]/g, '')
     .trim()
-    .replace(/\s+/g, '-')
-    .slice(0, 48);
-  if (base) return `custom-artist-${base}`;
-  // Unicode-safe fallback hash for Devanagari / non-Latin names
-  let hash = 0;
-  for (let i = 0; i < name.length; i += 1) {
-    hash = (hash * 31 + name.charCodeAt(i)) >>> 0;
+    .replace(/\s+/g, '-');
+  const base = fullAscii.slice(0, 48);
+  const hasNonAscii = /[^\x00-\x7f]/.test(norm);
+  const wasTruncated = fullAscii.length > 48;
+  if (base && !hasNonAscii && !wasTruncated) {
+    return `custom-artist-${base}`;
   }
+  // Unicode-safe hash suffix prevents collisions between e.g. "Tal" and "Tal ताल" or long names
+  let hash = 0;
+  for (let i = 0; i < norm.length; i += 1) {
+    hash = (hash * 31 + norm.charCodeAt(i)) >>> 0;
+  }
+  if (base) return `custom-artist-${base}-${hash.toString(36)}`;
   return `custom-artist-${hash.toString(36)}`;
 }
 
@@ -605,17 +611,22 @@ export const ArtistSelectionScreen: React.FC<ArtistSelectionScreenProps> = ({
           addCandidate(s.artistName, s.primaryGenreName, s.artistId);
         }
 
-        const built = Array.from(candidateMap.values())
-          .sort((a, b) => b.score - a.score)
-          .slice(0, 12)
-          .map((c) =>
-            buildCustomArtistProfile({
-              name: c.name,
-              genre: c.genre,
-              photoUrl: c.photoUrl,
-              itunesArtistId: c.itunesArtistId,
-            })
-          );
+        const seenBuiltIds = new Set<string>();
+        const built: ArtistProfile[] = [];
+        for (const c of Array.from(candidateMap.values()).sort(
+          (a, b) => b.score - a.score
+        )) {
+          const profile = buildCustomArtistProfile({
+            name: c.name,
+            genre: c.genre,
+            photoUrl: c.photoUrl,
+            itunesArtistId: c.itunesArtistId,
+          });
+          if (seenBuiltIds.has(profile.id)) continue;
+          seenBuiltIds.add(profile.id);
+          built.push(profile);
+          if (built.length >= 12) break;
+        }
 
         liveCacheRef.current.set(cacheKey, built);
         if (liveCacheRef.current.size > 60) {
@@ -932,18 +943,33 @@ export const ArtistSelectionScreen: React.FC<ArtistSelectionScreenProps> = ({
         ...others.map((a) => a.id),
       ]);
 
-      // 3. Deduplicated live search results
+      // 3. Deduplicated live search results (strictly unique React keys)
+      const dedupeById = (list: ArtistProfile[]) => {
+        const seen = new Set<string>();
+        const out: ArtistProfile[] = [];
+        for (const item of list) {
+          if (!item?.id || seen.has(item.id)) continue;
+          seen.add(item.id);
+          out.push(item);
+        }
+        return out;
+      };
+
+      const uniquePrimary = dedupeById(primary);
+      const uniqueOthers = dedupeById(others);
       const live = hasQuery
-        ? liveResults.filter(
-            (a) =>
-              !existingIds.has(a.id) &&
-              !existingCompactNames.has(compactSearchText(a.name))
+        ? dedupeById(
+            liveResults.filter(
+              (a) =>
+                !existingIds.has(a.id) &&
+                !existingCompactNames.has(compactSearchText(a.name))
+            )
           )
         : [];
 
       return {
-        primaryArtists: primary,
-        otherCatalogMatches: others,
+        primaryArtists: uniquePrimary,
+        otherCatalogMatches: uniqueOthers,
         filteredLiveResults: live,
       };
     }, [

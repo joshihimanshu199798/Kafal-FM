@@ -338,7 +338,7 @@ export const LatestReleasesShelf: React.FC<LatestReleasesShelfProps> = ({
                     className={`absolute bottom-2 right-2 w-8 h-8 rounded-full flex items-center justify-center shadow-md transition-all duration-150 ${
                       isCurrent
                         ? 'kafal-btn-primary opacity-100 scale-100'
-                        : 'bg-[#09090B]/80 backdrop-blur-md text-white ring-1 ring-white/15 opacity-95 group-hover:bg-[#FF3B5C] group-hover:opacity-100 group-hover:scale-105'
+                        : 'bg-[#09090B]/80 backdrop-blur-md text-white ring-1 ring-white/15 opacity-95 group-hover:bg-[#10B981] group-hover:opacity-100 group-hover:scale-105'
                     }`}
                   >
                     {isCurrent && isPlaying ? (

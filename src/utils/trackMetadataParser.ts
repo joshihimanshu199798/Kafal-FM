@@ -25,10 +25,13 @@ const KNOWN_ARTISTS_RE =
   /\b(sukha|tanu grewal|karan aujla|diljit dosanjh|sidhu moose\s*wala|ap dhillon|gurinder gill|shubh|arjan dhillon|navaan sandhu|talwiinder|cheema y|channi nattan|inderpal moga|prem dhillon|preet dhillon|tyson sidhu|nirvair pannu|khan bhaini|jordan sandhu|mankirt aulakh|sunanda sharma|harnoor|prophec|sultaan|gurdas maan|ammy virk|harrdy sandhu|guru randhawa|gippy grewal|parmish verma|satinder sartaaj|babbu maan|nimrat khaira|jass manak|garry sandhu|jassi gill|kulwinder billa|tarsem jassar|ranjit bawa|ninja|sharry mann|dhanda nyoliwala|masoom sharma|ajay hooda|gulzaar chhaniwala|vikram sarkar|renuka panwar|pranjal dahiya|kd desirock|bintu pabra|mitta ror|sapna choudhary|sumit goswami|khasaa aala chahar|raju punjabi|narendra singh negi|pritam bhartwan|pappu karki|priyanka meher|inder arya|pandavaas|meena rana|amit saagar|mohan upreti|chander singh rahi|basanti bisht|hira singh rana|nandlal bharti|bk samant|gajendra rana|manglesh dangwal|arijit singh|shreya ghoshal|sonu nigam|atif aslam|jubin nautiyal|darshan raval|anuv jain|prateek kuhad|badshah|yo yo honey singh|honey singh|divine|raftaar|seedhe maut|vishal mishra|armaan malik|neha kakkar|tony kakkar|bpraak|b praak|sachet tandon|parampara tandon|steven ben|stebin ben|shilpa rao|sunidhi chauhan|kk|mohit chauhan|rahat fateh ali khan|nusrat fateh ali khan|the weeknd|taylor swift|ed sheeran|billie eilish|coldplay|dua lipa|drake|sza|kendrick lamar|bruno mars)\b/i;
 
 const NOISE_BRACKET_RE =
-  /\s*[\(\[\{]\s*(?:official(?:\s*(?:music\s*)?(?:video|audio|lyric(?:al)?(?:\s*video)?|teaser|song|track|release|mv|hd|4k|8k))?|full\s*(?:hd\s*)?(?:song|video|audio|music\s*video)|lyric(?:s|al)?(?:\s*video)?|8k(?:\s*(?:uhd|hdr|60\s*fps|30\s*fps|video))?|4k(?:\s*(?:uhd|hdr|60\s*fps|30\s*fps|video))?|2k(?:\s*(?:60\s*fps|video))?|full\s*hd|hd(?:\s*video)?|uhd|1080p|60\s*fps|30\s*fps|hdr|(?:brand\s*)?(?:new|latest|trending|viral|hit|superhit|top|best)\s*(?:punjabi|hindi|pahadi|garhwali|kumaoni|jaunsari|haryanvi|bollywood|indian|desi|romantic|sad|party)?\s*(?:songs?|video|music|track|hits?)?(?:\s*20\d{2})?|audio\s*only|video\s*song|music\s*video|out\s*now|teaser|trailer|promo|jukebox)\s*[\)\]\}]\s*/gi;
+  /\s*[\(\[\{]\s*(?:official(?:\s*(?:music\s*)?(?:video|audio|visuali[sz]er|lyric(?:al)?(?:\s*video)?|teaser|song|track|release|mv|hd|4k|8k))?|visuali[sz]er|full\s*(?:hd\s*)?(?:song|video|audio|music\s*video)|lyric(?:s|al)?(?:\s*video)?|8k(?:\s*(?:uhd|hdr|60\s*fps|30\s*fps|video))?|4k(?:\s*(?:uhd|hdr|60\s*fps|30\s*fps|video))?|2k(?:\s*(?:60\s*fps|video))?|full\s*hd|hd(?:\s*video)?|uhd|1080p|60\s*fps|30\s*fps|hdr|(?:brand\s*)?(?:new|latest|trending|viral|hit|superhit|top|best)\s*(?:punjabi|hindi|pahadi|garhwali|kumaoni|jaunsari|haryanvi|bollywood|indian|desi|romantic|sad|party)?\s*(?:songs?|video|music|track|hits?)?(?:\s*20\d{2})?|audio\s*only|video\s*song|music\s*video|out\s*now|teaser|trailer|promo|jukebox)\s*[\)\]\}]\s*/gi;
 
 const INLINE_NOISE_PHRASE_RE =
-  /\b(?:official\s*(?:music\s*)?(?:video|audio|song|track|release|mv|teaser|lyric(?:al)?\s*video)|full\s*(?:hd\s*)?(?:music\s*)?(?:video|song|audio)|lyric(?:s|al)\s*video|8k(?:\s*(?:uhd|hdr|60\s*fps|30\s*fps))?(?:\s*(?:video\s*song|video|song))?|4k(?:\s*(?:uhd|hdr|60\s*fps|30\s*fps))?(?:\s*(?:video\s*song|video|song))?|video\s*song|music\s*video|full\s*hd\s*(?:video\s*song|video)?|hd\s*(?:video\s*song|video)|uhd\s*video|1080p|60\s*fps|30\s*fps|out\s*now)\b/gi;
+  /\b(?:official\s*(?:music\s*)?(?:video|audio|visuali[sz]er|song|track|release|mv|teaser|lyric(?:al)?\s*video)|visuali[sz]er|full\s*(?:hd\s*)?(?:music\s*)?(?:video|song|audio)|lyric(?:s|al)\s*video|8k(?:\s*(?:uhd|hdr|60\s*fps|30\s*fps))?(?:\s*(?:video\s*song|video|song))?|4k(?:\s*(?:uhd|hdr|60\s*fps|30\s*fps))?(?:\s*(?:video\s*song|video|song))?|video\s*song|music\s*video|full\s*hd\s*(?:video\s*song|video)?|hd\s*(?:video\s*song|video)|uhd\s*video|1080p|60\s*fps|30\s*fps|out\s*now)\b/gi;
+
+const SONG_SIDE_UPLOAD_MARKER_RE =
+  /(?:\bofficial\s*(?:music\s*)?(?:video|audio|visuali[sz]er|lyric(?:al|s)?)\b|\bvisuali[sz]er\b|\blyric(?:al|s)?\s*video\b|\bwith\s+@|\b(?:feat|ft|with)\b\.?\s+|@[\w.]+)/i;
 
 const REMIX_OR_MOVIE_BRACKET_RE =
   /\s*[\(\[\{]\s*(from\s+["'“][^"'”]+["'”]|from\s+[^\)\]\},]+|(?:original\s+)?motion\s+picture\s+soundtrack|ost|film\s+version|title\s+track|[^)\]}]*\b(?:remix|lo[\s-]?fi|slowed\s*(?:\+|&|and)\s*reverb|reverb|dj\s*mix|club\s*mix|unplugged|acoustic(?:\s+version)?|reprise|mashup|8d\s*audio|sped\s*up|instrumental|karaoke|live\s+version)\b[^)\]}]*)\s*[\)\]\}]\s*/gi;
@@ -206,8 +209,10 @@ function stripNoiseFromSegment(value: string): string {
   return (value || '')
     .replace(NOISE_BRACKET_RE, ' ')
     .replace(INLINE_NOISE_PHRASE_RE, ' ')
-    .replace(/\s*[:\-–—|]?\s*(?:8k|4k|hd|uhd|official\s*(?:video|audio|song|track|release|mv)|full\s*(?:video|audio|song)|lyrical\s*video)\s*$/i, '')
-    .replace(/\s+(?:official|lyrical|teaser|promo|visualizer)\s*$/i, '')
+    .replace(/\s*[:\-–—|]?\s*(?:8k|4k|hd|uhd|official\s*(?:video|audio|visuali[sz]er|song|track|release|mv)|full\s*(?:video|audio|song)|lyrical\s*video)\s*$/i, '')
+    .replace(/\s+(?:official|lyrical|teaser|promo|visuali[sz]er)\s*$/i, '')
+    .replace(/\s+\bwith\s+@[\w.]+/gi, ' ')
+    .replace(/@(?=[A-Za-z])/g, '')
     .replace(
       /^(?:new|latest|trending)\s+(?:punjabi|hindi|pahadi|garhwali|kumaoni|jaunsari|bollywood)?\s*songs?(?:\s*20\d{2})?\s*[:\-–—]\s*/i,
       ''
@@ -430,12 +435,20 @@ export function parseTrackEntities(track: Track): ParsedTrackMetadata {
             cleanTitle = left;
             vocalCandidates.unshift(...splitArtistList(right));
           } else if (!rawArtist || isLikelyLabelOrChannel(rawArtist)) {
-            const leftWords = left.split(/\s+/).length;
-            const rightWords = right.split(/\s+/).length;
-            if (leftWords === 1 && rightWords >= 2) {
+            const rawLeft = dashSplitMatch[1] || '';
+            const rawRight = dashSplitMatch[2] || '';
+            const leftHasSongMarkers = SONG_SIDE_UPLOAD_MARKER_RE.test(rawLeft);
+            const rightHasSongMarkers = SONG_SIDE_UPLOAD_MARKER_RE.test(rawRight);
+            if (rightHasSongMarkers && !leftHasSongMarkers) {
+              // e.g. "Afusic - Pal Pal with @Talwiinder (Official Visualiser)"
+              vocalCandidates.unshift(...splitArtistList(left));
+              cleanTitle = right;
+            } else if (leftHasSongMarkers && !rightHasSongMarkers) {
+              // e.g. "Pal Pal (Official Visualiser) - Afusic"
               cleanTitle = left;
               vocalCandidates.unshift(...splitArtistList(right));
             } else {
+              // Standard YouTube music upload pattern is "Artist - Title"
               vocalCandidates.unshift(...splitArtistList(left));
               cleanTitle = right;
             }
@@ -604,7 +617,19 @@ export function parseTrackEntities(track: Track): ParsedTrackMetadata {
     }
   }
 
-  // 6B. Auto-heal previously persisted Artist/Title swaps (e.g., title="SUKHA", artist="WANG", coSingers="TANU GREWAL, SUKHA")
+  // 6B. Auto-heal previously persisted Artist/Title swaps
+  // e.g., title="SUKHA", artist="WANG", coSingers="TANU GREWAL, SUKHA"
+  // e.g., title="Afusic", artist="Pal Pal with @Talwiinder (Official Visualiser)"
+  const rawArtistHasUploadMarkers = SONG_SIDE_UPLOAD_MARKER_RE.test(rawArtist);
+  const rawTitleHasUploadMarkers = SONG_SIDE_UPLOAD_MARKER_RE.test(rawTitle);
+  const swappedByUploadMarkers =
+    Boolean(resolvedTitle) &&
+    Boolean(primaryArtist) &&
+    resolvedTitle.toLowerCase() !== primaryArtist.toLowerCase() &&
+    rawArtistHasUploadMarkers &&
+    !rawTitleHasUploadMarkers &&
+    resolvedTitle.split(/\s+/).length <= 3;
+
   const titleInFeatured =
     Boolean(resolvedTitle) &&
     combinedFeatured.some(
@@ -618,16 +643,36 @@ export function parseTrackEntities(track: Track): ParsedTrackMetadata {
     isLikelyKnownArtist(resolvedTitle) &&
     !isLikelyKnownArtist(primaryArtist);
 
-  if (titleInFeatured || swappedByKnownArtist) {
-    const healedTitle = primaryArtist;
+  if (titleInFeatured || swappedByKnownArtist || swappedByUploadMarkers) {
+    const healedTitle = swappedByUploadMarkers
+      ? stripNoiseFromSegment(rawArtist)
+      : primaryArtist;
     const healedPrimary = formatEntityCasing(resolvedTitle, true);
-    resolvedTitle = healedTitle;
-    primaryArtist = healedPrimary;
-    combinedFeatured = combinedFeatured.filter(
-      (f) =>
-        f.toLowerCase() !== healedPrimary.toLowerCase() &&
-        f.toLowerCase() !== healedTitle.toLowerCase()
-    );
+    if (healedTitle) {
+      resolvedTitle = healedTitle;
+      primaryArtist = healedPrimary;
+      // Preserve any "@handle" collaborator found inside the swapped song string
+      const atMatches = rawArtist.match(/@([A-Za-z][A-Za-z0-9_]{1,30})/g);
+      if (atMatches) {
+        for (const m of atMatches) {
+          const handleName = m.slice(1).trim();
+          if (
+            handleName &&
+            handleName.toLowerCase() !== healedPrimary.toLowerCase() &&
+            !combinedFeatured.some(
+              (f) => f.toLowerCase() === handleName.toLowerCase()
+            )
+          ) {
+            combinedFeatured.push(handleName);
+          }
+        }
+      }
+      combinedFeatured = combinedFeatured.filter(
+        (f) =>
+          f.toLowerCase() !== healedPrimary.toLowerCase() &&
+          f.toLowerCase() !== healedTitle.toLowerCase()
+      );
+    }
   }
 
   // 6C. Final safety checks so artist & title slots NEVER show channel/company names, promo/quality tags, or duplicate each other

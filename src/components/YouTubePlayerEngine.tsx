@@ -60,10 +60,14 @@ import {
   YouTubeFallbackResult,
   buildYouTubeMusicSearchUrl,
   resolveYouTubeFallback,
+  loadYouTubeIframeApi,
 } from '../services/youtubeFallback';
 import { YouTubeFallbackEmbed } from './YouTubeFallbackEmbed';
 import { audioEngine } from '../playback/audioEngine';
-import { getCanonicalTrackKey } from '../playback/trackKey';
+import {
+  getCanonicalTrackKey,
+  verifyResolvedMatchesTrack,
+} from '../playback/trackKey';
 
 export type PlaybackMode = 'direct-audio' | 'youtube-fallback';
 
@@ -245,6 +249,10 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
   const lastHiddenAtRef = useRef<number>(0);
   const healAttemptsUsedRef = useRef<number>(0);
   const isHealingRef = useRef<boolean>(false);
+  const ytPrewarmPromiseRef = useRef<{
+    transitionId: number;
+    promise: Promise<YouTubeFallbackResult | null>;
+  } | null>(null);
 
   const isPlayingRef = useRef<boolean>(isPlaying);
   isPlayingRef.current = isPlaying;
@@ -321,6 +329,13 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
       unsubStatus();
     };
   }, []);
+
+  // Pre-warm YouTube IFrame API on mount so the 0-opacity background player initializes instantly if needed
+  useEffect(() => {
+    if (!isOffline) {
+      void loadYouTubeIframeApi().catch(() => {});
+    }
+  }, [isOffline]);
 
   const showStatusNotice = useCallback((msg: string) => {
     setFallbackStatusNotice(msg);
@@ -456,27 +471,26 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
           });
         }
 
-        // Never blind auto-skip on transient errors: retry once with a fresh URL
-        // (handled in attemptSilentHealAndRecover), then surface a clear error state.
+        // Never blind auto-skip or silently substitute a fuzzy YouTube search result on error:
+        // retry once with a fresh URL (in attemptSilentHealAndRecover), then surface explicit Retry state.
         audioEngine.recordEvent(
           'error',
-          `${detailedReason}${extraFailTiers.length ? ` [${extraFailTiers.join(',')}]` : ''}`,
-          getCanonicalTrackKey(activeTrack)
+          `${failedTiers.join(',') || 'stream'}`,
+          getCanonicalTrackKey(activeTrack),
+          {
+            code: reason === 'stalled' ? 'STREAM_STALLED' : 'STREAM_UNAVAILABLE',
+            reason: detailedReason,
+          }
         );
         latestHandlersRef.current.onSetPlaying?.(false);
         const stopMsg =
           reason === 'stalled'
             ? 'Stream stalled — tap Retry to reload'
-            : extraFailTiers.includes('youtube_fallback')
-              ? 'Stream unavailable — tap Retry or pick another song'
-              : 'Could not load audio stream — tap Retry';
+            : 'Exact match unavailable — tap Retry or pick another version';
         showStatusNotice(stopMsg);
-        if (extraFailTiers.includes('youtube_fallback')) {
-          latestHandlersRef.current.onStreamToast?.(stopMsg);
-        }
       };
 
-      // Priority 2: Automatically try YouTube Music search fallback when online
+      // Reuse the parallel YouTube lookup already started at track selection for instant handoff
       if (
         !isOffline &&
         attemptedYtFallbackForTransitionRef.current !== transitionId
@@ -484,39 +498,43 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
         attemptedYtFallbackForTransitionRef.current = transitionId;
         setIsResolvingYtFallback(true);
         setStreamError(false);
-        showStatusNotice('Trying YouTube Music fallback...');
 
-        void resolveYouTubeFallback(activeTrack)
+        const ytLookupPromise =
+          ytPrewarmPromiseRef.current?.transitionId === transitionId
+            ? ytPrewarmPromiseRef.current.promise
+            : resolveYouTubeFallback(activeTrack);
+
+        void ytLookupPromise
           .then((ytMatch) => {
             if (transitionId !== trackTransitionIdRef.current) return;
             setIsResolvingYtFallback(false);
-            if (ytMatch) {
-              stopAllDecksCleanly();
+            if (ytMatch?.videoId) {
               isTearingDownRef.current = false;
-              hasEndedForSessionRef.current = false;
-              trackLoadedAtRef.current = Date.now();
               latestHandlersRef.current.onWebAudioEqActiveChange?.(false);
               setStreamError(false);
               setYtFallbackResult(ytMatch);
               latestHandlersRef.current.onFallbackStateChange?.(true, ytMatch);
               latestHandlersRef.current.onSetPlaying?.(true);
-              showStatusNotice('Playing via YouTube Fallback');
-              latestHandlersRef.current.onStreamToast?.(
-                `Switched "${activeTrack.title}" to YouTube Fallback`
+              audioEngine.recordEvent(
+                'yt-auto-fallback',
+                `videoId=${ytMatch.videoId} source=${ytMatch.source}`,
+                getCanonicalTrackKey(activeTrack)
               );
               return;
             }
             finishWithoutFallback(['youtube_fallback']);
           })
           .catch(() => {
-            finishWithoutFallback(['youtube_fallback']);
+            if (transitionId === trackTransitionIdRef.current) {
+              finishWithoutFallback(['youtube_fallback']);
+            }
           });
         return;
       }
 
       finishWithoutFallback();
     },
-    [clearTimers, isOffline, showStatusNotice, stopAllDecksCleanly]
+    [clearTimers, isOffline, showStatusNotice]
   );
 
   const attemptSilentHealAndRecover = useCallback(
@@ -834,6 +852,16 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
       activeTrackKey
     );
 
+    // Pre-warm YouTube IFrame API and retain the parallel videoId lookup promise so
+    // the 0-opacity hidden YouTube background player starts immediately if needed.
+    if (!isOffline) {
+      void loadYouTubeIframeApi().catch(() => {});
+      const prewarmPromise = resolveYouTubeFallback(currentTrack).catch(() => null);
+      ytPrewarmPromiseRef.current = { transitionId, promise: prewarmPromise };
+    } else {
+      ytPrewarmPromiseRef.current = null;
+    }
+
     resolveWithAutoHeal(currentTrack, {
       preferredQuality: audioQuality,
       skipCache: retryNonce > 0,
@@ -851,6 +879,26 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
           return;
         }
         if (res?.streamUrl) {
+          if (
+            !verifyResolvedMatchesTrack(currentTrack, {
+              title: res.title,
+              artist: res.artist,
+              source: res.source,
+            })
+          ) {
+            audioEngine.recordEvent(
+              'mismatch-drop',
+              `resolved "${res.title || ''}" did not match "${currentTrack.title}"`,
+              activeTrackKey,
+              {
+                code: 'TRACK_KEY_MISMATCH',
+                reason: 'Rejected mismatched stream candidate',
+              }
+            );
+            setResolvedResult(null);
+            triggerFailureOrAutoSkip('unavailable', transitionId);
+            return;
+          }
           audioEngine.recordEvent(
             'resolve-ok',
             `source=${res.source} quality=${res.quality || 'auto'}`,
@@ -859,14 +907,25 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
           setResolvedResult(res);
           setStreamError(false);
         } else {
-          audioEngine.recordEvent('resolve-miss', 'no playable stream', activeTrackKey);
+          audioEngine.recordEvent(
+            'resolve-miss',
+            'no exact playable stream',
+            activeTrackKey,
+            { code: 'NO_EXACT_MATCH', reason: 'All exact sources missed or timed out' }
+          );
           setResolvedResult(null);
           triggerFailureOrAutoSkip('unavailable', transitionId);
         }
       })
-      .catch(() => {
+      .catch((err) => {
         if (!cancelled && transitionId === trackTransitionIdRef.current) {
-          audioEngine.recordEvent('resolve-error', 'resolver threw', activeTrackKey);
+          const reasonMsg = err instanceof Error ? err.message : 'resolver threw';
+          audioEngine.recordEvent(
+            'resolve-error',
+            'resolver threw',
+            activeTrackKey,
+            { code: 'RESOLVE_ERROR', reason: reasonMsg }
+          );
           setResolvedResult(null);
           triggerFailureOrAutoSkip('unavailable', transitionId);
         }
@@ -943,7 +1002,7 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
           muted: isMutedRef.current,
           playbackRate: playbackRateRef.current || 1,
           startTimeSec: pendingAudioSeekRef.current || undefined,
-          autoplay: false,
+          autoplay: isPlayingRef.current,
           loop: effectiveAudioStream.startsWith('data:audio/wav'),
           onCorsFallback: () => {
             if (!cancelled && transitionId === trackTransitionIdRef.current) {
@@ -966,7 +1025,7 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
           setBoundAudioEl(element);
           latestHandlersRef.current.onWebAudioEqActiveChange?.(mode === 'dsp');
 
-          if (isPlayingRef.current) {
+          if (isPlayingRef.current && element.paused) {
             const p = element.play();
             if (p && typeof p.then === 'function') {
               p.then(() => setAutoplayBlocked(false)).catch((err) => {
@@ -1063,7 +1122,12 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
     if (audio && effectiveAudioStream) {
       try {
         if (audio.readyState >= 1) {
-          audio.currentTime = seekRequest.time;
+          const safeTarget =
+            audio.duration && Number.isFinite(audio.duration) && audio.duration > 1
+              ? Math.max(0, Math.min(seekRequest.time, audio.duration - 0.8))
+              : Math.max(0, seekRequest.time);
+          audio.currentTime = safeTarget;
+          currentTimeRef.current = safeTarget;
           pendingAudioSeekRef.current = null;
         }
       } catch {
@@ -1071,7 +1135,7 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
       }
     }
     syncMediaSessionPosition(
-      seekRequest.time,
+      currentTimeRef.current,
       durationRef.current || currentTrack.durationSeconds || 240,
       true
     );
@@ -1137,48 +1201,89 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
       }
       const crossfadeSec = dspSettingsRef.current.crossfadeSeconds || 0;
       const remaining = Math.max(0, totalDur - elapsed);
-      const shouldStartPreload =
+      const shouldStartMetaPrefetch =
+        elapsed >= 2 ||
         remaining <= 20 ||
         elapsed / totalDur >= 0.78 ||
         (crossfadeSec > 0 && remaining <= Math.max(12, crossfadeSec + 6));
-      if (!shouldStartPreload) return;
-      const nextTrackKey = getCanonicalTrackKey(nextTrack);
-      if (preloadedNextIdRef.current === nextTrackKey) return;
+      if (!shouldStartMetaPrefetch) return;
 
-      preloadedNextIdRef.current = nextTrackKey;
+      const shouldWarmStandbyDeck =
+        crossfadeSec > 0 &&
+        (remaining <= Math.max(12, crossfadeSec + 6) ||
+          elapsed / totalDur >= 0.78);
+
+      const nextTrackKey = getCanonicalTrackKey(nextTrack);
       const targetNextId = nextTrack.id;
       const transitionId = trackTransitionIdRef.current;
-      audioEngine.recordEvent(
-        'prefetch-start',
-        `remaining=${remaining.toFixed(1)}s`,
-        nextTrackKey
-      );
 
-      void resolveWithAutoHeal(nextTrack, {
-        preferredQuality: audioQuality,
-        maxAlternates: 2,
-      }).then((res) => {
-        if (!res?.streamUrl || transitionId !== trackTransitionIdRef.current) return;
-        preloadedResultMapRef.current.set(targetNextId, res);
-        audioEngine.recordEvent('prefetch-ok', `source=${res.source}`, nextTrackKey);
+      // 1. Quietly resolve and cache next track's stream + videoId early after 2s playback
+      if (preloadedNextIdRef.current !== nextTrackKey) {
+        preloadedNextIdRef.current = nextTrackKey;
+        audioEngine.recordEvent(
+          'prefetch-start',
+          `elapsed=${elapsed.toFixed(1)}s remaining=${remaining.toFixed(1)}s`,
+          nextTrackKey
+        );
 
-        if (crossfadeSec > 0 && !res.streamUrl.startsWith('data:audio/wav')) {
+        // Cache winning YouTube videoId in localStorage in the background
+        void resolveYouTubeFallback(nextTrack).catch(() => {});
+
+        void resolveWithAutoHeal(nextTrack, {
+          preferredQuality: audioQuality,
+          maxAlternates: 2,
+        }).then((res) => {
+          if (!res?.streamUrl || transitionId !== trackTransitionIdRef.current) return;
+          preloadedResultMapRef.current.set(targetNextId, res);
+          audioEngine.recordEvent('prefetch-ok', `source=${res.source}`, nextTrackKey);
+
+          if (
+            shouldWarmStandbyDeck &&
+            !res.streamUrl.startsWith('data:audio/wav') &&
+            preloadedDeckReadyTrackIdRef.current !== targetNextId
+          ) {
+            const standbyDeckId = sharedAudioDspEngine.getStandbyDeckId();
+            void sharedAudioDspEngine
+              .loadDeck(standbyDeckId, res.streamUrl, {
+                volume: 0,
+                muted: isMutedRef.current,
+                playbackRate: playbackRateRef.current || 1,
+                autoplay: false,
+              })
+              .then(() => {
+                if (transitionId === trackTransitionIdRef.current) {
+                  preloadedDeckReadyTrackIdRef.current = targetNextId;
+                }
+              })
+              .catch(() => {});
+          }
+        });
+        return;
+      }
+
+      // 2. When entering the crossfade window, warm the standby deck with the already-prefetched URL
+      if (
+        shouldWarmStandbyDeck &&
+        preloadedDeckReadyTrackIdRef.current !== targetNextId
+      ) {
+        const cachedNext = preloadedResultMapRef.current.get(targetNextId);
+        if (cachedNext?.streamUrl && !cachedNext.streamUrl.startsWith('data:audio/wav')) {
+          preloadedDeckReadyTrackIdRef.current = targetNextId;
           const standbyDeckId = sharedAudioDspEngine.getStandbyDeckId();
           void sharedAudioDspEngine
-            .loadDeck(standbyDeckId, res.streamUrl, {
+            .loadDeck(standbyDeckId, cachedNext.streamUrl, {
               volume: 0,
               muted: isMutedRef.current,
               playbackRate: playbackRateRef.current || 1,
               autoplay: false,
             })
-            .then(() => {
-              if (transitionId === trackTransitionIdRef.current) {
-                preloadedDeckReadyTrackIdRef.current = targetNextId;
+            .catch(() => {
+              if (preloadedDeckReadyTrackIdRef.current === targetNextId) {
+                preloadedDeckReadyTrackIdRef.current = null;
               }
-            })
-            .catch(() => {});
+            });
         }
-      });
+      }
     },
     [nextTrack, currentTrack.id, isOffline, audioQuality]
   );
@@ -1215,17 +1320,26 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
       ) {
         const track = currentTrackRef.current;
         const fullTrackDur =
-          typeof track.durationSeconds === 'number' && track.durationSeconds >= 45
+          typeof track.durationSeconds === 'number' && track.durationSeconds >= 50
             ? track.durationSeconds
             : 0;
-        const isPreview =
+        const isShortPreview =
           resolvedResultRef.current?.source === 'preview' ||
-          (el.duration <= 35 && fullTrackDur >= 45);
-        const resolvedDur = Math.max(
-          isPreview ? fullTrackDur || el.duration : el.duration,
-          el.currentTime || 0,
-          1
-        );
+          (el.duration > 0 && el.duration <= 38 && fullTrackDur >= 50);
+
+        // Never play a 30-second preview while showing a full track duration!
+        // Reject it immediately and switch to the full-length YouTube background player.
+        if (isShortPreview && !isOffline) {
+          const tId = trackTransitionIdRef.current;
+          markStreamUrlFailed(track.id, stream);
+          invalidateCachedResolvedStream(track);
+          el.pause();
+          setResolvedResult(null);
+          triggerFailureOrAutoSkip('unavailable', tId, ['preview']);
+          return;
+        }
+
+        const resolvedDur = Math.max(el.duration, el.currentTime || 0, 1);
         durationRef.current = resolvedDur;
         updatePlaybackProgress(el.currentTime, resolvedDur, track.id);
         latestHandlersRef.current.onTimeUpdate(el.currentTime, resolvedDur);
@@ -1304,18 +1418,26 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
 
       const track = currentTrackRef.current;
       const fullTrackDur =
-        typeof track.durationSeconds === 'number' && track.durationSeconds >= 45
+        typeof track.durationSeconds === 'number' && track.durationSeconds >= 50
           ? track.durationSeconds
           : 0;
-      const isPreview =
+      const isShortPreview =
         resolvedResultRef.current?.source === 'preview' ||
-        (el.duration > 0 && el.duration <= 35 && fullTrackDur >= 45);
+        (el.duration > 0 && el.duration <= 38 && fullTrackDur >= 50);
+      if (isShortPreview && !isOffline) {
+        const tId = trackTransitionIdRef.current;
+        markStreamUrlFailed(track.id, stream);
+        invalidateCachedResolvedStream(track);
+        el.pause();
+        setResolvedResult(null);
+        triggerFailureOrAutoSkip('unavailable', tId, ['preview']);
+        return;
+      }
+
       const dur = Math.max(
-        isPreview
-          ? fullTrackDur || el.duration || 240
-          : el.duration && Number.isFinite(el.duration)
-            ? el.duration
-            : durationRef.current || track.durationSeconds || 240,
+        el.duration && Number.isFinite(el.duration)
+          ? el.duration
+          : durationRef.current || track.durationSeconds || 240,
         el.currentTime || 0,
         1
       );
@@ -1351,10 +1473,33 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
       clearTimers();
       const stream = effectiveAudioStreamRef.current;
       if (!stream || stream.startsWith('data:audio/wav')) return;
+      // Ignore spurious ended events triggered right after an explicit seek tap
+      if (Date.now() - lastSeekTimestampRef.current < 900) return;
+
+      const track = currentTrackRef.current;
+      const fullTrackDur =
+        typeof track.durationSeconds === 'number' && track.durationSeconds >= 50
+          ? track.durationSeconds
+          : 0;
+      const tId = trackTransitionIdRef.current;
+      // If a stream abruptly ended around 30s on a full-length song, auto-heal to YouTube instead of skipping!
+      if (
+        !isOffline &&
+        el.currentTime <= 38 &&
+        fullTrackDur >= 50 &&
+        attemptedYtFallbackForTransitionRef.current !== tId
+      ) {
+        markStreamUrlFailed(track.id, stream);
+        invalidateCachedResolvedStream(track);
+        setResolvedResult(null);
+        triggerFailureOrAutoSkip('unavailable', tId, ['preview']);
+        return;
+      }
+
       audioEngine.recordEvent(
         'ended',
         `t=${el.currentTime.toFixed(1)}s`,
-        getCanonicalTrackKey(currentTrackRef.current)
+        getCanonicalTrackKey(track)
       );
       fireTrackEndedOnce();
     };
@@ -1394,10 +1539,12 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
   }, [
     boundAudioEl,
     nextTrack,
+    isOffline,
     clearTimers,
     syncMediaSessionPosition,
     scheduleAudioStallWatchdog,
     triggerNextTrackPreloadIfReady,
+    triggerFailureOrAutoSkip,
     fireTrackEndedOnce,
     attemptSilentHealAndRecover,
   ]);
@@ -1631,8 +1778,11 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
 
     const handleSeekToAction = (seekTime: number) => {
       if (typeof seekTime === 'number' && Number.isFinite(seekTime)) {
-        const clamped = Math.max(0, seekTime);
         const audio = audioRef.current;
+        const clamped =
+          audio && audio.duration && Number.isFinite(audio.duration) && audio.duration > 1
+            ? Math.max(0, Math.min(seekTime, audio.duration - 0.8))
+            : Math.max(0, seekTime);
         if (audio && audio.readyState >= 1) {
           audio.currentTime = clamped;
         }
