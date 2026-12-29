@@ -6,6 +6,8 @@ import {
   Play,
   RotateCcw,
   RotateCw,
+  SkipBack,
+  SkipForward,
 } from 'lucide-react';
 import { Track } from '../../data/tracks';
 import { SafeCoverImage } from '../SafeCoverImage';
@@ -61,6 +63,8 @@ export const FullBleedHeroArtwork: React.FC<FullBleedHeroArtworkProps> = memo(
     const prevKeyRef = useRef(trackKey);
     const [slideDir, setSlideDir] = useState<number>(0);
     const slideDirRef = useRef(0);
+    const [swipeHint, setSwipeHint] = useState<'next' | 'prev' | null>(null);
+    const swipeHintRef = useRef<'next' | 'prev' | null>(null);
 
     useEffect(() => {
       if (prevKeyRef.current !== trackKey) {
@@ -118,8 +122,10 @@ export const FullBleedHeroArtwork: React.FC<FullBleedHeroArtworkProps> = memo(
       el.style.transition = snap
         ? 'transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease'
         : 'none';
-      const opacity = Math.max(0.62, 1 - Math.abs(dx) / 280);
-      el.style.transform = `translate3d(${dx}px, 0, 0)`;
+      const opacity = Math.max(0.58, 1 - Math.abs(dx) / 260);
+      const tilt = Math.max(-5.5, Math.min(5.5, dx * 0.045));
+      const scale = Math.max(0.95, 1 - Math.abs(dx) / 1400);
+      el.style.transform = `translate3d(${dx}px, 0, 0) rotate(${tilt}deg) scale(${scale})`;
       el.style.opacity = String(opacity);
     }, []);
 
@@ -140,6 +146,10 @@ export const FullBleedHeroArtwork: React.FC<FullBleedHeroArtworkProps> = memo(
           gestureRef.current.axis = 'none';
           gestureRef.current.pointerId = null;
           dragXRef.current = 0;
+          if (swipeHintRef.current !== null) {
+            swipeHintRef.current = null;
+            setSwipeHint(null);
+          }
           if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
           rafRef.current = requestAnimationFrame(() => {
             rafRef.current = null;
@@ -190,7 +200,19 @@ export const FullBleedHeroArtwork: React.FC<FullBleedHeroArtworkProps> = memo(
           }
         }
         if (g.axis === 'x') {
-          dragXRef.current = Math.max(-130, Math.min(130, dx * 0.6));
+          dragXRef.current = Math.max(-130, Math.min(130, dx * 0.62));
+          const nextHint: 'next' | 'prev' | null =
+            queueLength > 1
+              ? dx < -36
+                ? 'next'
+                : dx > 36
+                  ? 'prev'
+                  : null
+              : null;
+          if (swipeHintRef.current !== nextHint) {
+            swipeHintRef.current = nextHint;
+            setSwipeHint(nextHint);
+          }
           if (rafRef.current === null) {
             rafRef.current = requestAnimationFrame(() => {
               rafRef.current = null;
@@ -199,7 +221,7 @@ export const FullBleedHeroArtwork: React.FC<FullBleedHeroArtworkProps> = memo(
           }
         }
       },
-      [applySlideTransform]
+      [applySlideTransform, queueLength]
     );
 
     const handlePointerEnd = useCallback(
@@ -300,9 +322,24 @@ export const FullBleedHeroArtwork: React.FC<FullBleedHeroArtworkProps> = memo(
             <ChevronDown className="w-5 h-5" />
           </button>
 
-          <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--text-secondary)] truncate select-none">
-            Now Playing
-          </span>
+          <button
+            type="button"
+            data-art-action="true"
+            onClick={(e) => {
+              e.stopPropagation();
+              onCollapse();
+            }}
+            aria-label="Drag down or tap to close player"
+            className="flex flex-col items-center gap-1.5 min-w-0 cursor-pointer py-0.5"
+          >
+            <span
+              aria-hidden="true"
+              className="w-9 h-1 rounded-full bg-[var(--text-secondary)]/35"
+            />
+            <span className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.12em] text-[var(--text-secondary)] truncate select-none">
+              Now Playing
+            </span>
+          </button>
 
           <button
             type="button"
@@ -417,6 +454,27 @@ export const FullBleedHeroArtwork: React.FC<FullBleedHeroArtworkProps> = memo(
                     <Pause className="w-6 h-6 fill-current" />
                   )}
                 </span>
+              </div>
+            )}
+            {/* Horizontal Swipe Next/Prev Hint Badge */}
+            {swipeHint && (
+              <div
+                aria-hidden="true"
+                className={`pointer-events-none absolute top-1/2 -translate-y-1/2 z-20 ${
+                  swipeHint === 'next' ? 'right-3' : 'left-3'
+                } h-10 px-3 rounded-full bg-black/62 border border-white/20 flex items-center gap-1.5 text-white text-xs font-semibold shadow-lg`}
+              >
+                {swipeHint === 'prev' ? (
+                  <>
+                    <SkipBack className="w-3.5 h-3.5 fill-current" />
+                    <span>Prev</span>
+                  </>
+                ) : (
+                  <>
+                    <span>Next</span>
+                    <SkipForward className="w-3.5 h-3.5 fill-current" />
+                  </>
+                )}
               </div>
             )}
           </div>

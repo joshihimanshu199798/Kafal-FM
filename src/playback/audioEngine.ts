@@ -2,6 +2,7 @@ import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor
 import { Track } from '../data/tracks';
 import {
   resolveTrackAudioStream,
+  supportsCorsAudioStream,
   type ResolvedAudioStreamResult,
 } from '../services/audioResolver';
 import { mediaSessionService } from '../services/mediaSessionService';
@@ -89,10 +90,27 @@ export interface KafalPlaybackPlugin {
 const KafalPlaybackNative = registerPlugin<KafalPlaybackPlugin>('KafalPlayback');
 
 const MAX_LOG_ENTRIES = 100;
-const PREFETCH_REMAINING_SECONDS = 20;
-const TRANSIENT_RETRY_DELAY_MS = 450;
+const PREFETCH_REMAINING_SECONDS = 25;
+const RETRY_BACKOFF_DELAYS_MS = [250, 700, 1500, 2800] as const;
 const SMART_BUFFERING_STORAGE_KEY = 'kafal_smart_buffering_v1';
-const RESOLVE_TIMEOUT_MS = 6000;
+const RESOLVE_TIMEOUT_MS = 7500;
+const MIN_BUFFER_AHEAD_HEALTHY_SEC = 0.75;
+
+function getBackoffDelayMs(attemptIndex: number): number {
+  const base =
+    RETRY_BACKOFF_DELAYS_MS[
+      Math.min(attemptIndex, RETRY_BACKOFF_DELAYS_MS.length - 1)
+    ];
+  const jitter = Math.round(base * (0.85 + Math.random() * 0.3));
+  return jitter;
+}
+
+function isBrowserOnline(): boolean {
+  if (typeof navigator === 'undefined' || typeof navigator.onLine !== 'boolean') {
+    return true;
+  }
+  return navigator.onLine;
+}
 
 function readSmartBufferingPreference(): boolean {
   try {
@@ -150,6 +168,11 @@ class KafalAudioEngine {
   private requestSeq = 0;
   private activeAbortController: AbortController | null = null;
   private retryCountBySeq = new Map<number, number>();
+  private corsDisabledForSeq = new Set<number>();
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  private pendingOnlineResume = false;
+  private pendingOnlineResumePos = 0;
+  private networkListenersBound = false;
   private prefetchedKeys = new Set<string>();
   private inMemoryPrefetched = new Map<string, ResolvedAudioStreamResult>();
 
@@ -179,6 +202,60 @@ class KafalAudioEngine {
   constructor() {
     this.ensureWebAudioElement();
     this.bindNativeListenersIfAvailable();
+    this.bindNetworkListeners();
+  }
+
+  private getBufferedAheadSeconds(el: HTMLAudioElement | null): number {
+    if (!el || !el.buffered || el.buffered.length === 0) return 0;
+    const cur = el.currentTime || 0;
+    for (let i = 0; i < el.buffered.length; i += 1) {
+      const start = el.buffered.start(i);
+      const end = el.buffered.end(i);
+      if (cur >= start - 0.1 && cur <= end) {
+        return Math.max(0, end - cur);
+      }
+    }
+    return 0;
+  }
+
+  private bindNetworkListeners(): void {
+    if (this.networkListenersBound || typeof window === 'undefined') return;
+    this.networkListenersBound = true;
+
+    window.addEventListener('offline', () => {
+      if (this.retryTimer) {
+        globalThis.clearTimeout(this.retryTimer);
+        this.retryTimer = null;
+      }
+      if (this.currentTrack && (this.status === 'playing' || this.status === 'loading')) {
+        this.pendingOnlineResume = true;
+        this.pendingOnlineResumePos = Math.max(0, this.currentTime);
+        this.recordEvent(
+          'network-offline',
+          `savedPos=${this.pendingOnlineResumePos.toFixed(1)}s`,
+          this.currentTrackKey
+        );
+      }
+    });
+
+    window.addEventListener('online', () => {
+      if (!this.pendingOnlineResume || !this.currentTrack) return;
+      const resumePos = this.pendingOnlineResumePos;
+      this.pendingOnlineResume = false;
+      this.pendingOnlineResumePos = 0;
+      const track = this.currentTrack;
+      const seq = this.requestSeq;
+      this.retryCountBySeq.set(seq, 0);
+      this.recordEvent(
+        'network-online-recover',
+        `resuming at t=${resumePos.toFixed(1)}s`,
+        this.currentTrackKey
+      );
+      this.status = 'loading';
+      this.errorMessage = null;
+      this.emit();
+      void this.resolveAndStart(seq, track, resumePos, true);
+    });
   }
 
   private buildSnapshot(): AudioEngineSnapshot {
@@ -335,6 +412,12 @@ class KafalAudioEngine {
       globalThis.clearTimeout(this.waitingBufferTimer);
       this.waitingBufferTimer = null;
     }
+    if (this.retryTimer) {
+      globalThis.clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
+    this.pendingOnlineResume = false;
+    this.pendingOnlineResumePos = 0;
     if (this.smoothPlayPrefetchTimer) {
       globalThis.clearTimeout(this.smoothPlayPrefetchTimer);
       this.smoothPlayPrefetchTimer = null;
@@ -381,34 +464,62 @@ class KafalAudioEngine {
     if (this.audioEl) return this.audioEl;
 
     const el = new Audio();
-    el.preload = this.smartBufferingEnabled ? 'auto' : 'metadata';
+    el.preload = 'auto';
     el.setAttribute('playsinline', '');
     el.setAttribute('webkit-playsinline', '');
-    el.crossOrigin = 'anonymous';
     el.volume = this.volume;
     el.playbackRate = this.playbackRate;
 
-    el.addEventListener('waiting', () => {
-      if (!this.smartBufferingEnabled || !this.currentTrack || this.status !== 'playing') {
-        return;
-      }
+    const scheduleStallRecovery = (reasonLabel: string) => {
+      if (!this.currentTrack || this.status !== 'playing') return;
       if (this.waitingBufferTimer) return;
       const cushionSeq = this.requestSeq;
       const cushionTrack = this.currentTrack;
       const cushionKey = getCanonicalTrackKey(cushionTrack);
-      this.recordEvent('buffer-cushion', 'waiting with smart buffering enabled', cushionKey);
+      const startTimeAtStall = this.audioEl?.currentTime ?? this.currentTime;
+      const bufferedAhead = this.getBufferedAheadSeconds(this.audioEl);
+      if (bufferedAhead >= MIN_BUFFER_AHEAD_HEALTHY_SEC * 2) {
+        return;
+      }
+      this.recordEvent(
+        'buffer-cushion',
+        `${reasonLabel} ahead=${bufferedAhead.toFixed(2)}s`,
+        cushionKey
+      );
+      const timeoutMs = this.smartBufferingEnabled ? 7000 : 9000;
       this.waitingBufferTimer = globalThis.setTimeout(() => {
         this.waitingBufferTimer = null;
         if (cushionSeq !== this.requestSeq || !this.audioEl) return;
-        if (this.audioEl.readyState < 3 && !this.audioEl.paused) {
+        const nowAhead = this.getBufferedAheadSeconds(this.audioEl);
+        const advanced = Math.abs(this.audioEl.currentTime - startTimeAtStall) >= 0.15;
+        if (
+          !advanced &&
+          !this.audioEl.paused &&
+          (this.audioEl.readyState < 3 || nowAhead < MIN_BUFFER_AHEAD_HEALTHY_SEC)
+        ) {
           this.handleTransientPlaybackFailure(
             cushionSeq,
             cushionTrack,
-            'Buffering stalled after smart cushion timeout',
+            `Buffering stalled (${reasonLabel}, ahead=${nowAhead.toFixed(2)}s)`,
             'BUFFER_STALL'
           );
         }
-      }, 9000);
+      }, timeoutMs);
+    };
+
+    el.addEventListener('waiting', () => {
+      scheduleStallRecovery('waiting');
+    });
+
+    el.addEventListener('stalled', () => {
+      scheduleStallRecovery('stalled');
+    });
+
+    el.addEventListener('canplay', () => {
+      if (this.waitingBufferTimer) {
+        globalThis.clearTimeout(this.waitingBufferTimer);
+        this.waitingBufferTimer = null;
+      }
     });
 
     el.addEventListener('playing', () => {
@@ -628,12 +739,13 @@ class KafalAudioEngine {
     this.smoothPlayPrefetchTimer = globalThis.setTimeout(() => {
       this.smoothPlayPrefetchTimer = null;
       if (seq !== this.requestSeq || this.status !== 'playing') return;
-      this.prefetchNextTrackNow('smooth-3s');
-    }, 3000);
+      this.prefetchNextTrackNow('smooth-1.2s');
+    }, 1200);
   }
 
-  public prefetchNextTrackNow(reason = 'manual'): void {
+  private prefetchTrackAtOffset(offset: number, reason: string): void {
     if (this.queue.length < 2 || !this.currentTrackKey) return;
+    if (offset >= this.queue.length) return;
 
     const idx = findTrackIndexByKey(
       this.queue,
@@ -641,30 +753,37 @@ class KafalAudioEngine {
       this.currentTrack?.id
     );
     if (idx < 0) return;
-    const nextTrack = this.queue[(idx + 1) % this.queue.length];
-    if (!nextTrack) return;
+    const targetTrack = this.queue[(idx + offset) % this.queue.length];
+    if (!targetTrack) return;
 
-    const nextKey = getCanonicalTrackKey(nextTrack);
-    if (!nextKey || this.prefetchedKeys.has(nextKey)) return;
-    this.prefetchedKeys.add(nextKey);
+    const targetKey = getCanonicalTrackKey(targetTrack);
+    if (!targetKey || targetKey === this.currentTrackKey || this.prefetchedKeys.has(targetKey)) return;
+    this.prefetchedKeys.add(targetKey);
 
-    this.recordEvent('prefetch', `next=${nextKey} (${reason})`, nextKey);
+    this.recordEvent('prefetch', `next+${offset}=${targetKey} (${reason})`, targetKey);
     // Warm square artwork & dominant ambient palette silently in background
-    void resolveTrackArtwork(nextTrack).catch(() => {});
-    void prefetchTrackAmbientPalette(nextTrack).catch(() => {});
-    void resolveTrackAudioStream(nextTrack, {
+    void resolveTrackArtwork(targetTrack).catch(() => {});
+    void prefetchTrackAmbientPalette(targetTrack).catch(() => {});
+    void resolveTrackAudioStream(targetTrack, {
       preferredQuality: this.preferredQuality,
       skipCache: false,
     })
       .then((res) => {
         if (res?.streamUrl) {
-          this.inMemoryPrefetched.set(nextKey, res);
-          this.recordEvent('prefetch-ok', `source=${res.source}`, nextKey);
+          this.inMemoryPrefetched.set(targetKey, res);
+          this.recordEvent('prefetch-ok', `source=${res.source}`, targetKey);
         }
       })
       .catch(() => {
-        this.prefetchedKeys.delete(nextKey);
+        this.prefetchedKeys.delete(targetKey);
       });
+  }
+
+  public prefetchNextTrackNow(reason = 'manual'): void {
+    this.prefetchTrackAtOffset(1, reason);
+    if (this.queue.length >= 3) {
+      this.prefetchTrackAtOffset(2, `${reason}-lookahead`);
+    }
   }
 
   private maybePrefetchNextTrack(cur: number, dur: number): void {
@@ -683,20 +802,70 @@ class KafalAudioEngine {
     if (seq !== this.requestSeq) return;
     const trackKey = getCanonicalTrackKey(track);
     const retries = this.retryCountBySeq.get(seq) || 0;
+    const savedPos = Math.max(0, this.currentTime);
 
-    if (retries < 1) {
+    // Avoid burning retries while offline — wait for browser `online` event to resume from exact position
+    if (!isBrowserOnline()) {
+      this.pendingOnlineResume = true;
+      this.pendingOnlineResumePos = savedPos;
+      this.status = 'error';
+      this.errorMessage = `Network disconnected. "${track.title}" will resume when you're back online.`;
+      this.recordEvent('offline-wait', `savedPos=${savedPos.toFixed(1)}s`, trackKey, {
+        code,
+        reason,
+      });
+      this.transportCallbacks.onPlayStateExternal?.(false);
+      this.emit();
+      return;
+    }
+
+    // Instant CORS-off retry if the active HTMLAudioElement failed with anonymous CORS enabled
+    if (
+      this.audioEl &&
+      this.audioEl.hasAttribute('crossorigin') &&
+      !this.corsDisabledForSeq.has(seq) &&
+      this.audioEl.src
+    ) {
+      this.corsDisabledForSeq.add(seq);
+      this.recordEvent('cors-fallback', 'retrying stream without crossOrigin', trackKey, { code, reason });
+      try {
+        const retryUrl = this.audioEl.src;
+        this.audioEl.removeAttribute('crossorigin');
+        this.audioEl.crossOrigin = null;
+        this.audioEl.src = retryUrl;
+        if (savedPos > 0) {
+          try {
+            this.audioEl.currentTime = savedPos;
+          } catch {
+            // ignore seek before metadata
+          }
+        }
+        this.audioEl.load();
+        void this.audioEl.play().catch(() => {});
+      } catch {
+        // Fall through to full fresh resolution on next error
+      }
+      return;
+    }
+
+    if (retries < RETRY_BACKOFF_DELAYS_MS.length - 1) {
+      const delayMs = getBackoffDelayMs(retries);
       this.retryCountBySeq.set(seq, retries + 1);
       this.recordEvent(
         'retry',
-        `attempt=1`,
+        `attempt=${retries + 1} delay=${delayMs}ms pos=${savedPos.toFixed(1)}s`,
         trackKey,
         { code, reason }
       );
       this.inMemoryPrefetched.delete(trackKey);
-      globalThis.setTimeout(() => {
+      if (this.retryTimer) {
+        globalThis.clearTimeout(this.retryTimer);
+      }
+      this.retryTimer = globalThis.setTimeout(() => {
+        this.retryTimer = null;
         if (seq !== this.requestSeq) return;
-        void this.resolveAndStart(seq, track, 0, true);
-      }, TRANSIENT_RETRY_DELAY_MS);
+        void this.resolveAndStart(seq, track, savedPos, true);
+      }, delayMs);
       return;
     }
 
@@ -863,6 +1032,15 @@ class KafalAudioEngine {
     }
 
     try {
+      const useCors =
+        !this.corsDisabledForSeq.has(seq) && supportsCorsAudioStream(resolved.streamUrl);
+      if (useCors) {
+        el.crossOrigin = 'anonymous';
+      } else {
+        el.removeAttribute('crossorigin');
+        el.crossOrigin = null;
+      }
+      el.preload = 'auto';
       el.src = resolved.streamUrl;
       el.playbackRate = this.playbackRate;
       el.volume = this.volume;

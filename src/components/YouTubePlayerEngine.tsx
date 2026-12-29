@@ -226,6 +226,7 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
     Map<string, ResolvedAudioStreamResult>
   >(new Map());
   const crossfadedTrackIdRef = useRef<string | null>(null);
+  const pendingAdoptedDeckElRef = useRef<HTMLAudioElement | null>(null);
   const hasTriggeredCrossfadeRef = useRef<boolean>(false);
   const hasEndedForSessionRef = useRef<boolean>(false);
   const trackLoadedAtRef = useRef<number>(Date.now());
@@ -249,6 +250,10 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
   const lastHiddenAtRef = useRef<number>(0);
   const healAttemptsUsedRef = useRef<number>(0);
   const isHealingRef = useRef<boolean>(false);
+  const interruptedByNetworkRef = useRef<{
+    trackId: string;
+    resumePosSec: number;
+  } | null>(null);
   const ytPrewarmPromiseRef = useRef<{
     transitionId: number;
     promise: Promise<YouTubeFallbackResult | null>;
@@ -336,6 +341,30 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
       void loadYouTubeIframeApi().catch(() => {});
     }
   }, [isOffline]);
+
+  // Graceful network recovery: automatically resume from exact saved position when back online
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleOnline = () => {
+      const pending = interruptedByNetworkRef.current;
+      if (!pending || pending.trackId !== currentTrackRef.current.id) return;
+      interruptedByNetworkRef.current = null;
+      pendingAudioSeekRef.current = pending.resumePosSec;
+      healAttemptsUsedRef.current = 0;
+      setStreamError(false);
+      showStatusNotice('Back online — resuming playback');
+      audioEngine.recordEvent(
+        'network-online-recover',
+        `resumePos=${pending.resumePosSec.toFixed(1)}s`,
+        getCanonicalTrackKey(currentTrackRef.current)
+      );
+      setRetryNonce((n) => n + 1);
+    };
+    window.addEventListener('online', handleOnline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+    };
+  }, []);
 
   const showStatusNotice = useCallback((msg: string) => {
     setFallbackStatusNotice(msg);
@@ -546,25 +575,58 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
       if (transitionId !== trackTransitionIdRef.current) return;
       if (isHealingRef.current) return;
 
-      if (
-        healAttemptsUsedRef.current >= 1 ||
-        failedUrl.startsWith('blob:') ||
-        failedUrl.startsWith('data:audio/wav') ||
-        isOffline
-      ) {
-        triggerFailureOrAutoSkip(
-          reason,
-          transitionId,
-          isOffline ? ['offline'] : ['html5_audio']
+      const resumePos = Math.max(0, currentTimeRef.current || 0);
+      const browserOffline =
+        isOffline ||
+        (typeof navigator !== 'undefined' &&
+          typeof navigator.onLine === 'boolean' &&
+          !navigator.onLine);
+
+      if (browserOffline) {
+        interruptedByNetworkRef.current = {
+          trackId: currentTrackRef.current.id,
+          resumePosSec: resumePos,
+        };
+        audioEngine.recordEvent(
+          'offline-wait',
+          `savedPos=${resumePos.toFixed(1)}s`,
+          getCanonicalTrackKey(currentTrackRef.current)
         );
+        showStatusNotice('Connection lost — will resume when back online');
+        latestHandlersRef.current.onSetPlaying?.(false);
+        return;
+      }
+
+      if (
+        healAttemptsUsedRef.current >= 2 ||
+        failedUrl.startsWith('blob:') ||
+        failedUrl.startsWith('data:audio/wav')
+      ) {
+        triggerFailureOrAutoSkip(reason, transitionId, ['html5_audio']);
         return;
       }
 
       isHealingRef.current = true;
-      healAttemptsUsedRef.current += 1;
+      const attemptNum = healAttemptsUsedRef.current + 1;
+      healAttemptsUsedRef.current = attemptNum;
       const trackKey = getCanonicalTrackKey(currentTrackRef.current);
-      audioEngine.recordEvent('retry', `reason=${reason} attempt=1`, trackKey);
+      const backoffMs = attemptNum === 1 ? 350 : 1000;
+      audioEngine.recordEvent(
+        'retry',
+        `reason=${reason} attempt=${attemptNum} delay=${backoffMs}ms pos=${resumePos.toFixed(1)}s`,
+        trackKey
+      );
       markStreamUrlFailed(currentTrackRef.current.id, failedUrl);
+
+      if (attemptNum > 1) {
+        await new Promise<void>((resolve) => {
+          window.setTimeout(resolve, backoffMs);
+        });
+        if (transitionId !== trackTransitionIdRef.current) {
+          isHealingRef.current = false;
+          return;
+        }
+      }
 
       try {
         const healed = await healBrokenTrackStream(
@@ -579,9 +641,13 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
         if (transitionId !== trackTransitionIdRef.current) return;
 
         if (healed?.streamUrl && healed.streamUrl !== failedUrl) {
+          // Preserve exact listening position when recovering mid-track
+          if (resumePos > 1) {
+            pendingAudioSeekRef.current = resumePos;
+          }
           audioEngine.recordEvent(
             'retry-ok',
-            `source=${healed.source} quality=${healed.quality || 'auto'}`,
+            `source=${healed.source} quality=${healed.quality || 'auto'} resume=${resumePos.toFixed(1)}s`,
             trackKey
           );
           setStreamError(false);
@@ -589,7 +655,7 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
           return;
         }
       } catch {
-        // Fall through to skip/toast
+        // Fall through to fallback / retry notice
       } finally {
         isHealingRef.current = false;
       }
@@ -598,7 +664,7 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
         triggerFailureOrAutoSkip(reason, transitionId, ['html5_audio', 'alternates']);
       }
     },
-    [audioQuality, isOffline, triggerFailureOrAutoSkip]
+    [audioQuality, isOffline, triggerFailureOrAutoSkip, showStatusNotice]
   );
 
   const scheduleAudioStallWatchdog = useCallback(
@@ -654,12 +720,20 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
 
       const preloadedMeta = preloadedResultMapRef.current.get(currentTrack.id) || null;
       preloadedResultMapRef.current.delete(currentTrack.id);
-      const adoptedEl = sharedAudioDspEngine.getActiveAudioElement();
-      if (adoptedEl && preloadedMeta?.streamUrl) {
-        loadedStreamUrlRef.current = preloadedMeta.streamUrl;
+      const adoptedEl =
+        pendingAdoptedDeckElRef.current ||
+        sharedAudioDspEngine.getIncomingDeckAudioElement() ||
+        sharedAudioDspEngine.getActiveAudioElement();
+      pendingAdoptedDeckElRef.current = null;
+      if (adoptedEl) {
+        if (preloadedMeta?.streamUrl) {
+          loadedStreamUrlRef.current = preloadedMeta.streamUrl;
+          setResolvedResult(preloadedMeta);
+        } else if (adoptedEl.currentSrc || adoptedEl.src) {
+          loadedStreamUrlRef.current = adoptedEl.currentSrc || adoptedEl.src;
+        }
         audioRef.current = adoptedEl;
         setBoundAudioEl(adoptedEl);
-        setResolvedResult(preloadedMeta);
         setIsResolvingStream(false);
         setStreamError(false);
         updatePlaybackProgress(
@@ -672,6 +746,7 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
     }
 
     stopAllDecksCleanly();
+    pendingAdoptedDeckElRef.current = null;
     hasEndedForSessionRef.current = false;
     hasTriggeredCrossfadeRef.current = false;
     crossfadedTrackIdRef.current = null;
@@ -1202,16 +1277,16 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
       const crossfadeSec = dspSettingsRef.current.crossfadeSeconds || 0;
       const remaining = Math.max(0, totalDur - elapsed);
       const shouldStartMetaPrefetch =
-        elapsed >= 2 ||
-        remaining <= 20 ||
-        elapsed / totalDur >= 0.78 ||
-        (crossfadeSec > 0 && remaining <= Math.max(12, crossfadeSec + 6));
+        elapsed >= 1.2 ||
+        remaining <= 28 ||
+        elapsed / totalDur >= 0.65 ||
+        (crossfadeSec > 0 && remaining <= Math.max(20, crossfadeSec + 10));
       if (!shouldStartMetaPrefetch) return;
 
+      // Always warm the standby deck ahead of time for both crossfade AND gapless transitions
       const shouldWarmStandbyDeck =
-        crossfadeSec > 0 &&
-        (remaining <= Math.max(12, crossfadeSec + 6) ||
-          elapsed / totalDur >= 0.78);
+        remaining <= Math.max(20, crossfadeSec + 10) ||
+        elapsed / totalDur >= 0.65;
 
       const nextTrackKey = getCanonicalTrackKey(nextTrack);
       const targetNextId = nextTrack.id;
@@ -1295,9 +1370,13 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
     const el = boundAudioEl;
     if (!el) return;
 
+    const isManagedElement = (target: HTMLAudioElement) =>
+      target === sharedAudioDspEngine.getActiveAudioElement() ||
+      target === sharedAudioDspEngine.getIncomingDeckAudioElement();
+
     const handleLoadedMetadata = () => {
       if (isTearingDownRef.current) return;
-      if (sharedAudioDspEngine.getActiveAudioElement() !== el) return;
+      if (!isManagedElement(el)) return;
       const stream = effectiveAudioStreamRef.current;
       if (!stream) return;
 
@@ -1378,7 +1457,7 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
         return;
       }
       // Ignore pause triggered on outgoing deck during active crossfade
-      if (sharedAudioDspEngine.getActiveAudioElement() !== el) return;
+      if (!isManagedElement(el)) return;
 
       if (
         !el.ended &&
@@ -1405,7 +1484,7 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
 
     const handleTimeUpdate = () => {
       if (isTearingDownRef.current) return;
-      if (sharedAudioDspEngine.getActiveAudioElement() !== el) return;
+      if (!isManagedElement(el)) return;
       const stream = effectiveAudioStreamRef.current;
       if (!stream || stream.startsWith('data:audio/wav')) return;
       if (Date.now() - lastSeekTimestampRef.current < 250) return;
@@ -1448,14 +1527,17 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
       syncMediaSessionPosition(el.currentTime, dur);
       triggerNextTrackPreloadIfReady(el.currentTime, dur);
 
-      // Dual-deck Crossfade Handoff when remaining time <= crossfadeSeconds
+      // Seamless Dual-Deck Handoff:
+      // - Uses user's configured crossfadeSeconds when > 0
+      // - Uses a crisp 0.35s gapless micro-crossfade when crossfadeSeconds === 0
       const cfSec = dspSettingsRef.current.crossfadeSeconds || 0;
+      const effectiveFadeSec = cfSec > 0 ? cfSec : 0.35;
+      const triggerWindowSec = cfSec > 0 ? cfSec : 0.45;
       const remainingSec = dur - el.currentTime;
       if (
-        cfSec > 0 &&
-        dur >= 18 &&
-        remainingSec > 0.25 &&
-        remainingSec <= cfSec &&
+        dur >= 12 &&
+        remainingSec > 0.08 &&
+        remainingSec <= triggerWindowSec &&
         !hasTriggeredCrossfadeRef.current &&
         !hasEndedForSessionRef.current &&
         nextTrack &&
@@ -1464,8 +1546,15 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
       ) {
         hasTriggeredCrossfadeRef.current = true;
         crossfadedTrackIdRef.current = nextTrack.id;
-        sharedAudioDspEngine.startCrossfadeToStandby(cfSec);
-        fireTrackEndedOnce();
+        pendingAdoptedDeckElRef.current = sharedAudioDspEngine.startCrossfadeToStandby(
+          effectiveFadeSec
+        );
+        if (pendingAdoptedDeckElRef.current) {
+          fireTrackEndedOnce();
+        } else {
+          crossfadedTrackIdRef.current = null;
+          hasTriggeredCrossfadeRef.current = false;
+        }
       }
     };
 
@@ -1494,6 +1583,21 @@ export const YouTubePlayerEngine: React.FC<YouTubePlayerEngineProps> = ({
         setResolvedResult(null);
         triggerFailureOrAutoSkip('unavailable', tId, ['preview']);
         return;
+      }
+
+      // Fallback gapless adopt if timeupdate skipped past the micro-fade window
+      if (
+        !hasTriggeredCrossfadeRef.current &&
+        nextTrack &&
+        nextTrack.id !== track.id &&
+        preloadedDeckReadyTrackIdRef.current === nextTrack.id
+      ) {
+        const adopted = sharedAudioDspEngine.startCrossfadeToStandby(0.15);
+        if (adopted) {
+          hasTriggeredCrossfadeRef.current = true;
+          crossfadedTrackIdRef.current = nextTrack.id;
+          pendingAdoptedDeckElRef.current = adopted;
+        }
       }
 
       audioEngine.recordEvent(

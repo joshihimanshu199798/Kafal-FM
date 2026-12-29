@@ -69,6 +69,8 @@ export interface HeroThreeStatePlayerProps {
   volume: number;
   isMuted: boolean;
   sleepTimerMode: SleepTimerMode;
+  sleepTimeRemainingSec?: number | null;
+  isSleepFadingOut?: boolean;
   playbackRate: number;
   eqPreset: EqualizerPreset;
   isDark: boolean;
@@ -107,9 +109,14 @@ const EQ_CYCLE: Array<{ preset: EqualizerPreset; label: string }> = [
   { preset: 'Acoustic', label: 'Studio' },
 ];
 
-function getSleepLabel(mode: SleepTimerMode): string {
+function getSleepLabel(mode: SleepTimerMode, remainingSec?: number | null): string {
   if (mode === 'off') return 'Off';
   if (mode === 'end-of-song') return 'End of track';
+  if (typeof remainingSec === 'number' && Number.isFinite(remainingSec) && remainingSec > 0) {
+    const mins = Math.floor(remainingSec / 60);
+    const secs = Math.floor(remainingSec % 60);
+    return `${mins}:${secs < 10 ? '0' : ''}${secs}`;
+  }
   return `${mode}m`;
 }
 
@@ -168,6 +175,30 @@ const CollapsedProgressHairline: React.FC<{
   );
 });
 CollapsedProgressHairline.displayName = 'CollapsedProgressHairline';
+
+const MiniPlayerTimeReadout: React.FC<{
+  trackId: string;
+  trackDurationSeconds?: number;
+}> = memo(({ trackId, trackDurationSeconds }) => {
+  const progress = usePlaybackProgress(true);
+  const isCurrent = !progress.trackId || progress.trackId === trackId;
+  const fullDur =
+    typeof trackDurationSeconds === 'number' && trackDurationSeconds >= 45
+      ? trackDurationSeconds
+      : 0;
+  const rawDur = isCurrent ? progress.duration : fullDur || 0;
+  const dur = rawDur > 0 && !(rawDur <= 35 && fullDur >= 45) ? rawDur : fullDur;
+  const cur = isCurrent ? Math.max(0, progress.currentTime) : 0;
+  const rem = dur > 0 ? Math.max(0, dur - cur) : 0;
+
+  return (
+    <span className="font-mono text-[10px] font-medium tabular-nums text-[var(--text-secondary)] shrink-0 whitespace-nowrap select-none">
+      {formatClock(cur)}
+      {dur > 0 ? ` / -${formatClock(rem)}` : ''}
+    </span>
+  );
+});
+MiniPlayerTimeReadout.displayName = 'MiniPlayerTimeReadout';
 
 const IsolatedSeekSlider: React.FC<{
   trackId: string;
@@ -372,6 +403,57 @@ const FullScreenLyricsOverlay: React.FC<{
     const [showMeaning, setShowMeaning] = useState(true);
     const [fontScaleIdx, setFontScaleIdx] = useState(1);
     const [isUserScrolling, setIsUserScrolling] = useState(false);
+    const [showSyncSlider, setShowSyncSlider] = useState(false);
+
+    const lyricsOffsetKey = useMemo(() => getCanonicalTrackKey(track), [track]);
+    const [lyricsOffsetSec, setLyricsOffsetSec] = useState<number>(() => {
+      try {
+        const raw = localStorage.getItem('kafal_lyrics_offset_v1');
+        if (!raw) return 0;
+        const map = JSON.parse(raw) as Record<string, number>;
+        const val = map[getCanonicalTrackKey(track)];
+        return typeof val === 'number' && Number.isFinite(val)
+          ? Math.max(-5, Math.min(5, val))
+          : 0;
+      } catch {
+        return 0;
+      }
+    });
+
+    const updateLyricsOffset = useCallback(
+      (nextVal: number) => {
+        const clamped = Math.round(Math.max(-5, Math.min(5, nextVal)) * 4) / 4;
+        setLyricsOffsetSec(clamped);
+        try {
+          const raw = localStorage.getItem('kafal_lyrics_offset_v1');
+          const map = raw ? (JSON.parse(raw) as Record<string, number>) : {};
+          if (clamped === 0) {
+            delete map[lyricsOffsetKey];
+          } else {
+            map[lyricsOffsetKey] = clamped;
+          }
+          localStorage.setItem('kafal_lyrics_offset_v1', JSON.stringify(map));
+        } catch {
+          // ignore storage errors
+        }
+      },
+      [lyricsOffsetKey]
+    );
+
+    useEffect(() => {
+      try {
+        const raw = localStorage.getItem('kafal_lyrics_offset_v1');
+        const map = raw ? (JSON.parse(raw) as Record<string, number>) : {};
+        const val = map[lyricsOffsetKey];
+        setLyricsOffsetSec(
+          typeof val === 'number' && Number.isFinite(val)
+            ? Math.max(-5, Math.min(5, val))
+            : 0
+        );
+      } catch {
+        setLyricsOffsetSec(0);
+      }
+    }, [lyricsOffsetKey]);
 
     const scrollBoxRef = useRef<HTMLDivElement | null>(null);
     const activeLineRef = useRef<HTMLButtonElement | null>(null);
@@ -451,8 +533,9 @@ const FullScreenLyricsOverlay: React.FC<{
     const hasDevanagariToggle = detectedScript === 'gurmukhi';
     const hasGurmukhiToggle = detectedScript === 'devanagari';
     const hasMeaningOption = Boolean(payload?.meaningLines && payload.meaningLines.length > 0);
+    const hasSyncedLines = Boolean(payload && payload.syncedLines.length > 0);
     const hasScriptToolbar =
-      hasRomanOption || hasDevanagariToggle || hasGurmukhiToggle || hasMeaningOption;
+      hasRomanOption || hasDevanagariToggle || hasGurmukhiToggle || hasMeaningOption || hasSyncedLines;
 
     const formatDisplayLine = useCallback(
       (rawLine: string, idx: number): { primary: string; secondary?: string; isIndic: boolean } => {
@@ -500,8 +583,8 @@ const FullScreenLyricsOverlay: React.FC<{
 
     const activeIdx = useMemo(() => {
       if (!payload || payload.syncedLines.length === 0) return -1;
-      return findActiveSyncedLineIndex(payload.syncedLines, currentTime);
-    }, [currentTime, payload]);
+      return findActiveSyncedLineIndex(payload.syncedLines, currentTime + lyricsOffsetSec);
+    }, [currentTime, lyricsOffsetSec, payload]);
 
     const scrollToActive = useCallback((behavior: ScrollBehavior = 'smooth') => {
       if (activeLineRef.current) {
@@ -553,11 +636,11 @@ const FullScreenLyricsOverlay: React.FC<{
         }}
         className="fixed inset-0 z-[95] flex flex-col overflow-hidden pointer-events-auto"
       >
-        {/* Ambient Song-Color Wash */}
+        {/* Subtle Artwork Tint Wash (inside lyrics view only) */}
         <div
           aria-hidden="true"
           style={{
-            background: `radial-gradient(120% 60% at 50% 0%, rgba(${accentGlowRgb}, ${isDark ? 0.28 : 0.16}) 0%, transparent 72%)`,
+            background: `radial-gradient(115% 55% at 50% 0%, rgba(${accentGlowRgb}, ${isDark ? 0.22 : 0.12}) 0%, transparent 72%)`,
           }}
           className="pointer-events-none absolute inset-0"
         />
@@ -710,6 +793,77 @@ const FullScreenLyricsOverlay: React.FC<{
                   Meaning
                 </button>
               )}
+              {hasSyncedLines && (
+                <button
+                  type="button"
+                  onClick={() => setShowSyncSlider((v) => !v)}
+                  style={
+                    showSyncSlider || lyricsOffsetSec !== 0
+                      ? { borderColor: accentColor, color: 'var(--accent-text)' }
+                      : undefined
+                  }
+                  className="h-7 px-3 rounded-full text-[11.5px] font-bold whitespace-nowrap cursor-pointer bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[var(--text-secondary)] shrink-0 font-mono tabular-nums"
+                >
+                  {lyricsOffsetSec === 0
+                    ? 'Sync'
+                    : `Sync ${lyricsOffsetSec > 0 ? '+' : ''}${lyricsOffsetSec.toFixed(2)}s`}
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Per-Track Lyrics Timing Offset Slider */}
+          {showSyncSlider && hasSyncedLines && (
+            <div className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] px-3 py-2.5 space-y-2">
+              <div className="flex items-center justify-between gap-2 text-[11px]">
+                <span className="font-semibold text-[var(--text-primary)]">
+                  Lyrics Timing Offset
+                </span>
+                <div className="flex items-center gap-2">
+                  <span className="font-mono font-bold tabular-nums text-[var(--accent-text)]">
+                    {lyricsOffsetSec > 0 ? '+' : ''}
+                    {lyricsOffsetSec.toFixed(2)}s
+                  </span>
+                  {lyricsOffsetSec !== 0 && (
+                    <button
+                      type="button"
+                      onClick={() => updateLyricsOffset(0)}
+                      className="text-[11px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] underline cursor-pointer"
+                    >
+                      Reset
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => updateLyricsOffset(lyricsOffsetSec - 0.5)}
+                  className="h-7 px-2 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] font-mono text-[11px] font-bold text-[var(--text-primary)] cursor-pointer active:scale-95 shrink-0"
+                >
+                  -0.5s
+                </button>
+                <input
+                  type="range"
+                  min={-5}
+                  max={5}
+                  step={0.25}
+                  value={lyricsOffsetSec}
+                  onChange={(e) => updateLyricsOffset(Number(e.target.value))}
+                  aria-label="Adjust synced lyrics timing offset in seconds"
+                  className="flex-1 accent-[var(--accent)] cursor-pointer"
+                />
+                <button
+                  type="button"
+                  onClick={() => updateLyricsOffset(lyricsOffsetSec + 0.5)}
+                  className="h-7 px-2 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] font-mono text-[11px] font-bold text-[var(--text-primary)] cursor-pointer active:scale-95 shrink-0"
+                >
+                  +0.5s
+                </button>
+              </div>
+              <p className="text-[10.5px] text-[var(--text-secondary)]">
+                Move right if lyrics feel late, left if they appear too early. Saved per song.
+              </p>
             </div>
           )}
         </header>
@@ -741,7 +895,7 @@ const FullScreenLyricsOverlay: React.FC<{
                     type="button"
                     onClick={() => {
                       setIsUserScrolling(false);
-                      onSeek(line.timeSec);
+                      onSeek(Math.max(0, line.timeSec - lyricsOffsetSec));
                     }}
                     style={isActive ? { color: accentColor } : undefined}
                     className={`w-full text-left transition-all duration-150 cursor-pointer space-y-1 ${
@@ -939,6 +1093,8 @@ export const HeroThreeStatePlayer: React.FC<HeroThreeStatePlayerProps> = memo(
     isShuffle,
     repeatMode,
     sleepTimerMode,
+    sleepTimeRemainingSec = null,
+    isSleepFadingOut = false,
     playbackRate,
     eqPreset,
     isDark,
@@ -1098,7 +1254,7 @@ export const HeroThreeStatePlayer: React.FC<HeroThreeStatePlayerProps> = memo(
 
     const dynamicTheme = useDynamicTrackTheme(displayTrack, isDark);
     const accentColor = 'var(--accent)';
-    const accentGlowRgb = dynamicTheme.glowPrimaryRgb || '16, 185, 129';
+    const accentGlowRgb = dynamicTheme.glowPrimaryRgb || '100, 116, 139';
 
     const safeCall = useCallback((label: string, fn: () => unknown) => {
       const seq = ++requestSeqRef.current;
@@ -1396,6 +1552,17 @@ export const HeroThreeStatePlayer: React.FC<HeroThreeStatePlayerProps> = memo(
     const peekDragOffsetRef = useRef(0);
     const peekDragStartYRef = useRef<number | null>(null);
 
+    const expandedSheetRef = useRef<HTMLElement | null>(null);
+    const expandedRafRef = useRef<number | null>(null);
+    const expandedDragOffsetRef = useRef(0);
+    const expandedGestureRef = useRef<{
+      active: boolean;
+      startX: number;
+      startY: number;
+      startAt: number;
+      axis: 'none' | 'y' | 'ignore';
+    }>({ active: false, startX: 0, startY: 0, startAt: 0, axis: 'none' });
+
     const applyPeekOffset = useCallback((dy: number, snap: boolean) => {
       if (!peekSheetRef.current) return;
       peekSheetRef.current.style.transition = snap
@@ -1404,10 +1571,105 @@ export const HeroThreeStatePlayer: React.FC<HeroThreeStatePlayerProps> = memo(
       peekSheetRef.current.style.transform = `translate3d(0, ${dy}px, 0)`;
     }, []);
 
+    const applyExpandedOffset = useCallback((dy: number, snap: boolean) => {
+      const el = expandedSheetRef.current;
+      if (!el) return;
+      el.style.transition = snap
+        ? 'transform 260ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease'
+        : 'none';
+      el.style.transform = `translate3d(0, ${Math.max(0, dy)}px, 0)`;
+      el.style.opacity = String(Math.max(0.72, 1 - Math.max(0, dy) / 560));
+    }, []);
+
+    const handleExpandedTouchStart = useCallback((e: React.TouchEvent<HTMLElement>) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('button, input, select, [role="slider"]')) return;
+      const touch = e.touches[0];
+      if (!touch) return;
+      const scroller = scrollContainerRef.current;
+      if (scroller && scroller.scrollTop > 2) return;
+      expandedGestureRef.current = {
+        active: true,
+        startX: touch.clientX,
+        startY: touch.clientY,
+        startAt: Date.now(),
+        axis: 'none',
+      };
+      expandedDragOffsetRef.current = 0;
+    }, []);
+
+    const handleExpandedTouchMove = useCallback(
+      (e: React.TouchEvent<HTMLElement>) => {
+        const g = expandedGestureRef.current;
+        if (!g.active || g.axis === 'ignore') return;
+        const touch = e.touches[0];
+        if (!touch) return;
+        const scroller = scrollContainerRef.current;
+        if (scroller && scroller.scrollTop > 2) {
+          g.axis = 'ignore';
+          expandedDragOffsetRef.current = 0;
+          applyExpandedOffset(0, true);
+          return;
+        }
+        const dx = touch.clientX - g.startX;
+        const dy = touch.clientY - g.startY;
+        if (g.axis === 'none') {
+          if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy)) {
+            g.axis = 'ignore';
+            return;
+          }
+          if (dy < -8) {
+            g.axis = 'ignore';
+            return;
+          }
+          if (dy > 14 && dy > Math.abs(dx) * 1.25) {
+            g.axis = 'y';
+          }
+        }
+        if (g.axis === 'y' && dy > 0) {
+          expandedDragOffsetRef.current = Math.min(260, dy * 0.85);
+          if (expandedRafRef.current === null) {
+            expandedRafRef.current = requestAnimationFrame(() => {
+              expandedRafRef.current = null;
+              applyExpandedOffset(expandedDragOffsetRef.current, false);
+            });
+          }
+        }
+      },
+      [applyExpandedOffset]
+    );
+
+    const handleExpandedTouchEnd = useCallback(
+      (e: React.TouchEvent<HTMLElement>) => {
+        const g = expandedGestureRef.current;
+        if (!g.active) return;
+        const touch = e.changedTouches[0];
+        const dy = touch ? touch.clientY - g.startY : expandedDragOffsetRef.current;
+        const elapsed = Math.max(1, Date.now() - g.startAt);
+        const velocity = dy / elapsed;
+        const shouldClose = g.axis === 'y' && (dy > 96 || (dy > 52 && velocity > 0.45));
+        g.active = false;
+        g.axis = 'none';
+        expandedDragOffsetRef.current = 0;
+        if (expandedRafRef.current !== null) {
+          cancelAnimationFrame(expandedRafRef.current);
+          expandedRafRef.current = null;
+        }
+        if (shouldClose) {
+          applyExpandedOffset(0, false);
+          goToState('collapsed');
+        } else {
+          applyExpandedOffset(0, true);
+        }
+      },
+      [applyExpandedOffset, goToState]
+    );
+
     useEffect(() => {
       return () => {
         if (capRafRef.current !== null) cancelAnimationFrame(capRafRef.current);
         if (peekRafRef.current !== null) cancelAnimationFrame(peekRafRef.current);
+        if (expandedRafRef.current !== null) cancelAnimationFrame(expandedRafRef.current);
       };
     }, []);
 
@@ -1505,9 +1767,16 @@ export const HeroThreeStatePlayer: React.FC<HeroThreeStatePlayerProps> = memo(
                     <p className="font-display text-[13.5px] font-bold tracking-[-0.015em] text-[var(--text-primary)] truncate leading-tight">
                       {displayTitle}
                     </p>
-                    <p className="text-[11px] text-[var(--text-secondary)] truncate leading-tight mt-0.5">
-                      {displayArtist}
-                    </p>
+                    <div className="flex items-center gap-1.5 min-w-0 mt-0.5">
+                      <p className="text-[11px] text-[var(--text-secondary)] truncate leading-tight">
+                        {displayArtist}
+                      </p>
+                      <span className="text-[10px] text-[var(--text-secondary)]/40 shrink-0" aria-hidden="true">·</span>
+                      <MiniPlayerTimeReadout
+                        trackId={displayTrack.id}
+                        trackDurationSeconds={displayTrack.durationSeconds}
+                      />
+                    </div>
                   </div>
                 </button>
 
@@ -1726,10 +1995,20 @@ export const HeroThreeStatePlayer: React.FC<HeroThreeStatePlayerProps> = memo(
                 {playerState === 'expanded' && (
                   <motion.aside
                     key="hero-state-expanded"
+                    ref={expandedSheetRef}
                     data-testid="hero-expanded-player"
                     role="dialog"
                     aria-modal="true"
                     aria-label={`Now playing: ${displayTitle}`}
+                    onTouchStart={handleExpandedTouchStart}
+                    onTouchMove={handleExpandedTouchMove}
+                    onTouchEnd={handleExpandedTouchEnd}
+                    onTouchCancel={() => {
+                      expandedGestureRef.current.active = false;
+                      expandedGestureRef.current.axis = 'none';
+                      expandedDragOffsetRef.current = 0;
+                      applyExpandedOffset(0, true);
+                    }}
                     initial={{ y: '100%' }}
                     animate={{ y: 0 }}
                     exit={{ y: '100%' }}
@@ -1742,11 +2021,11 @@ export const HeroThreeStatePlayer: React.FC<HeroThreeStatePlayerProps> = memo(
                     }}
                     className="fixed inset-0 z-[80] overflow-hidden pointer-events-auto will-change-transform"
                   >
-                    {/* Subtle Ambient Song-Color Wash */}
+                    {/* Subtle Artwork Tint Wash (inside expanded player only) */}
                     <div
                       aria-hidden="true"
                       style={{
-                        background: `radial-gradient(120% 60% at 50% 0%, rgba(${accentGlowRgb}, ${isDark ? 0.24 : 0.14}) 0%, transparent 72%)`,
+                        background: `radial-gradient(115% 55% at 50% 0%, rgba(${accentGlowRgb}, ${isDark ? 0.22 : 0.12}) 0%, transparent 70%)`,
                       }}
                       className="pointer-events-none absolute inset-0 z-0"
                     />
@@ -1911,13 +2190,21 @@ export const HeroThreeStatePlayer: React.FC<HeroThreeStatePlayerProps> = memo(
                           <button
                             type="button"
                             onClick={handleCycleSleep}
-                            className="h-12 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] flex items-center justify-center gap-1.5 text-xs font-semibold text-[var(--text-primary)] cursor-pointer active:scale-95"
+                            className={`h-12 rounded-2xl bg-[var(--bg-surface)] border flex items-center justify-center gap-1.5 text-xs font-semibold text-[var(--text-primary)] cursor-pointer active:scale-95 ${
+                              isSleepFadingOut
+                                ? 'border-[var(--accent)] animate-pulse'
+                                : sleepTimerMode !== 'off'
+                                  ? 'border-[var(--accent)]/45'
+                                  : 'border-[var(--border-hairline)]'
+                            }`}
                           >
                             <Moon
-                              className="w-3.5 h-3.5"
+                              className="w-3.5 h-3.5 shrink-0"
                               style={{ color: sleepTimerMode !== 'off' ? accentColor : 'var(--text-secondary)' }}
                             />
-                            <span>{getSleepLabel(sleepTimerMode)}</span>
+                            <span className="font-mono tabular-nums">
+                              {getSleepLabel(sleepTimerMode, sleepTimeRemainingSec)}
+                            </span>
                           </button>
                           <button
                             type="button"
@@ -2096,7 +2383,8 @@ export const HeroThreeStatePlayer: React.FC<HeroThreeStatePlayerProps> = memo(
                             style={{ color: sleepTimerMode !== 'off' ? accentColor : 'var(--text-secondary)' }}
                           />
                           <span className="text-[11px] font-semibold text-[var(--text-primary)]">
-                            {getSleepLabel(sleepTimerMode)}
+                            {getSleepLabel(sleepTimerMode, sleepTimeRemainingSec)}
+                            {isSleepFadingOut ? ' · fading' : ''}
                           </span>
                         </button>
 

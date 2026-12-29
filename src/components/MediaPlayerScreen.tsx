@@ -203,6 +203,9 @@ export const MediaPlayerScreen: React.FC<MediaPlayerScreenProps> = ({
   const [pinnedFolders, setPinnedFolders] = useState<string[]>(() =>
     readPinnedVideoFolders()
   );
+  const [streamingSort, setStreamingSort] = useState<'recent' | 'artist' | 'language'>('recent');
+  const [streamingLangFilter, setStreamingLangFilter] = useState<string>('all');
+  const [streamingArtistFilter, setStreamingArtistFilter] = useState<string>('all');
 
   // Online music video modal state
   const [activeMusicVideo, setActiveMusicVideo] = useState<{
@@ -904,34 +907,110 @@ export const MediaPlayerScreen: React.FC<MediaPlayerScreenProps> = ({
     [onPauseStreamingMusic]
   );
 
-  // Filtered streaming lists when in Music -> Streaming mode
+  const streamingFilterOptions = useMemo(() => {
+    if (!streamingLibrary) return { languages: [] as string[], artists: [] as string[] };
+    const langSet = new Set<string>();
+    const artistSet = new Set<string>();
+    const pool = [
+      ...streamingLibrary.recentTracks,
+      ...streamingLibrary.likedTracks,
+      ...streamingLibrary.downloadedTracks,
+      ...streamingLibrary.recommendedTracks,
+    ];
+    for (const t of pool) {
+      const lang = (t.languageLabel || '').trim();
+      if (lang) langSet.add(lang);
+      const art = (t.artist || '').split(/[,&]/)[0]?.trim();
+      if (art) artistSet.add(art);
+    }
+    return {
+      languages: Array.from(langSet).sort((a, b) => a.localeCompare(b)),
+      artists: Array.from(artistSet).sort((a, b) => a.localeCompare(b)),
+    };
+  }, [streamingLibrary]);
+
+  // Filtered & sorted streaming lists when in Music -> Streaming mode
   const filteredStreaming = useMemo(() => {
     if (!streamingLibrary) return null;
     const matchTrack = (t: Track) => {
-      if (!query) return true;
-      return (
-        t.title.toLowerCase().includes(query) ||
-        t.artist.toLowerCase().includes(query) ||
-        (t.albumTitle || '').toLowerCase().includes(query)
-      );
+      if (query) {
+        const qOk =
+          t.title.toLowerCase().includes(query) ||
+          t.artist.toLowerCase().includes(query) ||
+          (t.albumTitle || '').toLowerCase().includes(query) ||
+          (t.languageLabel || '').toLowerCase().includes(query);
+        if (!qOk) return false;
+      }
+      if (streamingLangFilter !== 'all') {
+        if ((t.languageLabel || '').trim().toLowerCase() !== streamingLangFilter.toLowerCase()) {
+          return false;
+        }
+      }
+      if (streamingArtistFilter !== 'all') {
+        const target = streamingArtistFilter.toLowerCase();
+        if (!t.artist.toLowerCase().includes(target)) return false;
+      }
+      return true;
     };
-    const playlistList = streamingLibrary.playlists.filter(
-      (p) => !query || p.name.toLowerCase().includes(query)
-    );
+    const sortTracks = (list: Track[]) => {
+      if (streamingSort === 'recent') return list;
+      const copy = [...list];
+      if (streamingSort === 'artist') {
+        copy.sort((a, b) => a.artist.localeCompare(b.artist) || a.title.localeCompare(b.title));
+      } else if (streamingSort === 'language') {
+        copy.sort(
+          (a, b) =>
+            (a.languageLabel || 'zzz').localeCompare(b.languageLabel || 'zzz') ||
+            a.title.localeCompare(b.title)
+        );
+      }
+      return copy;
+    };
+    const playlistList = streamingLibrary.playlists.filter((p) => {
+      if (query && !p.name.toLowerCase().includes(query)) return false;
+      if (streamingLangFilter !== 'all' || streamingArtistFilter !== 'all') {
+        const anyMatch = p.trackIds.some((id) => {
+          const found = streamingLibrary.allTracks.find((t) => t.id === id);
+          return found ? matchTrack(found) : false;
+        });
+        return anyMatch;
+      }
+      return true;
+    });
+    const albumList = streamingLibrary.savedAlbums.filter((a) => {
+      if (
+        query &&
+        !a.title.toLowerCase().includes(query) &&
+        !a.artist.toLowerCase().includes(query)
+      ) {
+        return false;
+      }
+      if (streamingArtistFilter !== 'all') {
+        if (!a.artist.toLowerCase().includes(streamingArtistFilter.toLowerCase())) {
+          return false;
+        }
+      }
+      if (streamingLangFilter !== 'all') {
+        const matchLang = a.tracks.some(
+          (t) => (t.languageLabel || '').trim().toLowerCase() === streamingLangFilter.toLowerCase()
+        );
+        if (!matchLang) return false;
+      }
+      return true;
+    });
+    const sortedAlbums =
+      streamingSort === 'artist'
+        ? [...albumList].sort((a, b) => a.artist.localeCompare(b.artist) || a.title.localeCompare(b.title))
+        : albumList;
     return {
-      recent: streamingLibrary.recentTracks.filter(matchTrack).slice(0, 12),
-      recommended: streamingLibrary.recommendedTracks.filter(matchTrack).slice(0, 12),
-      downloaded: streamingLibrary.downloadedTracks.filter(matchTrack),
-      liked: streamingLibrary.likedTracks.filter(matchTrack).slice(0, 16),
-      albums: streamingLibrary.savedAlbums.filter(
-        (a) =>
-          !query ||
-          a.title.toLowerCase().includes(query) ||
-          a.artist.toLowerCase().includes(query)
-      ),
+      recent: sortTracks(streamingLibrary.recentTracks.filter(matchTrack)).slice(0, 12),
+      recommended: sortTracks(streamingLibrary.recommendedTracks.filter(matchTrack)).slice(0, 12),
+      downloaded: sortTracks(streamingLibrary.downloadedTracks.filter(matchTrack)),
+      liked: sortTracks(streamingLibrary.likedTracks.filter(matchTrack)).slice(0, 16),
+      albums: sortedAlbums,
       playlists: playlistList,
     };
-  }, [streamingLibrary, query]);
+  }, [streamingLibrary, query, streamingSort, streamingLangFilter, streamingArtistFilter]);
 
   return (
     <div
@@ -1249,11 +1328,121 @@ export const MediaPlayerScreen: React.FC<MediaPlayerScreenProps> = ({
           {/* ── STREAMING SOURCE (clean, non-Vault interface) ── */}
           {musicSource === 'streaming' && streamingLibrary && filteredStreaming && (
             <div className="space-y-6">
+              {/* Filter & Sort Controls (Language, Artist, Recent) */}
+              <div className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-3 space-y-2.5">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-1.5">
+                    {(
+                      [
+                        { id: 'recent', label: 'Recent' },
+                        { id: 'artist', label: 'Artist' },
+                        { id: 'language', label: 'Language' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setStreamingSort(opt.id)}
+                        className={`h-7 px-3 rounded-full text-[11px] font-semibold cursor-pointer transition-colors ${
+                          streamingSort === opt.id
+                            ? 'bg-[var(--accent)] text-[#080A09] border border-[var(--accent)]'
+                            : 'bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-hairline)]'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {streamingFilterOptions.artists.length > 0 && (
+                    <select
+                      aria-label="Filter library by artist"
+                      value={streamingArtistFilter}
+                      onChange={(e) => setStreamingArtistFilter(e.target.value)}
+                      className="h-7 max-w-[170px] px-2.5 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-[11px] font-medium text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)] cursor-pointer"
+                    >
+                      <option value="all">All artists</option>
+                      {streamingFilterOptions.artists.map((artistName) => (
+                        <option key={artistName} value={artistName}>
+                          {artistName}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+
+                {streamingFilterOptions.languages.length > 0 && (
+                  <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                    <button
+                      type="button"
+                      onClick={() => setStreamingLangFilter('all')}
+                      className={`h-6.5 px-2.5 rounded-full text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                        streamingLangFilter === 'all'
+                          ? 'bg-[var(--text-primary)] text-[var(--bg-canvas)]'
+                          : 'bg-[var(--bg-canvas)] text-[var(--text-secondary)] border border-[var(--border-hairline)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      All languages
+                    </button>
+                    {streamingFilterOptions.languages.map((lang) => (
+                      <button
+                        key={lang}
+                        type="button"
+                        onClick={() => setStreamingLangFilter(lang)}
+                        className={`h-6.5 px-2.5 rounded-full text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                          streamingLangFilter === lang
+                            ? 'bg-[var(--text-primary)] text-[var(--bg-canvas)]'
+                            : 'bg-[var(--bg-canvas)] text-[var(--text-secondary)] border border-[var(--border-hairline)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        {lang}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {(streamingLangFilter !== 'all' || streamingArtistFilter !== 'all') && (
+                  <div className="flex items-center justify-between pt-0.5 text-[11px] text-[var(--text-secondary)]">
+                    <span>
+                      Showing filtered library
+                      {streamingLangFilter !== 'all' ? ` · ${streamingLangFilter}` : ''}
+                      {streamingArtistFilter !== 'all' ? ` · ${streamingArtistFilter}` : ''}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStreamingLangFilter('all');
+                        setStreamingArtistFilter('all');
+                      }}
+                      className="font-semibold text-[var(--accent-text)] hover:underline cursor-pointer"
+                    >
+                      Clear filters
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* Empty state when filters return no matches */}
+              {filteredStreaming.recent.length === 0 &&
+                filteredStreaming.downloaded.length === 0 &&
+                filteredStreaming.playlists.length === 0 &&
+                filteredStreaming.albums.length === 0 &&
+                filteredStreaming.recommended.length === 0 && (
+                  <div className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-6 text-center space-y-2">
+                    <p className="text-sm font-semibold text-[var(--text-primary)]">
+                      No matches for these filters
+                    </p>
+                    <p className="text-xs text-[var(--text-secondary)]">
+                      Try clearing your language or artist filter to see all saved music.
+                    </p>
+                  </div>
+                )}
+
               {/* Recently Played Streaming */}
               {filteredStreaming.recent.length > 0 && (
                 <section className="space-y-2.5">
                   <h2 className="text-sm font-bold flex items-center gap-1.5">
-                    <Clock className="w-4 h-4 text-purple-400" />
+                    <Clock className="w-4 h-4 text-[var(--accent)]" />
                     Recently Played
                   </h2>
                   <div className="flex gap-3 overflow-x-auto no-scrollbar pb-1">

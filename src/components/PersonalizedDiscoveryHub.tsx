@@ -58,7 +58,7 @@ const SongCard = React.memo(function SongCard({
   const { track, reason } = item;
 
   return (
-    <div className="w-[152px] sm:w-[168px] shrink-0 snap-start group">
+    <div className="w-[162px] sm:w-[178px] shrink-0 snap-start group">
       <div
         role="button"
         tabIndex={0}
@@ -115,18 +115,18 @@ const SongCard = React.memo(function SongCard({
       </div>
 
       <div className="pt-2 flex items-start justify-between gap-1.5">
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 space-y-0.5">
           <p
-            className={`text-[13px] font-bold truncate leading-tight ${
+            className={`text-[13px] font-bold line-clamp-2 leading-snug break-words ${
               isCurrent ? 'kafal-accent-text' : 'kafal-text-primary'
             }`}
           >
             {track.title}
           </p>
-          <p className="text-[11px] kafal-text-secondary truncate mt-0.5">
+          <p className="text-[11px] kafal-text-secondary truncate leading-tight">
             {track.artist}
           </p>
-          <p className="text-[10px] kafal-text-muted truncate mt-0.5">
+          <p className="text-[10.5px] kafal-text-muted line-clamp-2 leading-snug break-words">
             {reason}
           </p>
         </div>
@@ -169,7 +169,7 @@ const AlbumCard = React.memo(function AlbumCard({
   const { album, reason } = item;
 
   return (
-    <div className="w-[160px] sm:w-[176px] shrink-0 snap-start group">
+    <div className="w-[168px] sm:w-[184px] shrink-0 snap-start group">
       <div
         role="button"
         tabIndex={0}
@@ -221,15 +221,15 @@ const AlbumCard = React.memo(function AlbumCard({
         <button
           type="button"
           onClick={() => onOpenAlbum(album)}
-          className="min-w-0 flex-1 text-left cursor-pointer"
+          className="min-w-0 flex-1 text-left cursor-pointer space-y-0.5"
         >
-          <p className="text-[13px] font-bold kafal-text-primary truncate leading-tight">
+          <p className="text-[13px] font-bold kafal-text-primary line-clamp-2 leading-snug break-words">
             {album.title}
           </p>
-          <p className="text-[11px] kafal-text-secondary truncate mt-0.5">
+          <p className="text-[11px] kafal-text-secondary truncate leading-tight">
             {album.artist} · {album.releaseYear}
           </p>
-          <p className="text-[10px] kafal-text-muted truncate mt-0.5">
+          <p className="text-[10.5px] kafal-text-muted line-clamp-2 leading-snug break-words">
             {album.tracks.length} {album.tracks.length === 1 ? 'track' : 'tracks'} · {reason}
           </p>
         </button>

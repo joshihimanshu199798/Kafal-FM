@@ -125,6 +125,7 @@ export const ProfileHubSection: React.FC<ProfileHubSectionProps> = ({
     string | null
   >(null);
   const [recapCopied, setRecapCopied] = useState(false);
+  const [recapScope, setRecapScope] = useState<'month' | 'year'>('year');
 
   const preferredArtistProfiles = useMemo(() => {
     const byId = new Map(allArtists.map((a) => [a.id, a]));
@@ -168,11 +169,13 @@ export const ProfileHubSection: React.FC<ProfileHubSectionProps> = ({
     [normalizedSelected, customLanguages]
   );
 
-  // Compute accurate Listening Statistics & Monthly Recap from real recorded playback events
+  // Compute accurate Listening Statistics & Monthly / Yearly Recap from real recorded playback events
   const snapshot = useMemo(() => {
     const signals = readListeningSignals();
     const now = new Date();
-    const monthStartMs = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+    const currentYear = now.getFullYear();
+    const monthStartMs = new Date(currentYear, now.getMonth(), 1).getTime();
+    const yearStartMs = new Date(currentYear, 0, 1).getTime();
 
     const totalPlaySum = Object.values(playCounts).reduce(
       (sum, c) => sum + (Number.isFinite(c) && c > 0 ? c : 0),
@@ -183,11 +186,13 @@ export const ProfileHubSection: React.FC<ProfileHubSectionProps> = ({
     let estimatedSeconds = 0;
     let countedPlayEvents = 0;
     let monthPlays = 0;
+    let yearPlays = 0;
     const artistWeights = new Map<string, number>();
     const artistPlays = new Map<string, number>();
     const languageWeights = new Map<string, number>();
     const genreWeights = new Map<string, number>();
-    const activeDays = new Set<string>();
+    const monthActiveDays = new Set<string>();
+    const yearActiveDays = new Set<string>();
     let topTrackCandidate: { track: Track; score: number; plays: number } | null =
       null;
     const topTrackRows: Array<{ track: Track; plays: number }> = [];
@@ -199,7 +204,11 @@ export const ProfileHubSection: React.FC<ProfileHubSectionProps> = ({
 
       if (lastTs >= monthStartMs) {
         monthPlays += Math.max(1, plays);
-        activeDays.add(new Date(lastTs).toDateString());
+        monthActiveDays.add(new Date(lastTs).toDateString());
+      }
+      if (lastTs >= yearStartMs) {
+        yearPlays += Math.max(1, plays);
+        yearActiveDays.add(new Date(lastTs).toDateString());
       }
 
       if (plays > 0) {
@@ -208,7 +217,12 @@ export const ProfileHubSection: React.FC<ProfileHubSectionProps> = ({
         topTrackRows.push({ track, plays });
       }
 
-      if (plays > 0 || isRecent) {
+      const includeInScope =
+        recapScope === 'year'
+          ? plays > 0 || isRecent || lastTs >= yearStartMs
+          : lastTs >= monthStartMs || (monthPlays === 0 && (plays > 0 || isRecent));
+
+      if (includeInScope && (plays > 0 || isRecent)) {
         const weight = plays > 0 ? plays : 1;
         if (
           !topTrackCandidate ||
@@ -237,6 +251,10 @@ export const ProfileHubSection: React.FC<ProfileHubSectionProps> = ({
       estimatedSeconds = recentTrackIds.length * 210;
     }
     const totalMinutes = Math.round(estimatedSeconds / 60);
+    const totalTimeFormatted =
+      totalMinutes >= 60
+        ? `${Math.floor(totalMinutes / 60)}h ${totalMinutes % 60}m`
+        : `${totalMinutes}m`;
 
     const sortedArtists = Array.from(artistWeights.entries()).sort(
       (a, b) => b[1] - a[1]
@@ -246,22 +264,27 @@ export const ProfileHubSection: React.FC<ProfileHubSectionProps> = ({
       allArtists.map((a) => [a.name.trim().toLowerCase(), a])
     );
 
-    const topArtists = sortedArtists.slice(0, 3).map(([name, weight]) => ({
+    const topArtists = sortedArtists.slice(0, 5).map(([name, weight]) => ({
       name,
       weight,
       plays: artistPlays.get(name) || 0,
-      percent: Math.max(12, Math.round((weight / maxArtistWeight) * 100)),
+      percent: Math.max(10, Math.round((weight / maxArtistWeight) * 100)),
       profile: artistByName.get(name.trim().toLowerCase()),
     }));
 
     const topTracks = topTrackRows
       .sort((a, b) => b.plays - a.plays)
-      .slice(0, 3);
+      .slice(0, 5);
 
-    const topLanguages = Array.from(languageWeights.entries())
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 3)
-      .map(([label]) => label);
+    const sortedLanguages = Array.from(languageWeights.entries()).sort(
+      (a, b) => b[1] - a[1]
+    );
+    const totalLangWeight = sortedLanguages.reduce((s, [, w]) => s + w, 0) || 1;
+    const languageBreakdown = sortedLanguages.slice(0, 4).map(([label, weight]) => ({
+      label,
+      percent: Math.max(6, Math.round((weight / totalLangWeight) * 100)),
+    }));
+    const topLanguages = sortedLanguages.slice(0, 3).map(([label]) => label);
 
     const topGenreEntry = Array.from(genreWeights.entries()).sort(
       (a, b) => b[1] - a[1]
@@ -275,18 +298,29 @@ export const ProfileHubSection: React.FC<ProfileHubSectionProps> = ({
       month: 'long',
       year: 'numeric',
     });
+    const yearLabel = `${currentYear}`;
+    const periodLabel = recapScope === 'year' ? `${yearLabel} Yearly Recap` : `${monthLabel} Recap`;
 
     const totalPlays = totalPlaySum > 0 ? totalPlaySum : recentTrackIds.length;
+    const scopedPlays =
+      recapScope === 'year' ? Math.max(yearPlays, totalPlays) : monthPlays || totalPlays;
+    const activeDaysCount =
+      recapScope === 'year' ? yearActiveDays.size : monthActiveDays.size;
     const tod = signals.timeOfDayPlays;
     const totalTod = tod.morning + tod.afternoon + tod.evening + tod.night;
 
     return {
       hasHistory,
       monthLabel,
+      yearLabel,
+      periodLabel,
       monthPlays,
-      activeDaysCount: activeDays.size,
+      yearPlays,
+      scopedPlays,
+      activeDaysCount,
       totalPlays,
       totalMinutes,
+      totalTimeFormatted,
       likedSongs: favorites.length,
       followedCount: followedArtists.length,
       topArtist,
@@ -295,6 +329,7 @@ export const ProfileHubSection: React.FC<ProfileHubSectionProps> = ({
       topTracks,
       topTrack: topTrackCandidate,
       topLanguages,
+      languageBreakdown,
       primaryLanguage,
       timeOfDay: tod,
       totalTod,
@@ -306,19 +341,24 @@ export const ProfileHubSection: React.FC<ProfileHubSectionProps> = ({
     favorites,
     recentTrackIds,
     followedArtists,
+    recapScope,
   ]);
 
   const handleShareOrCopyRecap = async () => {
-    const topTrackLabel = snapshot.topTrack
-      ? parseTrackEntities(snapshot.topTrack.track).cleanTitle
-      : 'None yet';
+    const topSongsLines = snapshot.topTracks
+      .slice(0, 3)
+      .map(
+        (row, idx) =>
+          `${idx + 1}. ${parseTrackEntities(row.track).cleanTitle} (${row.plays} plays)`
+      )
+      .join('\n');
     const lines = [
-      `Kafal FM · ${snapshot.monthLabel} Recap`,
-      `Plays: ${snapshot.totalPlays} · Minutes: ${snapshot.totalMinutes}`,
-      `Most Played Artist: ${snapshot.topArtist}`,
-      `Most Played Genre: ${snapshot.topGenre}`,
-      `Top Track: ${topTrackLabel}`,
-      `Favorite Languages: ${snapshot.topLanguages.join(', ') || 'None yet'}`,
+      `Kafal FM · ${snapshot.periodLabel}`,
+      `Plays: ${snapshot.scopedPlays} · Time: ${snapshot.totalTimeFormatted}`,
+      `Active Days: ${snapshot.activeDaysCount}`,
+      `Top Artist: ${snapshot.topArtist}`,
+      `Top Languages: ${snapshot.topLanguages.join(', ') || 'None yet'}`,
+      ...(topSongsLines ? ['Top Songs:', topSongsLines] : []),
     ];
     const summaryText = lines.join('\n');
 
@@ -799,160 +839,213 @@ export const ProfileHubSection: React.FC<ProfileHubSectionProps> = ({
       </section>
 
       {/* ================================================================ */}
-      {/* 2. LISTENING STATISTICS & MONTHLY RECAP                          */}
+      {/* 2. LISTENING STATISTICS & YEARLY / MONTHLY RECAP                 */}
       {/* ================================================================ */}
       <section
-        aria-label="Listening Statistics and Monthly Recap"
+        aria-label="Listening Statistics and Recap"
         className="kafal-card rounded-3xl p-4 sm:p-5 space-y-4 overflow-hidden"
       >
-        <div className="flex items-start justify-between gap-3">
+        <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-0.5 min-w-0">
-            <p className="text-[10.5px] font-bold uppercase tracking-wider text-purple-400">
-              {snapshot.monthLabel} Recap
+            <p className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--accent-text)]">
+              {snapshot.periodLabel}
             </p>
             <h2 className="font-display font-extrabold text-lg sm:text-xl kafal-text-primary truncate">
               Listening Statistics
             </h2>
           </div>
-          {snapshot.hasHistory && (
-            <button
-              type="button"
-              onClick={() => void handleShareOrCopyRecap()}
-              className="min-h-[36px] px-3 rounded-full kafal-elevated border border-[var(--border-hairline)] hover:border-pink-400/50 text-xs font-semibold kafal-text-primary inline-flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors"
-            >
-              {recapCopied ? (
-                <>
-                  <Check className="w-3.5 h-3.5 text-pink-400" />
-                  <span>Copied</span>
-                </>
-              ) : (
-                <>
-                  {typeof navigator !== 'undefined' && typeof navigator.share === 'function' ? (
-                    <Share2 className="w-3.5 h-3.5 text-purple-400" />
-                  ) : (
-                    <Copy className="w-3.5 h-3.5 text-purple-400" />
-                  )}
-                  <span>Share Recap</span>
-                </>
-              )}
-            </button>
-          )}
+
+          <div className="flex items-center gap-2 shrink-0">
+            <div className="inline-flex items-center p-0.5 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-hairline)]">
+              <button
+                type="button"
+                onClick={() => setRecapScope('month')}
+                style={
+                  recapScope === 'month'
+                    ? {
+                        backgroundColor: 'color-mix(in srgb, var(--accent) 18%, transparent)',
+                        color: 'var(--accent-text)',
+                      }
+                    : undefined
+                }
+                className={`px-2.5 py-1 rounded-full text-[11px] font-bold cursor-pointer transition-colors ${
+                  recapScope === 'month' ? '' : 'kafal-text-muted hover:kafal-text-primary'
+                }`}
+              >
+                Month
+              </button>
+              <button
+                type="button"
+                onClick={() => setRecapScope('year')}
+                style={
+                  recapScope === 'year'
+                    ? {
+                        backgroundColor: 'color-mix(in srgb, var(--accent) 18%, transparent)',
+                        color: 'var(--accent-text)',
+                      }
+                    : undefined
+                }
+                className={`px-2.5 py-1 rounded-full text-[11px] font-bold cursor-pointer transition-colors ${
+                  recapScope === 'year' ? '' : 'kafal-text-muted hover:kafal-text-primary'
+                }`}
+              >
+                {snapshot.yearLabel}
+              </button>
+            </div>
+
+            {snapshot.hasHistory && (
+              <button
+                type="button"
+                onClick={() => void handleShareOrCopyRecap()}
+                className="min-h-[34px] px-3 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-hairline)] hover:border-[var(--accent)]/50 text-xs font-semibold kafal-text-primary inline-flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors"
+              >
+                {recapCopied ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                    <span>Copied</span>
+                  </>
+                ) : (
+                  <>
+                    {typeof navigator !== 'undefined' && typeof navigator.share === 'function' ? (
+                      <Share2 className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                    )}
+                    <span className="hidden sm:inline">Share</span>
+                  </>
+                )}
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Core Live Stats Row */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-          <div className="p-3 rounded-2xl kafal-elevated min-w-0">
+          <div className="p-3 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-hairline)] min-w-0">
             <p className="text-[11px] font-semibold kafal-text-muted truncate">
               Total Plays
             </p>
             <p className="font-display font-extrabold text-xl kafal-text-primary mt-1 kafal-tabular leading-tight">
-              {snapshot.totalPlays}
+              {snapshot.scopedPlays}
             </p>
           </div>
 
-          <div className="p-3 rounded-2xl kafal-elevated min-w-0">
+          <div className="p-3 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-hairline)] min-w-0">
             <p className="text-[11px] font-semibold kafal-text-muted truncate">
-              Minutes Listened
+              Time Listened
             </p>
             <p className="font-display font-extrabold text-xl kafal-text-primary mt-1 kafal-tabular leading-tight">
-              {snapshot.totalMinutes}
+              {snapshot.totalTimeFormatted}
             </p>
           </div>
 
-          <div className="p-3 rounded-2xl kafal-elevated min-w-0">
+          <div className="p-3 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-hairline)] min-w-0">
             <p className="text-[11px] font-semibold kafal-text-muted truncate">
-              Most Played Artist
+              Active Days
+            </p>
+            <p className="font-display font-extrabold text-xl kafal-text-primary mt-1 kafal-tabular leading-tight">
+              {snapshot.activeDaysCount}
+            </p>
+          </div>
+
+          <div className="p-3 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-hairline)] min-w-0">
+            <p className="text-[11px] font-semibold kafal-text-muted truncate">
+              Top Artist
             </p>
             <p
-              className="font-display font-extrabold text-xs sm:text-sm text-purple-400 mt-1.5 truncate leading-tight"
+              className="font-display font-extrabold text-xs sm:text-sm text-[var(--accent-text)] mt-1.5 truncate leading-tight"
               title={snapshot.topArtist}
             >
               {snapshot.topArtist}
-            </p>
-          </div>
-
-          <div className="p-3 rounded-2xl kafal-elevated min-w-0">
-            <p className="text-[11px] font-semibold kafal-text-muted truncate">
-              Most Played Genre
-            </p>
-            <p
-              className="font-display font-extrabold text-xs sm:text-sm text-pink-400 mt-1.5 truncate leading-tight"
-              title={snapshot.topGenre}
-            >
-              {snapshot.topGenre}
             </p>
           </div>
         </div>
 
         {/* Empty state when genuinely no playback history exists */}
         {!snapshot.hasHistory ? (
-          <div className="rounded-2xl kafal-elevated border border-dashed border-[var(--border-hairline)] p-6 text-center space-y-2">
-            <div className="w-11 h-11 mx-auto rounded-2xl bg-purple-500/12 flex items-center justify-center">
-              <Music className="w-5 h-5 text-purple-400" />
+          <div className="rounded-2xl bg-[var(--bg-elevated)] border border-dashed border-[var(--border-hairline)] p-6 text-center space-y-2">
+            <div className="w-11 h-11 mx-auto rounded-2xl bg-[var(--bg-card)] border border-[var(--border-hairline)] flex items-center justify-center">
+              <Music className="w-5 h-5 text-[var(--accent-text)]" />
             </div>
             <p className="text-sm font-bold kafal-text-primary">
               No listening history yet
             </p>
             <p className="text-xs kafal-text-muted max-w-xs mx-auto leading-relaxed">
-              Play songs across Explore or Media Player to build your real {snapshot.monthLabel} recap, top artists, and listening activity.
+              Play songs across Explore or Library to build your real {snapshot.periodLabel.toLowerCase()}, top songs, top artists, and language stats.
             </p>
           </div>
         ) : (
-          <div className="rounded-2xl bg-gradient-to-br from-purple-600/[0.1] via-pink-500/[0.06] to-transparent border border-purple-400/20 p-4 space-y-4">
-            {/* Monthly Summary Chips */}
-            <div className="flex items-center gap-2 flex-wrap text-[11px] font-semibold kafal-text-secondary">
-              <span className="px-2.5 py-1 rounded-full bg-[var(--bg-card)] border border-[var(--border-hairline)] kafal-tabular">
-                {snapshot.monthPlays} plays recorded this month
-              </span>
-              {snapshot.activeDaysCount > 0 && (
-                <span className="px-2.5 py-1 rounded-full bg-[var(--bg-card)] border border-[var(--border-hairline)] kafal-tabular">
-                  {snapshot.activeDaysCount} active {snapshot.activeDaysCount === 1 ? 'day' : 'days'}
-                </span>
-              )}
-              {snapshot.topLanguages.length > 0 && (
-                <span className="px-2.5 py-1 rounded-full bg-[var(--bg-card)] border border-[var(--border-hairline)] truncate max-w-full">
-                  Languages: {snapshot.topLanguages.join(', ')}
-                </span>
-              )}
-            </div>
-
-            {snapshot.topTrack && (
-              <div className="flex items-center justify-between gap-3 pb-3 border-b border-[var(--border-hairline)]">
-                <div className="min-w-0">
-                  <p className="text-[10px] font-bold uppercase tracking-wider text-pink-400">
-                    Most Played Song
-                  </p>
-                  <p className="font-display text-sm sm:text-[15px] font-bold kafal-text-primary truncate mt-0.5">
-                    {parseTrackEntities(snapshot.topTrack.track).cleanTitle}
-                  </p>
-                  <p className="text-[11px] kafal-text-muted truncate">
-                    {parseTrackEntities(snapshot.topTrack.track).displayArtistLine}
-                    {snapshot.topTrack.plays > 0
-                      ? ` · ${snapshot.topTrack.plays} plays`
-                      : ''}
-                  </p>
+          <div className="rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-hairline)] p-4 space-y-5">
+            {/* Top 5 Songs */}
+            {snapshot.topTracks.length > 0 && (
+              <div className="space-y-2.5">
+                <p className="text-[10.5px] font-bold uppercase tracking-wider kafal-text-muted">
+                  Top Songs ({recapScope === 'year' ? snapshot.yearLabel : 'This Month'})
+                </p>
+                <div className="divide-y divide-[var(--border-hairline)]">
+                  {snapshot.topTracks.map(({ track, plays }, idx) => {
+                    const parsed = parseTrackEntities(track);
+                    return (
+                      <button
+                        key={track.id}
+                        type="button"
+                        onClick={() =>
+                          onPlayTrack(
+                            track,
+                            snapshot.topTracks.map((r) => r.track)
+                          )
+                        }
+                        className="w-full py-2 flex items-center gap-3 text-left cursor-pointer hover:bg-black/[0.03] dark:hover:bg-white/[0.04] rounded-lg px-1.5 -mx-1.5 transition-colors"
+                      >
+                        <span className="text-[11px] font-bold font-mono kafal-text-muted w-4 kafal-tabular shrink-0">
+                          {idx + 1}
+                        </span>
+                        <SafeCoverImage
+                          trackId={track.id}
+                          videoId={track.youtubeId}
+                          src={track.thumbnailUrl}
+                          title={parsed.cleanTitle}
+                          artist={parsed.primaryArtist}
+                          alt={parsed.cleanTitle}
+                          variant="tile"
+                          className="w-9 h-9 rounded-lg overflow-hidden shrink-0 border border-[var(--border-hairline)]"
+                          imgClassName="w-full h-full object-cover"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-[13px] font-semibold kafal-text-primary truncate leading-tight">
+                            {parsed.cleanTitle}
+                          </p>
+                          <p className="text-[11px] kafal-text-muted truncate mt-0.5">
+                            {parsed.displayArtistLine}
+                          </p>
+                        </div>
+                        <span className="text-[11px] font-mono kafal-text-secondary kafal-tabular shrink-0">
+                          {plays} {plays === 1 ? 'play' : 'plays'}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
-                <button
-                  type="button"
-                  onClick={() =>
-                    onPlayTrack(snapshot.topTrack!.track, recentlyPlayedTracks)
-                  }
-                  aria-label="Play top track"
-                  className="w-10 h-10 rounded-full bg-gradient-to-br from-purple-600 to-pink-500 text-white flex items-center justify-center shadow-md cursor-pointer shrink-0 active:scale-95 transition-transform"
-                >
-                  <Play className="w-4 h-4 fill-current ml-0.5" />
-                </button>
               </div>
             )}
 
+            {/* Top 5 Artists */}
             {snapshot.topArtists.length > 0 && (
-              <div className="space-y-2.5">
-                <p className="text-[10px] font-bold uppercase tracking-wider kafal-text-muted">
+              <div className="pt-3 border-t border-[var(--border-hairline)] space-y-2.5">
+                <p className="text-[10.5px] font-bold uppercase tracking-wider kafal-text-muted">
                   Top Artists
                 </p>
                 {snapshot.topArtists.map((entry, idx) => (
-                  <div key={entry.name} className="flex items-center gap-3">
-                    <span className="text-[11px] font-bold kafal-text-muted w-3 kafal-tabular">
+                  <button
+                    key={entry.name}
+                    type="button"
+                    onClick={() => entry.profile && onOpenArtist(entry.profile)}
+                    disabled={!entry.profile}
+                    className={`w-full flex items-center gap-3 text-left ${
+                      entry.profile ? 'cursor-pointer hover:opacity-90' : 'cursor-default'
+                    }`}
+                  >
+                    <span className="text-[11px] font-bold font-mono kafal-text-muted w-4 kafal-tabular shrink-0">
                       {idx + 1}
                     </span>
                     {entry.profile && (
@@ -962,7 +1055,7 @@ export const ProfileHubSection: React.FC<ProfileHubSectionProps> = ({
                         photoVideoId={entry.profile.photoVideoId}
                         sizeClass="w-8 h-8"
                         roundedClass="rounded-full"
-                        ringClass="ring-1 ring-black/10 dark:ring-white/10"
+                        ringClass="ring-1 ring-[var(--border-hairline)]"
                       />
                     )}
                     <div className="min-w-0 flex-1 space-y-1">
@@ -971,27 +1064,56 @@ export const ProfileHubSection: React.FC<ProfileHubSectionProps> = ({
                           {entry.name}
                         </span>
                         {entry.plays > 0 && (
-                          <span className="text-[11px] kafal-text-muted kafal-tabular shrink-0">
-                            {entry.plays} plays
+                          <span className="text-[11px] font-mono kafal-text-muted kafal-tabular shrink-0">
+                            {entry.plays} {entry.plays === 1 ? 'play' : 'plays'}
                           </span>
                         )}
                       </div>
                       <div className="h-1.5 w-full rounded-full bg-black/[0.06] dark:bg-white/[0.08] overflow-hidden">
                         <div
-                          className="h-full rounded-full bg-gradient-to-r from-purple-500 to-pink-500 transition-all duration-500"
+                          className="h-full rounded-full bg-[var(--accent)] transition-all duration-500"
                           style={{ width: `${entry.percent}%` }}
                         />
                       </div>
                     </div>
-                  </div>
+                  </button>
                 ))}
+              </div>
+            )}
+
+            {/* Top Languages Breakdown */}
+            {snapshot.languageBreakdown.length > 0 && (
+              <div className="pt-3 border-t border-[var(--border-hairline)] space-y-2.5">
+                <p className="text-[10.5px] font-bold uppercase tracking-wider kafal-text-muted">
+                  Top Languages
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {snapshot.languageBreakdown.map((lang) => (
+                    <div key={lang.label} className="space-y-1">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-semibold kafal-text-primary truncate">
+                          {lang.label}
+                        </span>
+                        <span className="font-mono text-[11px] kafal-text-muted kafal-tabular">
+                          {lang.percent}%
+                        </span>
+                      </div>
+                      <div className="h-1.5 w-full rounded-full bg-black/[0.06] dark:bg-white/[0.08] overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-[var(--accent)]/80 transition-all duration-500"
+                          style={{ width: `${lang.percent}%` }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
               </div>
             )}
 
             {/* Real Time-of-Day Listening Activity */}
             {snapshot.totalTod > 0 && (
-              <div className="pt-2 border-t border-[var(--border-hairline)] space-y-2">
-                <p className="text-[10px] font-bold uppercase tracking-wider kafal-text-muted">
+              <div className="pt-3 border-t border-[var(--border-hairline)] space-y-2">
+                <p className="text-[10.5px] font-bold uppercase tracking-wider kafal-text-muted">
                   Listening Activity
                 </p>
                 <div className="grid grid-cols-4 gap-2 text-center">
@@ -1005,10 +1127,10 @@ export const ProfileHubSection: React.FC<ProfileHubSectionProps> = ({
                   ).map((bucket) => {
                     const pct = Math.round((bucket.value / Math.max(1, snapshot.totalTod)) * 100);
                     return (
-                      <div key={bucket.key} className="rounded-xl bg-[var(--bg-card)]/70 p-2 space-y-1">
-                        <div className="h-1.5 w-full rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
+                      <div key={bucket.key} className="rounded-xl bg-[var(--bg-card)] border border-[var(--border-hairline)] p-2 space-y-1">
+                        <div className="h-1.5 w-full rounded-full bg-black/[0.06] dark:bg-white/[0.08] overflow-hidden">
                           <div
-                            className="h-full rounded-full bg-gradient-to-r from-purple-500 to-pink-500"
+                            className="h-full rounded-full bg-[var(--accent)] transition-all duration-500"
                             style={{ width: `${pct}%` }}
                           />
                         </div>

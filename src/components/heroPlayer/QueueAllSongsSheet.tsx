@@ -110,11 +110,21 @@ export const QueueAllSongsSheet: React.FC<QueueAllSongsSheetProps> = memo(
     const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
     const [openMenuId, setOpenMenuId] = useState<string | null>(null);
     const [dragFromIdx, setDragFromIdx] = useState<number | null>(null);
+    const [dragOverIdx, setDragOverIdx] = useState<number | null>(null);
+    const [dragDeltaY, setDragDeltaY] = useState<number>(0);
 
     const searchInputRef = useRef<HTMLInputElement | null>(null);
     const activeLyricRef = useRef<HTMLButtonElement | null>(null);
     const longPressTimerRef = useRef<number | null>(null);
     const swipeStartRef = useRef<{ x: number; y: number; queueIndex: number } | null>(null);
+    const pointerDragRef = useRef<{
+      active: boolean;
+      fromIdx: number;
+      overIdx: number;
+      startY: number;
+      rowHeight: number;
+      pointerId: number;
+    } | null>(null);
     const [swipedRowIdx, setSwipedRowIdx] = useState<number | null>(null);
     const isBatchMode = selectedKeys.size > 0;
 
@@ -407,10 +417,10 @@ export const QueueAllSongsSheet: React.FC<QueueAllSongsSheetProps> = memo(
                       onClick={() => onSaveQueueAsAlbum(activeQueue)}
                       aria-label="Save queue as album"
                       title="Save Queue as Album"
-                      className="h-8 px-2.5 rounded-[8px] inline-flex items-center gap-1 text-[11px] font-bold bg-[var(--bg-canvas)] text-[var(--text-primary)] border border-[var(--border-glass)] cursor-pointer whitespace-nowrap"
+                      className="h-8 px-2.5 rounded-[8px] inline-flex items-center gap-1.5 text-[11px] font-bold bg-[var(--bg-canvas)] text-[var(--text-primary)] border border-[var(--border-glass)] hover:border-[var(--accent)]/50 cursor-pointer whitespace-nowrap active:scale-95 transition-transform"
                     >
-                      <FolderPlus className="w-3.5 h-3.5" style={{ color: accentColor }} />
-                      <span className="hidden sm:inline">Save Album</span>
+                      <FolderPlus className="w-3.5 h-3.5 shrink-0" style={{ color: accentColor }} />
+                      <span>Save Album</span>
                     </button>
                   )}
 
@@ -496,13 +506,11 @@ export const QueueAllSongsSheet: React.FC<QueueAllSongsSheetProps> = memo(
                       </div>
                     ) : (
                       <div className="divide-y divide-[var(--border-glass)]">
-                        {onSaveQueueAsAlbum && (
-                          <div className="pb-2 mb-1 flex items-center justify-between px-2">
-                            <span className="text-[11px] font-medium text-[var(--text-secondary)]">
-                              Hold row to multi-select · Swipe left to remove
-                            </span>
-                          </div>
-                        )}
+                        <div className="pb-2 mb-1 flex items-center justify-between px-2">
+                          <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+                            Drag handle to reorder · Swipe left to remove
+                          </span>
+                        </div>
                         {renderedUpcoming.map(({ track, queueIndex }, localPos) => {
                           const tk = getCanonicalTrackKey(track);
                           const isSelected = selectedKeys.has(tk);
@@ -512,28 +520,27 @@ export const QueueAllSongsSheet: React.FC<QueueAllSongsSheetProps> = memo(
                           const rowMenuId = `q-${tk}-${queueIndex}`;
                           const isSwiped = swipedRowIdx === queueIndex;
 
+                          const isDraggingThis = dragFromIdx === queueIndex;
+                          const isDropTarget =
+                            dragFromIdx !== null &&
+                            dragFromIdx !== queueIndex &&
+                            dragOverIdx === queueIndex;
+                          const minQueueIdx = renderedUpcoming[0]?.queueIndex ?? queueIndex;
+                          const maxQueueIdx =
+                            renderedUpcoming[renderedUpcoming.length - 1]?.queueIndex ?? queueIndex;
+
                           return (
                             <div
                               key={rowMenuId}
-                              draggable={Boolean(onReorderQueue) && !isBatchMode}
-                              onDragStart={() => setDragFromIdx(queueIndex)}
-                              onDragOver={(e) => {
-                                if (dragFromIdx !== null && dragFromIdx !== queueIndex) {
-                                  e.preventDefault();
-                                }
-                              }}
-                              onDrop={() => {
-                                if (dragFromIdx !== null && onReorderQueue) {
-                                  onReorderQueue(dragFromIdx, queueIndex);
-                                }
-                                setDragFromIdx(null);
-                              }}
-                              onDragEnd={() => setDragFromIdx(null)}
                               onPointerDown={(e) => {
+                                if ((e.target as HTMLElement | null)?.closest('[data-queue-drag-handle="true"]')) {
+                                  return;
+                                }
                                 swipeStartRef.current = { x: e.clientX, y: e.clientY, queueIndex };
                                 startLongPress(tk);
                               }}
                               onPointerMove={(e) => {
+                                if (pointerDragRef.current?.active) return;
                                 const st = swipeStartRef.current;
                                 if (!st || st.queueIndex !== queueIndex) return;
                                 const dx = e.clientX - st.x;
@@ -553,16 +560,27 @@ export const QueueAllSongsSheet: React.FC<QueueAllSongsSheetProps> = memo(
                                 swipeStartRef.current = null;
                                 cancelLongPress();
                               }}
-                              style={
-                                isSelected
-                                  ? { backgroundColor: 'var(--bg-active-card)' }
-                                  : undefined
-                              }
-                              className={`relative min-h-[60px] px-1.5 py-2 flex items-center gap-2 rounded-xl transition-transform ${
-                                dragFromIdx === queueIndex ? 'opacity-50' : ''
+                              style={{
+                                backgroundColor: isDraggingThis
+                                  ? 'var(--bg-active-card)'
+                                  : isSelected
+                                    ? 'var(--bg-active-card)'
+                                    : undefined,
+                                transform: isDraggingThis
+                                  ? `translate3d(0, ${dragDeltaY}px, 0) scale(1.015)`
+                                  : undefined,
+                                zIndex: isDraggingThis ? 30 : undefined,
+                                borderColor: isDropTarget ? accentColor : undefined,
+                              }}
+                              className={`relative min-h-[60px] px-1.5 py-2 flex items-center gap-2 rounded-xl will-change-transform ${
+                                isDraggingThis
+                                  ? 'shadow-xl ring-1 ring-[var(--accent)]/60 opacity-95'
+                                  : isDropTarget
+                                    ? 'border-t-2 transition-colors'
+                                    : 'transition-transform'
                               }`}
                             >
-                              {/* Drag handle or batch checkbox */}
+                              {/* Touch-friendly Pointer Drag Handle or Batch Checkbox */}
                               {isBatchMode ? (
                                 <button
                                   type="button"
@@ -582,12 +600,82 @@ export const QueueAllSongsSheet: React.FC<QueueAllSongsSheetProps> = memo(
                                   {isSelected && <Check className="w-3.5 h-3.5" />}
                                 </button>
                               ) : (
-                                <span
-                                  aria-hidden="true"
-                                  className="w-5 shrink-0 flex items-center justify-center text-[var(--text-secondary)]/55 cursor-grab"
+                                <button
+                                  type="button"
+                                  data-queue-drag-handle="true"
+                                  disabled={!onReorderQueue}
+                                  aria-label={`Drag to reorder ${title}`}
+                                  style={{ touchAction: 'none' }}
+                                  onPointerDown={(e) => {
+                                    if (!onReorderQueue) return;
+                                    e.stopPropagation();
+                                    cancelLongPress();
+                                    const rowEl = e.currentTarget.parentElement;
+                                    const rowHeight = Math.max(52, rowEl?.getBoundingClientRect().height || 60);
+                                    try {
+                                      e.currentTarget.setPointerCapture(e.pointerId);
+                                    } catch {
+                                      // ignore
+                                    }
+                                    pointerDragRef.current = {
+                                      active: true,
+                                      fromIdx: queueIndex,
+                                      overIdx: queueIndex,
+                                      startY: e.clientY,
+                                      rowHeight,
+                                      pointerId: e.pointerId,
+                                    };
+                                    setDragFromIdx(queueIndex);
+                                    setDragOverIdx(queueIndex);
+                                    setDragDeltaY(0);
+                                  }}
+                                  onPointerMove={(e) => {
+                                    const d = pointerDragRef.current;
+                                    if (!d || !d.active || d.pointerId !== e.pointerId) return;
+                                    e.stopPropagation();
+                                    const dy = e.clientY - d.startY;
+                                    const stepShift = Math.round(dy / d.rowHeight);
+                                    const nextOver = Math.max(
+                                      minQueueIdx,
+                                      Math.min(maxQueueIdx, d.fromIdx + stepShift)
+                                    );
+                                    d.overIdx = nextOver;
+                                    setDragDeltaY(dy);
+                                    setDragOverIdx(nextOver);
+                                  }}
+                                  onPointerUp={(e) => {
+                                    const d = pointerDragRef.current;
+                                    if (!d || d.pointerId !== e.pointerId) return;
+                                    e.stopPropagation();
+                                    try {
+                                      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+                                        e.currentTarget.releasePointerCapture(e.pointerId);
+                                      }
+                                    } catch {
+                                      // ignore
+                                    }
+                                    const from = d.fromIdx;
+                                    const to = d.overIdx;
+                                    pointerDragRef.current = null;
+                                    setDragFromIdx(null);
+                                    setDragOverIdx(null);
+                                    setDragDeltaY(0);
+                                    if (onReorderQueue && from !== to) {
+                                      onReorderQueue(from, to);
+                                    }
+                                  }}
+                                  onPointerCancel={(e) => {
+                                    const d = pointerDragRef.current;
+                                    if (!d || d.pointerId !== e.pointerId) return;
+                                    pointerDragRef.current = null;
+                                    setDragFromIdx(null);
+                                    setDragOverIdx(null);
+                                    setDragDeltaY(0);
+                                  }}
+                                  className="w-7 h-9 -ml-1 shrink-0 flex items-center justify-center text-[var(--text-secondary)]/70 hover:text-[var(--text-primary)] cursor-grab active:cursor-grabbing disabled:opacity-30 touch-none"
                                 >
-                                  <GripVertical className="w-4 h-4" />
-                                </span>
+                                  <GripVertical className="w-4 h-4 pointer-events-none" />
+                                </button>
                               )}
 
                               <button

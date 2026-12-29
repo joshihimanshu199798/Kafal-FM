@@ -274,6 +274,7 @@ import {
   sanitizeTrackMetadata,
 } from './utils/trackMetadataParser';
 import {
+  getPlaybackProgressSnapshot,
   resetPlaybackProgress,
   updatePlaybackProgress,
 } from './utils/playbackProgressStore';
@@ -8327,6 +8328,99 @@ export function App() {
     };
   }, [activePlaylistId, selectedPlaylist, activeMix, resolvedCurrentTrack]);
 
+  // Desktop keyboard shortcuts (ignored when typing inside inputs/textareas/selects)
+  useEffect(() => {
+    if (showWelcomeScreen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (
+        tag === 'input' ||
+        tag === 'textarea' ||
+        tag === 'select' ||
+        target?.isContentEditable
+      ) {
+        if (e.key === 'Escape' && isSearchOpen) {
+          setIsSearchOpen(false);
+        }
+        return;
+      }
+
+      if (e.code === 'Space' || e.key === ' ') {
+        if (tag === 'button' || tag === 'a') return;
+        e.preventDefault();
+        handlePlayPause();
+        return;
+      }
+
+      if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        if (e.shiftKey) {
+          handleNextTrack();
+        } else {
+          const snap = getPlaybackProgressSnapshot();
+          const dur = snap.duration > 0 ? snap.duration : resolvedCurrentTrack?.durationSeconds || 240;
+          const next = Math.min(Math.max(0, dur - 0.8), Math.max(0, snap.currentTime) + 5);
+          handleSeek(next);
+        }
+        return;
+      }
+
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        if (e.shiftKey) {
+          handlePrevTrack();
+        } else {
+          const snap = getPlaybackProgressSnapshot();
+          const next = Math.max(0, snap.currentTime - 5);
+          handleSeek(next);
+        }
+        return;
+      }
+
+      const lower = e.key.toLowerCase();
+      if (lower === 'm') {
+        e.preventDefault();
+        handleToggleMute();
+        return;
+      }
+
+      if (lower === 'l') {
+        if (resolvedCurrentTrack) {
+          e.preventDefault();
+          handleToggleFavorite(resolvedCurrentTrack.id);
+        }
+        return;
+      }
+
+      if (e.key === '/') {
+        e.preventDefault();
+        setIsSearchOpen(true);
+        window.setTimeout(() => searchInputRef.current?.focus(), 60);
+        return;
+      }
+
+      if (e.key === 'Escape') {
+        handleAndroidBackPress();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [
+    showWelcomeScreen,
+    isSearchOpen,
+    resolvedCurrentTrack,
+    handlePlayPause,
+    handleNextTrack,
+    handlePrevTrack,
+    handleSeek,
+    handleToggleMute,
+    handleToggleFavorite,
+    handleAndroidBackPress,
+  ]);
+
   // One-Time Welcome Screen: rendered ONLY on first-time visit (or after Reset All Preferences),
   // decided synchronously from localStorage before rendering the Explore shell (zero flicker).
   if (showWelcomeScreen) {
@@ -8400,9 +8494,9 @@ export function App() {
                 }}
                 aria-label="Search music"
                 title="Search"
-                className="w-9 h-9 rounded-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--accent)]/50 flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer active:scale-95 shrink-0"
+                className="kafal-search-trigger w-9 h-9 rounded-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--accent)]/50 flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/50"
               >
-                <Search className="w-[17px] h-[17px]" />
+                <Search className="kafal-search-icon w-[17px] h-[17px]" />
               </button>
             </div>
 
@@ -8435,17 +8529,29 @@ export function App() {
                 onClick={() => {
                   const next = theme === 'nanda-devi-dark' ? 'light' : 'dark';
                   handleChangeThemePreference(next);
-                  showToast(next === 'light' ? 'Switched to Graphite Light' : 'Switched to Graphite Obsidian');
+                  showToast(next === 'light' ? 'Light mode' : 'Dark mode');
                 }}
-                aria-label={theme === 'nanda-devi-dark' ? 'Switch to Graphite Light' : 'Switch to Graphite Obsidian'}
+                aria-label={theme === 'nanda-devi-dark' ? 'Switch to Light mode' : 'Switch to Dark mode'}
                 title={theme === 'nanda-devi-dark' ? 'Light theme' : 'Dark theme'}
-                className="w-9 h-9 rounded-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--accent)]/50 flex items-center justify-center text-[var(--text-primary)] transition-colors cursor-pointer active:scale-95"
+                className="kafal-theme-toggle w-9 h-9 rounded-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--accent)]/50 flex items-center justify-center text-[var(--text-primary)] cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/50"
               >
-                {theme === 'nanda-devi-dark' ? (
-                  <Sun className="w-[17px] h-[17px]" />
-                ) : (
-                  <Moon className="w-[17px] h-[17px]" />
-                )}
+                <span key={theme} className="kafal-theme-burst" aria-hidden="true" />
+                <span className="relative w-[17px] h-[17px] block" aria-hidden="true">
+                  <Sun
+                    className={`kafal-theme-icon w-[17px] h-[17px] ${
+                      theme === 'nanda-devi-dark'
+                        ? 'opacity-100 scale-100 rotate-0'
+                        : 'opacity-0 scale-0 rotate-90'
+                    }`}
+                  />
+                  <Moon
+                    className={`kafal-theme-icon w-[17px] h-[17px] ${
+                      theme === 'nanda-devi-dark'
+                        ? 'opacity-0 scale-0 -rotate-90'
+                        : 'opacity-100 scale-100 rotate-0'
+                    }`}
+                  />
+                </span>
               </button>
               <button
                 type="button"
@@ -9503,7 +9609,91 @@ export function App() {
                       </button>
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const targetArtists = artistOnlyFollowing
+                            ? scopedFollowedArtists
+                            : filteredArtists;
+                          const nameSet = new Set(
+                            targetArtists.map((a) => a.name.toLowerCase())
+                          );
+                          const pool = (
+                            artistScopeMode === 'my-languages' ? modeTracks : allTracks
+                          ).filter((t) => {
+                            if (
+                              artistLanguageFilter !== 'all' &&
+                              t.language !== artistLanguageFilter
+                            ) {
+                              return false;
+                            }
+                            if (nameSet.size === 0) return true;
+                            const artLower = (t.artist || '').toLowerCase();
+                            for (const n of nameSet) {
+                              if (artLower.includes(n)) return true;
+                            }
+                            return false;
+                          });
+                          const queue =
+                            pool.length > 0
+                              ? pool
+                              : artistScopeMode === 'my-languages'
+                                ? modeTracks
+                                : allTracks;
+                          if (queue.length > 0) {
+                            handleSelectTrack(queue[0], queue, 0);
+                            showToast(`Playing top songs (${queue.length})`);
+                          }
+                        }}
+                        className="min-h-[38px] px-3.5 py-1.5 rounded-full bg-[var(--accent)] text-[#080A09] text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5 active:scale-95 transition-transform"
+                      >
+                        <Play className="w-3.5 h-3.5 fill-current" />
+                        <span>Play Top</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const targetArtists = artistOnlyFollowing
+                            ? scopedFollowedArtists
+                            : filteredArtists;
+                          const nameSet = new Set(
+                            targetArtists.map((a) => a.name.toLowerCase())
+                          );
+                          const pool = (
+                            artistScopeMode === 'my-languages' ? modeTracks : allTracks
+                          ).filter((t) => {
+                            if (
+                              artistLanguageFilter !== 'all' &&
+                              t.language !== artistLanguageFilter
+                            ) {
+                              return false;
+                            }
+                            if (nameSet.size === 0) return true;
+                            const artLower = (t.artist || '').toLowerCase();
+                            for (const n of nameSet) {
+                              if (artLower.includes(n)) return true;
+                            }
+                            return false;
+                          });
+                          const queue =
+                            pool.length > 0
+                              ? pool
+                              : artistScopeMode === 'my-languages'
+                                ? modeTracks
+                                : allTracks;
+                          if (queue.length > 0) {
+                            handleShuffleQueue(queue);
+                            showToast(`Shuffling ${queue.length} artist songs`);
+                          }
+                        }}
+                        className="min-h-[38px] px-3.5 py-1.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--accent)]/50 text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5 text-[var(--text-primary)] active:scale-95 transition-all"
+                      >
+                        <Shuffle className="w-3.5 h-3.5" />
+                        <span>Shuffle</span>
+                      </button>
+
                       <button
                         type="button"
                         onClick={() => setArtistOnlyFollowing((prev) => !prev)}
@@ -10620,6 +10810,8 @@ export function App() {
               volume={volume}
               isMuted={isMuted}
               sleepTimerMode={sleepTimerMode}
+              sleepTimeRemainingSec={sleepTimeRemainingSec}
+              isSleepFadingOut={isSleepFadingOut}
               playbackRate={playbackRate}
               eqPreset={eqPreset}
               isDark={theme === 'nanda-devi-dark'}
@@ -10942,8 +11134,96 @@ export function App() {
               inputRef={searchInputRef}
             />
 
+            {/* Quick Search Filter Chips: All | Songs | Artists | Albums */}
+            <div
+              role="tablist"
+              aria-label="Filter search results"
+              className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-0.5"
+            >
+              {(
+                [
+                  {
+                    id: 'all',
+                    label: 'All',
+                    count:
+                      searchQuery.trim().length > 0
+                        ? localSearchMatches.length +
+                          searchMatchingArtists.length +
+                          searchMatchingAlbums.length
+                        : null,
+                  },
+                  {
+                    id: 'songs',
+                    label: 'Songs',
+                    count: searchQuery.trim().length > 0 ? localSearchMatches.length : null,
+                  },
+                  {
+                    id: 'artists',
+                    label: 'Artists',
+                    count: searchQuery.trim().length > 0 ? searchMatchingArtists.length : null,
+                  },
+                  {
+                    id: 'albums',
+                    label: 'Albums',
+                    count: searchQuery.trim().length > 0 ? searchMatchingAlbums.length : null,
+                  },
+                ] as const
+              ).map((tab) => {
+                const isSelected = searchFilterTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isSelected}
+                    onClick={() => setSearchFilterTab(tab.id)}
+                    className={`h-8 px-3.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1.5 transition-all active:scale-95 ${
+                      isSelected
+                        ? 'bg-[var(--accent)] text-[#080A09] border border-[var(--accent)]'
+                        : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-hairline)] hover:border-[var(--accent)]/40'
+                    }`}
+                  >
+                    <span>{tab.label}</span>
+                    {tab.count !== null && (
+                      <span
+                        className={`font-mono text-[10px] tabular-nums ${
+                          isSelected ? 'text-[#080A09]/75' : 'text-[var(--text-muted)]'
+                        }`}
+                      >
+                        {tab.count}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Scoped empty-filter hint when query has matches in another category */}
+            {searchQuery.trim().length > 0 &&
+              searchFilterTab !== 'all' &&
+              ((searchFilterTab === 'songs' && localSearchMatches.length === 0) ||
+                (searchFilterTab === 'artists' && searchMatchingArtists.length === 0) ||
+                (searchFilterTab === 'albums' && searchMatchingAlbums.length === 0)) &&
+              (localSearchMatches.length > 0 ||
+                searchMatchingArtists.length > 0 ||
+                searchMatchingAlbums.length > 0) && (
+                <div className="px-4 py-3.5 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] flex items-center justify-between gap-3">
+                  <p className="text-xs text-[var(--text-secondary)]">
+                    No {searchFilterTab} matched &ldquo;{searchQuery.trim()}&rdquo;.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setSearchFilterTab('all')}
+                    className="h-7 px-3 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-[11px] font-semibold text-[var(--text-primary)] hover:border-[var(--accent)]/50 cursor-pointer shrink-0"
+                  >
+                    Show All
+                  </button>
+                </div>
+              )}
+
             {/* Vibrant Genre & Style Browse Cards (Strict Exact Matching, Shown When Query Is Empty) */}
-            {searchQuery.trim().length === 0 && (
+            {searchQuery.trim().length === 0 &&
+              (searchFilterTab === 'all' || searchFilterTab === 'songs') && (
               <SearchGenreBrowseGrid
                 tracks={modeTracks}
                 currentTrack={resolvedCurrentTrack}
@@ -10976,8 +11256,23 @@ export function App() {
               />
             )}
 
+            {/* Empty-query prompt when Artists or Albums chip is active */}
+            {searchQuery.trim().length === 0 &&
+              (searchFilterTab === 'artists' || searchFilterTab === 'albums') && (
+                <div className="px-4 py-5 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-center space-y-1">
+                  <p className="text-sm font-semibold text-[var(--text-primary)]">
+                    Search {searchFilterTab === 'artists' ? 'Artists' : 'Albums'}
+                  </p>
+                  <p className="text-xs text-[var(--text-secondary)]">
+                    Start typing above to filter {searchFilterTab} instantly.
+                  </p>
+                </div>
+              )}
+
             {/* Search-to-Playlist Intelligence: Instant Generated Playlists */}
-            {searchQuery.trim().length >= 2 && searchGeneratedPlaylists.length > 0 && (
+            {searchQuery.trim().length >= 2 &&
+              (searchFilterTab === 'all' || searchFilterTab === 'albums') &&
+              searchGeneratedPlaylists.length > 0 && (
               <SearchGeneratedPlaylistsStrip
                 playlists={searchGeneratedPlaylists}
                 activeMixId={activeAutoMixId}
@@ -10988,45 +11283,6 @@ export function App() {
                 }}
               />
             )}
-
-            {/* Search Result Filter Tabs: All | Songs | Albums | Artists */}
-            {searchQuery.trim().length > 0 &&
-              (localSearchMatches.length > 0 ||
-                searchMatchingAlbums.length > 0 ||
-                searchMatchingArtists.length > 0) && (
-                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-1">
-                  {(
-                    [
-                      { id: 'all', label: 'All' },
-                      {
-                        id: 'songs',
-                        label: `Tracks (${localSearchMatches.length})`,
-                      },
-                      {
-                        id: 'albums',
-                        label: `Playlists (${searchMatchingAlbums.length})`,
-                      },
-                      {
-                        id: 'artists',
-                        label: `Artists (${searchMatchingArtists.length})`,
-                      },
-                    ] as const
-                  ).map((tab) => (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      onClick={() => setSearchFilterTab(tab.id)}
-                      className={`h-8 px-3 rounded-[6px] text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                        searchFilterTab === tab.id
-                          ? 'bg-[var(--accent)] text-[#080A09] border border-[var(--accent)]'
-                          : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-hairline)]'
-                      }`}
-                    >
-                      {tab.label}
-                    </button>
-                  ))}
-                </div>
-              )}
 
             {/* Dedicated Albums Row inside Search Overlay */}
             {searchQuery.trim().length > 0 &&

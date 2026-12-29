@@ -241,6 +241,8 @@ export interface DeckLoadOptions {
   startTimeSec?: number;
   autoplay?: boolean;
   loop?: boolean;
+  preload?: 'auto' | 'metadata' | 'none';
+  loadTimeoutMs?: number;
   forceStandardPlayback?: boolean;
   onCorsFallback?: (url: string) => void;
   onFatalError?: (err: unknown) => void;
@@ -289,7 +291,8 @@ export class AudioDspEngine {
   private activeDeckId: 'A' | 'B' = 'A';
   private masterVolume = 1;
   private isMuted = false;
-  private crossfadeRafId: number | null = null;
+  private crossfadeIntervalId: number | null = null;
+  private crossfadeToken = 0;
   private isCrossfading = false;
 
   private deckA: DeckSlot = {
@@ -392,6 +395,14 @@ export class AudioDspEngine {
 
   public getDeckAudioElement(id: 'A' | 'B'): HTMLAudioElement | null {
     const slot = this.getDeckSlot(id);
+    return slot.activeMode === 'dsp' ? slot.corsAudio : slot.standardAudio;
+  }
+
+  public getIncomingDeckAudioElement(): HTMLAudioElement | null {
+    if (!this.isCrossfading) return null;
+    const standbyId = this.getStandbyDeckId();
+    const slot = this.getDeckSlot(standbyId);
+    if (!slot.currentUrl) return null;
     return slot.activeMode === 'dsp' ? slot.corsAudio : slot.standardAudio;
   }
 
@@ -752,16 +763,24 @@ export class AudioDspEngine {
 
       const onError = () => finish(false);
 
+      const loadTimeoutMs =
+        typeof options.loadTimeoutMs === 'number' && options.loadTimeoutMs >= 1500
+          ? options.loadTimeoutMs
+          : options.autoplay === false
+            ? 6500
+            : 5500;
+
       const timer = window.setTimeout(() => {
-        // Do not hang forever if network is slow — let caller decide or fall back
+        // Consider element ready if it has at least current frame data (readyState >= 2) or metadata
         finish(el.readyState >= 1);
-      }, 3800);
+      }, loadTimeoutMs);
 
       el.addEventListener('loadedmetadata', onReady);
       el.addEventListener('canplay', onReady);
       el.addEventListener('error', onError);
 
       try {
+        el.preload = options.preload || 'auto';
         el.loop = Boolean(options.loop || streamUrl.startsWith('data:audio/wav'));
         el.playbackRate = options.playbackRate || 1;
         el.muted = Boolean(options.muted ?? this.isMuted);
@@ -776,12 +795,18 @@ export class AudioDspEngine {
   /**
    * Executes an equal-power dual-deck crossfade from the current active deck
    * to the standby deck over `durationSeconds` (0s to 8s).
+   * - Waits briefly (up to 1.2s) for the incoming standby deck to actually buffer/start
+   *   so slow networks never create an audible silence dip.
+   * - Uses Web Audio sample-accurate gain curves when both decks share the DSP bus.
+   * - Uses a background-safe 40ms interval timer instead of requestAnimationFrame so
+   *   crossfades complete reliably even when the screen locks or tab backgrounds.
    */
   public startCrossfadeToStandby(
     durationSeconds: number,
     onComplete?: (newActiveDeck: 'A' | 'B') => void
-  ): void {
+  ): HTMLAudioElement | null {
     this.cancelCrossfade();
+    const token = ++this.crossfadeToken;
 
     const clampedSec = Math.max(
       0,
@@ -793,62 +818,122 @@ export class AudioDspEngine {
     const incomingEl = this.getDeckAudioElement(incomingId);
 
     if (!incomingEl || !incoming.currentUrl) {
-      return;
+      return null;
     }
 
-    if (clampedSec <= 0.05) {
+    const finalizeHandoff = () => {
+      if (token !== this.crossfadeToken) return;
+      if (this.crossfadeIntervalId !== null) {
+        window.clearInterval(this.crossfadeIntervalId);
+        this.crossfadeIntervalId = null;
+      }
+      this.isCrossfading = false;
       outgoing.softwareGain = 0;
       incoming.softwareGain = 1;
       this.syncDeckElementVolumes();
       this.pauseAndClearElement(this.getDeckAudioElement(outgoing.id));
       outgoing.currentUrl = '';
       this.activeDeckId = incomingId;
-      void incomingEl.play().catch(() => {});
-      this.isCrossfading = false;
       this.emitStatus();
       onComplete?.(incomingId);
-      return;
-    }
+    };
+
+    const runFadeCurve = () => {
+      if (token !== this.crossfadeToken) return;
+      if (clampedSec <= 0.05) {
+        finalizeHandoff();
+        return;
+      }
+
+      const bothDsp =
+        outgoing.activeMode === 'dsp' &&
+        incoming.activeMode === 'dsp' &&
+        outgoing.deckGainNode &&
+        incoming.deckGainNode &&
+        this.audioCtx &&
+        this.audioCtx.state === 'running';
+
+      if (bothDsp && this.audioCtx && outgoing.deckGainNode && incoming.deckGainNode) {
+        const steps = 64;
+        const outCurve = new Float32Array(steps);
+        const inCurve = new Float32Array(steps);
+        for (let i = 0; i < steps; i += 1) {
+          const p = i / (steps - 1);
+          outCurve[i] = Math.cos(p * Math.PI * 0.5);
+          inCurve[i] = Math.sin(p * Math.PI * 0.5);
+        }
+        const t0 = this.audioCtx.currentTime;
+        try {
+          outgoing.deckGainNode.gain.cancelScheduledValues(t0);
+          incoming.deckGainNode.gain.cancelScheduledValues(t0);
+          outgoing.deckGainNode.gain.setValueCurveAtTime(outCurve, t0, clampedSec);
+          incoming.deckGainNode.gain.setValueCurveAtTime(inCurve, t0, clampedSec);
+        } catch {
+          // Fall through cleanly to interval stepping below
+        }
+      }
+
+      const startTime = performance.now();
+      const durationMs = clampedSec * 1000;
+
+      this.crossfadeIntervalId = window.setInterval(() => {
+        if (token !== this.crossfadeToken) {
+          if (this.crossfadeIntervalId !== null) {
+            window.clearInterval(this.crossfadeIntervalId);
+            this.crossfadeIntervalId = null;
+          }
+          return;
+        }
+        const progress = Math.max(0, Math.min(1, (performance.now() - startTime) / durationMs));
+        // Equal-power sinusoidal curve keeps perceived loudness smooth
+        outgoing.softwareGain = Math.cos(progress * Math.PI * 0.5);
+        incoming.softwareGain = Math.sin(progress * Math.PI * 0.5);
+        if (!bothDsp) {
+          this.syncDeckElementVolumes();
+        }
+        if (progress >= 1) {
+          finalizeHandoff();
+        }
+      }, 40);
+    };
 
     this.isCrossfading = true;
     this.emitStatus();
     incoming.softwareGain = 0;
     this.syncDeckElementVolumes();
-    void incomingEl.play().catch(() => {});
 
-    const startTime = performance.now();
-    const durationMs = clampedSec * 1000;
-
-    const step = (now: number) => {
-      const progress = Math.max(0, Math.min(1, (now - startTime) / durationMs));
-      // Equal-power sinusoidal curve keeps perceived loudness smooth
-      outgoing.softwareGain = Math.cos(progress * Math.PI * 0.5);
-      incoming.softwareGain = Math.sin(progress * Math.PI * 0.5);
-      this.syncDeckElementVolumes();
-
-      if (progress < 1) {
-        this.crossfadeRafId = window.requestAnimationFrame(step);
-      } else {
-        this.crossfadeRafId = null;
-        this.isCrossfading = false;
-        outgoing.softwareGain = 0;
-        incoming.softwareGain = 1;
-        this.syncDeckElementVolumes();
-        this.pauseAndClearElement(this.getDeckAudioElement(outgoing.id));
-        outgoing.currentUrl = '';
-        this.activeDeckId = incomingId;
-        this.emitStatus();
-        onComplete?.(incomingId);
+    const waitForIncomingReady = new Promise<void>((resolve) => {
+      if (incomingEl.readyState >= 2) {
+        resolve();
+        return;
       }
-    };
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        incomingEl.removeEventListener('playing', finish);
+        incomingEl.removeEventListener('canplay', finish);
+        window.clearTimeout(guardTimer);
+        resolve();
+      };
+      incomingEl.addEventListener('playing', finish);
+      incomingEl.addEventListener('canplay', finish);
+      const guardTimer = window.setTimeout(finish, 800);
+    });
 
-    this.crossfadeRafId = window.requestAnimationFrame(step);
+    void incomingEl.play().catch(() => {});
+    void waitForIncomingReady.then(() => {
+      if (token !== this.crossfadeToken) return;
+      runFadeCurve();
+    });
+    return incomingEl;
   }
 
   public cancelCrossfade(): void {
-    if (this.crossfadeRafId !== null) {
-      window.cancelAnimationFrame(this.crossfadeRafId);
-      this.crossfadeRafId = null;
+    this.crossfadeToken += 1;
+    if (this.crossfadeIntervalId !== null) {
+      window.clearInterval(this.crossfadeIntervalId);
+      this.crossfadeIntervalId = null;
     }
     this.isCrossfading = false;
   }
