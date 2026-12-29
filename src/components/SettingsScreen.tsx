@@ -41,6 +41,7 @@ import {
   formatStorageBytes,
   inspectLocalStorageUsage,
 } from '../utils/settingsStorage';
+import { useAccentTheme } from '../utils/accentTheme';
 import {
   AudioDspRuntimeStatus,
   AudioDspSettings,
@@ -259,6 +260,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
     null | 'history' | 'recommendations' | 'artwork'
   >(null);
   const playbackEngine = useAudioEngine();
+  const { accentHex, setAccent, presets } = useAccentTheme();
   const [logCopyStatus, setLogCopyStatus] = useState<'idle' | 'copied' | 'error'>('idle');
   const resolvedLogCount =
     typeof playbackLogCount === 'number'
@@ -640,13 +642,16 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 Appearance
               </h2>
               <p className="text-xs kafal-text-secondary leading-relaxed">
-                Switch anytime between crisp White and Obsidian Pulse dark mode. Both keep the coral-crimson accent.
+                Switch between light and dark mode, and customize your accent color anytime.
               </p>
             </div>
             <div className="flex items-center gap-1.5 shrink-0" aria-hidden="true">
               <span className="w-4 h-4 rounded-full bg-white border border-black/15" />
               <span className="w-4 h-4 rounded-full bg-[#09090B] border border-white/20" />
-              <span className="w-4 h-4 rounded-full bg-[#FF3B5C]" />
+              <span
+                className="w-4 h-4 rounded-full border border-black/10"
+                style={{ backgroundColor: accentHex }}
+              />
             </div>
           </div>
 
@@ -669,10 +674,15 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   role="radio"
                   aria-checked={active}
                   onClick={() => onChangeThemePreference(id)}
+                  style={
+                    active
+                      ? { backgroundColor: 'var(--accent)', color: 'var(--accent-on-solid, #080A09)' }
+                      : undefined
+                  }
                   className={`min-h-[44px] px-3 rounded-2xl text-xs font-bold inline-flex items-center justify-center gap-1.5 border transition-all cursor-pointer kafal-press ${
                     active
-                      ? 'bg-[#FF3B5C] text-white border-transparent shadow-sm'
-                      : 'bg-white dark:bg-[#1C1C21] text-[#09090B] dark:text-[#A1A1AA] border-black/[0.08] dark:border-white/[0.08] hover:border-[#FF3B5C]/40'
+                      ? 'border-transparent shadow-sm'
+                      : 'bg-[var(--bg-canvas)] text-[var(--text-primary)] border-[var(--border-hairline)] hover:border-[var(--accent)]/50'
                   }`}
                 >
                   <Icon className="w-3.5 h-3.5 shrink-0" />
@@ -680,6 +690,56 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 </button>
               );
             })}
+          </div>
+
+          {/* Accent Color Picker */}
+          <div className="space-y-2 pt-1 border-t border-[var(--border-hairline)]">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-bold uppercase tracking-[0.06em] kafal-text-secondary">
+                Accent Color
+              </span>
+              <span className="font-mono text-[11px] tabular-nums kafal-text-secondary">
+                {accentHex}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {presets.map((preset) => {
+                const isSelected = accentHex.toUpperCase() === preset.hex.toUpperCase();
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => setAccent(preset.hex)}
+                    title={preset.label}
+                    aria-label={`Set accent color to ${preset.label}`}
+                    aria-pressed={isSelected}
+                    style={{ backgroundColor: preset.hex }}
+                    className={`w-8 h-8 rounded-full transition-transform cursor-pointer active:scale-90 flex items-center justify-center ${
+                      isSelected
+                        ? 'ring-2 ring-offset-2 ring-offset-[var(--bg-surface)] ring-[var(--text-primary)] scale-105'
+                        : 'hover:scale-105 border border-black/15 dark:border-white/15'
+                    }`}
+                  >
+                    {isSelected && (
+                      <Check className="w-3.5 h-3.5 text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.6)]" />
+                    )}
+                  </button>
+                );
+              })}
+              <label
+                title="Custom accent color"
+                aria-label="Pick custom accent color"
+                className="w-8 h-8 rounded-full border border-dashed border-[var(--border-ink)] bg-[var(--bg-canvas)] flex items-center justify-center text-[11px] font-bold kafal-text-secondary hover:border-[var(--accent)] cursor-pointer overflow-hidden"
+              >
+                +
+                <input
+                  type="color"
+                  value={accentHex}
+                  onChange={(e) => setAccent(e.target.value)}
+                  className="sr-only"
+                />
+              </label>
+            </div>
           </div>
         </section>
 

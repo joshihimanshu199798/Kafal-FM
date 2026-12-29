@@ -97,8 +97,12 @@ export const UnifiedBottomCapsuleDock: React.FC<UnifiedBottomCapsuleDockProps> =
 
   return (
     <div
-      className="fixed inset-x-0 bottom-0 z-40 pointer-events-none flex flex-col gap-2 px-3 pt-1"
-      style={{ paddingBottom: 'max(10px, env(safe-area-inset-bottom, 0px))' }}
+      className="fixed inset-x-0 bottom-0 z-40 pointer-events-none flex flex-col gap-2 px-3 pt-4"
+      style={{
+        paddingBottom: 'max(10px, env(safe-area-inset-bottom, 0px))',
+        background:
+          'linear-gradient(to top, var(--bg-canvas) 0%, color-mix(in srgb, var(--bg-canvas) 82%, transparent) 55%, transparent 100%)',
+      }}
     >
       {/* Docked 3-State Mini-Player above the 4-tab bar */}
       {heroPlayer ? (
@@ -106,7 +110,7 @@ export const UnifiedBottomCapsuleDock: React.FC<UnifiedBottomCapsuleDockProps> =
       ) : (
         currentTrack &&
         !isNowPlayingOpen && (
-          <div className="pointer-events-auto w-full sm:max-w-[520px] sm:mx-auto rounded-2xl bg-[var(--bg-surface)]/97 border border-[var(--border-hairline)] overflow-hidden">
+          <div className="kafal-dock-frosted pointer-events-auto w-full sm:max-w-[520px] sm:mx-auto rounded-2xl border overflow-hidden">
             <LegacyProgressHairline
               trackId={currentTrack.id}
               trackDurationSeconds={currentTrack.durationSeconds}
@@ -127,7 +131,7 @@ export const UnifiedBottomCapsuleDock: React.FC<UnifiedBottomCapsuleDockProps> =
                   alt={displayTitle}
                   variant="tile"
                   loading="eager"
-                  className="w-[38px] h-[38px] rounded-xl overflow-hidden shrink-0 border border-[var(--border-hairline)]"
+                  className="w-[38px] h-[38px] rounded-xl overflow-hidden shrink-0 border border-[var(--border-glass)]"
                   imgClassName="w-full h-full object-cover"
                 />
                 <div className="min-w-0 flex-1">
@@ -143,7 +147,8 @@ export const UnifiedBottomCapsuleDock: React.FC<UnifiedBottomCapsuleDockProps> =
                 type="button"
                 onClick={onPlayPause}
                 aria-label={isPlaying ? 'Pause' : 'Play'}
-                className="w-9 h-9 rounded-full bg-[var(--accent)] text-[#080A09] flex items-center justify-center cursor-pointer active:scale-92 shrink-0"
+                style={{ color: 'var(--accent-on-solid, #080A09)' }}
+                className="w-9 h-9 rounded-full bg-[var(--accent)] flex items-center justify-center cursor-pointer active:scale-92 shrink-0"
               >
                 {isPlaying ? (
                   <Pause className="w-4 h-4 fill-current" />
@@ -159,7 +164,7 @@ export const UnifiedBottomCapsuleDock: React.FC<UnifiedBottomCapsuleDockProps> =
       {/* Restored 4-Tab Pill Switcher: Explore · Artists · Library · Profile */}
       <nav
         aria-label="Primary Navigation"
-        className="pointer-events-auto w-full sm:max-w-[520px] sm:mx-auto rounded-full bg-[var(--bg-surface)]/97 border border-[var(--border-hairline)] select-none px-1.5 py-1"
+        className="kafal-dock-frosted pointer-events-auto w-full sm:max-w-[520px] sm:mx-auto rounded-full border select-none px-1.5 py-1"
       >
         <div className="grid grid-cols-4 items-center gap-1">
           {NAV_TABS.map(({ id, label, testId, Icon }) => {
@@ -171,13 +176,22 @@ export const UnifiedBottomCapsuleDock: React.FC<UnifiedBottomCapsuleDockProps> =
                 data-testid={testId}
                 onClick={() => onSelectTab(id)}
                 aria-current={isActive ? 'page' : undefined}
-                className={`relative h-11 rounded-full flex flex-col items-center justify-center gap-0.5 text-[10.5px] font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                style={
                   isActive
-                    ? 'bg-[var(--accent)]/14 text-[var(--accent)]'
-                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    ? {
+                        backgroundColor: 'color-mix(in srgb, var(--accent) 20%, transparent)',
+                        borderColor: 'color-mix(in srgb, var(--accent) 42%, transparent)',
+                        color: 'var(--accent-text)',
+                      }
+                    : undefined
+                }
+                className={`relative h-11 rounded-full border border-transparent flex flex-col items-center justify-center gap-0.5 text-[10.5px] font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                  isActive
+                    ? ''
+                    : 'text-[var(--text-primary)]/75 hover:text-[var(--text-primary)]'
                 }`}
               >
-                <Icon className={`w-[18px] h-[18px] ${isActive ? 'stroke-[2.3]' : 'stroke-[1.8]'}`} />
+                <Icon className={`w-[18px] h-[18px] ${isActive ? 'stroke-[2.4]' : 'stroke-[1.9]'}`} />
                 <span className="leading-none">{label}</span>
               </button>
             );

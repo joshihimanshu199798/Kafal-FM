@@ -26,11 +26,11 @@ interface FullBleedHeroArtworkProps {
 }
 
 /**
- * Seamless edge-to-edge hero artwork stage:
- * - Zero hard rounded-bottom border cutoff — melts naturally into the tinted canvas below
- *   via a multi-stop vertical gradient + gentle edge vignette so any album cover blends into UI.
- * - Zero backdrop-filter blur on buttons or moving layers for locked 60fps Android WebView.
- * - Strict horizontal swipe threshold so vertical scrolling inside the player feels effortless.
+ * Crisp FULL Cover Art Stage:
+ * - Renders the COMPLETE uncropped album cover in an exact `aspect-square` rounded frame
+ *   below the floating Collapse (v) & More (...) buttons — ZERO cropped text, faces, or black void!
+ * - Subtle ambient song-color glow behind the frame blends smoothly into the Graphite canvas.
+ * - Zero GPU blur lag; strict horizontal swipe threshold preserves effortless vertical scrolling.
  */
 export const FullBleedHeroArtwork: React.FC<FullBleedHeroArtworkProps> = memo(
   ({
@@ -95,12 +95,10 @@ export const FullBleedHeroArtwork: React.FC<FullBleedHeroArtworkProps> = memo(
     const burstTimerRef = useRef<number | null>(null);
     const rippleTimerRef = useRef<number | null>(null);
 
-    const onCollapseRef = useRef(onCollapse);
     const onPrevRef = useRef(onPrevTrack);
     const onNextRef = useRef(onNextTrack);
     const onSeekByRef = useRef(onSeekBy);
     const onTogglePlayRef = useRef(onTogglePlay);
-    onCollapseRef.current = onCollapse;
     onPrevRef.current = onPrevTrack;
     onNextRef.current = onNextTrack;
     onSeekByRef.current = onSeekBy;
@@ -187,7 +185,6 @@ export const FullBleedHeroArtwork: React.FC<FullBleedHeroArtworkProps> = memo(
             }
           } else if (Math.abs(dy) > 10 && Math.abs(dy) >= Math.abs(dx)) {
             g.axis = 'y';
-            // Release immediately so native vertical scrolling takes over at 60fps
             g.active = false;
             return;
           }
@@ -284,83 +281,11 @@ export const FullBleedHeroArtwork: React.FC<FullBleedHeroArtworkProps> = memo(
 
     return (
       <div
-        data-testid="hero-fullbleed-artwork"
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerEnd}
-        onPointerCancel={handlePointerEnd}
-        onLostPointerCapture={handlePointerEnd}
-        onClick={handleArtClick}
-        style={{
-          touchAction: 'pan-y',
-          transform: 'translateZ(0)',
-        }}
-        className="relative w-full h-full overflow-hidden select-none touch-pan-y"
+        className="w-full max-w-xl mx-auto px-2.5 sm:px-4 flex-1 min-h-0 flex flex-col gap-2.5"
+        style={{ paddingTop: 'max(10px, env(safe-area-inset-top, 0px))' }}
       >
-        {/* Full-Bleed Sliding Cover Artwork (zero border cutoff, zero GPU blur) */}
-        <div
-          ref={artSlideRef}
-          style={{ transform: 'translate3d(0, 0, 0)', willChange: 'transform, opacity' }}
-          className="absolute inset-0 w-full h-full"
-        >
-          <div
-            key={trackKey}
-            style={{
-              transform: 'translate3d(0, 0, 0)',
-              animation:
-                slideDir !== 0
-                  ? 'kafal-hero-art-fade 240ms cubic-bezier(0.22, 1, 0.36, 1)'
-                  : undefined,
-            }}
-            className="w-full h-full"
-          >
-            <SafeCoverImage
-              trackId={track.id}
-              trackKey={trackKey}
-              videoId={track.youtubeId}
-              src={track.thumbnailUrl}
-              title={title}
-              artist={parsed.primaryArtist}
-              durationSeconds={track.durationSeconds}
-              alt={title}
-              variant="hero"
-              loading="eager"
-              fetchPriority="high"
-              className="w-full h-full pointer-events-none bg-transparent"
-              imgClassName="w-full h-full object-cover object-center pointer-events-none"
-            />
-          </div>
-        </div>
-
-        {/* Seamless Top Scrim for Floating Controls */}
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-black/48 via-black/18 to-transparent"
-        />
-
-        {/* Subtle Left/Right Vignette so Square Covers Blend Organically */}
-        <div
-          aria-hidden="true"
-          style={{
-            background: `linear-gradient(90deg, color-mix(in srgb, var(--bg-canvas) ${isDark ? 34 : 18}%, transparent) 0%, transparent 12%, transparent 88%, color-mix(in srgb, var(--bg-canvas) ${isDark ? 34 : 18}%, transparent) 100%)`,
-          }}
-          className="pointer-events-none absolute inset-0"
-        />
-
-        {/* Multi-Stop Seamless Bottom Melt into Tinted --bg-canvas (Zero Hard Line) */}
-        <div
-          aria-hidden="true"
-          style={{
-            background: `linear-gradient(180deg, rgba(${accentGlowRgb}, 0) 0%, rgba(${accentGlowRgb}, ${isDark ? 0.08 : 0.06}) 46%, color-mix(in srgb, var(--bg-canvas) 22%, rgba(${accentGlowRgb}, ${isDark ? 0.18 : 0.12})) 64%, color-mix(in srgb, var(--bg-canvas) 62%, transparent) 80%, color-mix(in srgb, var(--bg-canvas) 90%, transparent) 92%, var(--bg-canvas) 100%)`,
-          }}
-          className="pointer-events-none absolute inset-0"
-        />
-
-        {/* Floating Circular Collapse (left) & More Options (right) Buttons (no blur for 60fps) */}
-        <header
-          style={{ paddingTop: 'max(14px, env(safe-area-inset-top, 0px))' }}
-          className="absolute inset-x-0 top-0 z-20 px-4 flex items-center justify-between gap-2 pointer-events-none"
-        >
+        {/* Clean Header Row ABOVE the artwork so album text/faces are NEVER covered */}
+        <header className="flex items-center justify-between gap-2 px-1 shrink-0">
           <button
             type="button"
             data-art-action="true"
@@ -370,10 +295,14 @@ export const FullBleedHeroArtwork: React.FC<FullBleedHeroArtworkProps> = memo(
               onCollapse();
             }}
             aria-label="Collapse player"
-            className="pointer-events-auto w-10 h-10 rounded-full bg-black/48 hover:bg-black/68 border border-white/15 flex items-center justify-center text-white cursor-pointer active:scale-92 transition-transform shrink-0"
+            className="w-10 h-10 rounded-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] flex items-center justify-center text-[var(--text-primary)] cursor-pointer active:scale-92 transition-transform shrink-0"
           >
             <ChevronDown className="w-5 h-5" />
           </button>
+
+          <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--text-secondary)] truncate select-none">
+            Now Playing
+          </span>
 
           <button
             type="button"
@@ -384,53 +313,114 @@ export const FullBleedHeroArtwork: React.FC<FullBleedHeroArtworkProps> = memo(
               onOpenOptions();
             }}
             aria-label="Player options"
-            className="pointer-events-auto w-10 h-10 rounded-full bg-black/48 hover:bg-black/68 border border-white/15 flex items-center justify-center text-white cursor-pointer active:scale-92 transition-transform shrink-0"
+            className="w-10 h-10 rounded-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] flex items-center justify-center text-[var(--text-primary)] cursor-pointer active:scale-92 transition-transform shrink-0"
           >
             <MoreHorizontal className="w-5 h-5" />
           </button>
         </header>
 
-        {/* Double-tap ±10s Seek Floating Ripple Indicator */}
-        {seekRipple && (
+        {/* Crisp HUGE Full Square Artwork Container Filling Available Space */}
+        <div className="relative flex-1 min-h-0 w-full flex items-center justify-center">
+          {/* Soft radial song-color aura merging artwork into canvas */}
           <div
-            key={seekRipple.nonce}
             aria-hidden="true"
-            className={`pointer-events-none absolute inset-y-0 z-10 ${
-              seekRipple.side === 'left'
-                ? 'left-0 w-1/2 rounded-r-full'
-                : 'right-0 w-1/2 rounded-l-full'
-            } bg-black/40 flex flex-col items-center justify-center text-white animate-fade-in-up`}
+            style={{
+              background: `radial-gradient(circle, rgba(${accentGlowRgb}, ${isDark ? 0.36 : 0.24}) 0%, rgba(${accentGlowRgb}, ${isDark ? 0.14 : 0.08}) 50%, transparent 76%)`,
+            }}
+            className="pointer-events-none absolute -inset-4 rounded-full"
+          />
+
+          <div
+            data-testid="hero-fullbleed-artwork"
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerEnd}
+            onPointerCancel={handlePointerEnd}
+            onLostPointerCapture={handlePointerEnd}
+            onClick={handleArtClick}
+            style={{
+              touchAction: 'pan-y',
+              transform: 'translateZ(0)',
+            }}
+            className="relative w-full max-w-[min(520px,58dvh)] max-h-full aspect-square rounded-[22px] overflow-hidden border border-[var(--border-hairline)] bg-[var(--bg-surface)] select-none touch-pan-y shadow-[0_20px_54px_rgba(0,0,0,0.32)]"
           >
-            {seekRipple.side === 'left' ? (
-              <>
-                <RotateCcw className="w-6 h-6 mb-1" />
-                <span className="font-mono text-xs font-bold tabular-nums">-10s</span>
-              </>
-            ) : (
-              <>
-                <RotateCw className="w-6 h-6 mb-1" />
-                <span className="font-mono text-xs font-bold tabular-nums">+10s</span>
-              </>
+            <div
+              ref={artSlideRef}
+              style={{ transform: 'translate3d(0, 0, 0)', willChange: 'transform, opacity' }}
+              className="w-full h-full"
+            >
+              <div
+                key={trackKey}
+                style={{
+                  transform: 'translate3d(0, 0, 0)',
+                  animation:
+                    slideDir !== 0
+                      ? 'kafal-hero-art-fade 240ms cubic-bezier(0.22, 1, 0.36, 1)'
+                      : undefined,
+                }}
+                className="w-full h-full"
+              >
+                <SafeCoverImage
+                  trackId={track.id}
+                  trackKey={trackKey}
+                  videoId={track.youtubeId}
+                  src={track.thumbnailUrl}
+                  title={title}
+                  artist={parsed.primaryArtist}
+                  durationSeconds={track.durationSeconds}
+                  alt={title}
+                  variant="hero"
+                  loading="eager"
+                  fetchPriority="high"
+                  className="w-full h-full pointer-events-none bg-[var(--bg-surface)]"
+                  imgClassName="w-full h-full object-contain object-center pointer-events-none"
+                />
+              </div>
+            </div>
+
+            {/* Double-tap ±10s Seek Floating Ripple Indicator */}
+            {seekRipple && (
+              <div
+                key={seekRipple.nonce}
+                aria-hidden="true"
+                className={`pointer-events-none absolute inset-y-0 z-10 ${
+                  seekRipple.side === 'left'
+                    ? 'left-0 w-1/2 rounded-r-full'
+                    : 'right-0 w-1/2 rounded-l-full'
+                } bg-black/42 flex flex-col items-center justify-center text-white animate-fade-in-up`}
+              >
+                {seekRipple.side === 'left' ? (
+                  <>
+                    <RotateCcw className="w-6 h-6 mb-1" />
+                    <span className="font-mono text-xs font-bold tabular-nums">-10s</span>
+                  </>
+                ) : (
+                  <>
+                    <RotateCw className="w-6 h-6 mb-1" />
+                    <span className="font-mono text-xs font-bold tabular-nums">+10s</span>
+                  </>
+                )}
+              </div>
+            )}
+
+            {/* Single-tap Center Play/Pause Icon Burst */}
+            {playBurst && (
+              <div
+                key={playBurst.nonce}
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center"
+              >
+                <span className="w-14 h-14 rounded-full bg-black/55 border border-white/20 flex items-center justify-center text-white animate-fade-in-up">
+                  {playBurst.playing ? (
+                    <Play className="w-6 h-6 fill-current ml-0.5" />
+                  ) : (
+                    <Pause className="w-6 h-6 fill-current" />
+                  )}
+                </span>
+              </div>
             )}
           </div>
-        )}
-
-        {/* Single-tap Center Play/Pause Icon Burst */}
-        {playBurst && (
-          <div
-            key={playBurst.nonce}
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center"
-          >
-            <span className="w-14 h-14 rounded-full bg-black/52 border border-white/20 flex items-center justify-center text-white animate-fade-in-up">
-              {playBurst.playing ? (
-                <Play className="w-6 h-6 fill-current ml-0.5" />
-              ) : (
-                <Pause className="w-6 h-6 fill-current" />
-              )}
-            </span>
-          </div>
-        )}
+        </div>
       </div>
     );
   }

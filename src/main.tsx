@@ -6,7 +6,10 @@ import { ensureLibraryMigratedToIdb } from './utils/libraryDb';
 import { hydrateYouTubeVideoCacheFromIdb } from './services/youtubeFallback';
 import { hydrateImportedPlaylistsFromIdb } from './services/spotifyImport';
 import { hydrateSpotifySyncStateFromIdb } from './services/spotifySyncService';
+import { initAccentTheme } from './utils/accentTheme';
 import './index.css';
+
+initAccentTheme();
 
 // Warm in-memory Blob URL cache, playlists, and resolved videoId cache from IndexedDB
 // immediately at startup without blocking first paint or hitting localStorage limits.
@@ -41,6 +44,7 @@ const PRESERVED_USER_KEYS = new Set<string>([
   'kafal_fm_theme',
   'kafal_theme_mode',
   'kafal_theme_preference',
+  'kafal_accent_color_v1',
   'kafal_ui_settings_v1',
   'kafal_audio_settings_v1',
   'kafal_eq_settings_v1',

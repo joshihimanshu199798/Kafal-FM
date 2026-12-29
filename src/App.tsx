@@ -195,6 +195,21 @@ import { CreateCustomAlbumModal } from './components/CreateCustomAlbumModal';
 import { PlaylistAiDiscoveryHub } from './components/PlaylistAiDiscoveryHub';
 import { UnifiedBottomCapsuleDock } from './components/UnifiedBottomCapsuleDock';
 import { HeroThreeStatePlayer } from './components/heroPlayer/HeroThreeStatePlayer';
+import {
+  CreateLocalAlbumSheet,
+  LocalAlbumDetailOverlay,
+  SmartAutoAlbumsStrip,
+} from './components/heroPlayer/LocalFirstAlbumsHub';
+import {
+  LibraryAlbum,
+  buildAlbumMosaicUrls,
+  deleteLibraryAlbum,
+  getAllLibraryAlbums,
+  putLibraryAlbum,
+  recordLocalTrackPlay,
+  upsertLibraryTracks,
+} from './db/libraryDb';
+import { applyAccentCssVariables, getAccentColor } from './utils/accentTheme';
 import { useTasteProfile } from './hooks/useTasteProfile';
 import { SafeCoverImage } from './components/SafeCoverImage';
 import { MusicVideoPlayerModal } from './components/video/MusicVideoPlayerModal';
@@ -1132,18 +1147,19 @@ export function App() {
   const latestReleasesRequestIdRef = useRef(0);
   const exploreCatalogSectionRef = useRef<HTMLElement | null>(null);
 
-  // Sync active White / Obsidian Pulse theme to <html> & browser meta
+  // Sync active Alpine Snow / Midnight Ridge theme to <html> & browser meta
   useEffect(() => {
     const root = document.documentElement;
     const isDarkMode = theme === 'nanda-devi-dark';
-    root.setAttribute('data-theme', isDarkMode ? 'obsidian' : 'white');
+    root.setAttribute('data-theme', isDarkMode ? 'midnight-ridge' : 'alpine-snow');
     root.classList.toggle('dark', isDarkMode);
+    applyAccentCssVariables(getAccentColor());
     root.removeAttribute('data-style');
     root.removeAttribute('data-region-tint');
     root.removeAttribute('data-radius');
     const themeColorMeta = document.querySelector('meta[name="theme-color"]');
     if (themeColorMeta) {
-      themeColorMeta.setAttribute('content', isDarkMode ? '#080A09' : '#F0F4F2');
+      themeColorMeta.setAttribute('content', isDarkMode ? '#090D16' : '#F8FAFC');
     }
     try {
       localStorage.setItem('kafal_theme_mode', isDarkMode ? 'dark' : 'light');
@@ -3825,6 +3841,225 @@ export function App() {
       showToast(`Added "${track.title}" to Up Next`);
     },
     [selectedLanguages, showToast]
+  );
+
+  // Local-first IndexedDB Albums, Queue Mutations & Batch Selection State
+  const [localAlbums, setLocalAlbums] = useState<LibraryAlbum[]>([]);
+  const [localPlayTick, setLocalPlayTick] = useState(0);
+  const [localAlbumDraft, setLocalAlbumDraft] = useState<{
+    open: boolean;
+    tracks: Track[];
+    suggestedTitle?: string;
+  }>({ open: false, tracks: [] });
+  const [activeLocalAlbumView, setActiveLocalAlbumView] = useState<{
+    album: LibraryAlbum;
+    tracks: Track[];
+  } | null>(null);
+  const lastRecordedPlayKeyRef = useRef<string>('');
+
+  // Hydrate local-first IndexedDB albums on startup & passively sync catalog tracks
+  useEffect(() => {
+    let cancelled = false;
+    void getAllLibraryAlbums().then((rows) => {
+      if (!cancelled) setLocalAlbums(rows);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (modeTracks.length === 0) return;
+    const timer = window.setTimeout(() => {
+      void upsertLibraryTracks(modeTracks);
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [modeTracks]);
+
+  // Track local play counts strictly inside IndexedDB/localStorage for Heavy Rotation
+  useEffect(() => {
+    if (!isPlaying || !resolvedCurrentTrack) return;
+    const key = getCanonicalTrackKey(resolvedCurrentTrack);
+    if (!key || lastRecordedPlayKeyRef.current === key) return;
+    lastRecordedPlayKeyRef.current = key;
+    recordLocalTrackPlay(key);
+    setLocalPlayTick((n) => n + 1);
+  }, [isPlaying, resolvedCurrentTrack]);
+
+  const handleRemoveQueueIndex = useCallback(
+    (queueIndex: number) => {
+      const base = activeQueueRef.current;
+      if (queueIndex < 0 || queueIndex >= base.length) return;
+      const removed = base[queueIndex];
+      const next = base.filter((_, idx) => idx !== queueIndex);
+      const prevCurrent = currentIndexRef.current;
+      let nextCurrent = prevCurrent;
+      if (queueIndex < prevCurrent) {
+        nextCurrent = Math.max(0, prevCurrent - 1);
+      } else if (queueIndex === prevCurrent) {
+        nextCurrent = Math.min(prevCurrent, Math.max(0, next.length - 1));
+      }
+      activeQueueRef.current = next;
+      currentIndexRef.current = nextCurrent;
+      setActiveQueue(next);
+      setCurrentIndex(nextCurrent);
+      if (removed) showToast(`Removed "${removed.title}" from queue`);
+    },
+    [showToast]
+  );
+
+  const handlePlayNextTracks = useCallback(
+    (tracksToInsert: Track[]) => {
+      if (!tracksToInsert || tracksToInsert.length === 0) return;
+      if (!resolvedCurrentTrack || activeQueueRef.current.length === 0) {
+        handleSelectTrack(tracksToInsert[0], tracksToInsert);
+        return;
+      }
+      const currentId = resolvedCurrentTrack.id;
+      const removeIds = new Set(tracksToInsert.map((t) => t.id));
+      const base = activeQueueRef.current.filter(
+        (t) => t.id === currentId || !removeIds.has(t.id)
+      );
+      const currIdx = base.findIndex((t) => t.id === currentId);
+      const insertAt = currIdx >= 0 ? currIdx + 1 : 0;
+      const dedupedInsert = tracksToInsert.filter((t) => t.id !== currentId);
+      const nextQueue = [
+        ...base.slice(0, insertAt),
+        ...dedupedInsert,
+        ...base.slice(insertAt),
+      ];
+      const nextCurrIdx = Math.max(0, nextQueue.findIndex((t) => t.id === currentId));
+      activeQueueRef.current = nextQueue;
+      currentIndexRef.current = nextCurrIdx;
+      setActiveQueue(nextQueue);
+      setCurrentIndex(nextCurrIdx);
+      showToast(
+        dedupedInsert.length === 1
+          ? `Playing next: "${dedupedInsert[0].title}"`
+          : `Queued ${dedupedInsert.length} songs next`
+      );
+    },
+    [handleSelectTrack, resolvedCurrentTrack, showToast]
+  );
+
+  const handleAddTracksToQueue = useCallback(
+    (tracksToAdd: Track[]) => {
+      if (!tracksToAdd || tracksToAdd.length === 0) return;
+      const base = activeQueueRef.current;
+      const currentId =
+        currentIndexRef.current >= 0 && currentIndexRef.current < base.length
+          ? base[currentIndexRef.current]?.id
+          : null;
+      const addIds = new Set(tracksToAdd.map((t) => t.id));
+      const kept = base.filter((t) => t.id === currentId || !addIds.has(t.id));
+      const toAppend = tracksToAdd.filter((t) => t.id !== currentId);
+      const nextQueue = [...kept, ...toAppend];
+      activeQueueRef.current = nextQueue;
+      setActiveQueue(nextQueue);
+      if (currentId) {
+        const synced = nextQueue.findIndex((t) => t.id === currentId);
+        if (synced >= 0) {
+          currentIndexRef.current = synced;
+          setCurrentIndex(synced);
+        }
+      }
+      showToast(
+        tracksToAdd.length === 1
+          ? `Added "${tracksToAdd[0].title}" to Up Next`
+          : `Added ${tracksToAdd.length} songs to Up Next`
+      );
+    },
+    [showToast]
+  );
+
+  const handleCreateLocalAlbum = useCallback(
+    async (payload: {
+      title: string;
+      language: string;
+      tracks: Track[];
+      mosaicUrls: string[];
+    }) => {
+      const trackKeys = Array.from(
+        new Set(payload.tracks.map((t) => getCanonicalTrackKey(t)).filter(Boolean))
+      );
+      const newAlbum: LibraryAlbum = {
+        albumId: `custom_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        title: payload.title,
+        artist: 'Custom Album',
+        language: payload.language || 'All',
+        artworkUrl: payload.mosaicUrls[0] || payload.tracks[0]?.thumbnailUrl || '',
+        mosaicUrls: payload.mosaicUrls,
+        isCustom: true,
+        trackKeys,
+        updatedAt: Date.now(),
+      };
+      setLocalAlbums((prev) => [newAlbum, ...prev]);
+      await putLibraryAlbum(newAlbum);
+      void upsertLibraryTracks(payload.tracks);
+      showToast(`Saved album "${newAlbum.title}"`);
+    },
+    [showToast]
+  );
+
+  const handleAddTracksToLocalAlbum = useCallback(
+    async (albumId: string, tracksToAdd: Track[]) => {
+      const existing = localAlbums.find((a) => a.albumId === albumId);
+      if (!existing) return;
+      const mergedKeys = Array.from(
+        new Set([...existing.trackKeys, ...tracksToAdd.map((t) => getCanonicalTrackKey(t))])
+      );
+      const updated: LibraryAlbum = {
+        ...existing,
+        trackKeys: mergedKeys,
+        mosaicUrls:
+          existing.mosaicUrls && existing.mosaicUrls.length >= 4
+            ? existing.mosaicUrls
+            : buildAlbumMosaicUrls(tracksToAdd),
+        updatedAt: Date.now(),
+      };
+      setLocalAlbums((prev) =>
+        prev.map((a) => (a.albumId === albumId ? updated : a))
+      );
+      await putLibraryAlbum(updated);
+      showToast(`Added ${tracksToAdd.length} song${tracksToAdd.length === 1 ? '' : 's'} to "${updated.title}"`);
+    },
+    [localAlbums, showToast]
+  );
+
+  const handleRemoveTracksFromLocalAlbum = useCallback(
+    async (albumId: string, removeKeys: string[]) => {
+      const existing = localAlbums.find((a) => a.albumId === albumId);
+      if (!existing) return;
+      const drop = new Set(removeKeys);
+      const updated: LibraryAlbum = {
+        ...existing,
+        trackKeys: existing.trackKeys.filter((k) => !drop.has(k)),
+        updatedAt: Date.now(),
+      };
+      setLocalAlbums((prev) =>
+        prev.map((a) => (a.albumId === albumId ? updated : a))
+      );
+      setActiveLocalAlbumView((prev) =>
+        prev && prev.album.albumId === albumId
+          ? {
+              album: updated,
+              tracks: prev.tracks.filter((t) => !drop.has(getCanonicalTrackKey(t))),
+            }
+          : prev
+      );
+      await putLibraryAlbum(updated);
+      showToast(`Removed ${removeKeys.length} song${removeKeys.length === 1 ? '' : 's'} from album`);
+    },
+    [localAlbums, showToast]
+  );
+
+  const handleDeleteLocalAlbum = useCallback(
+    async (albumId: string) => {
+      setLocalAlbums((prev) => prev.filter((a) => a.albumId !== albumId));
+      await deleteLibraryAlbum(albumId);
+      showToast('Album deleted');
+    },
+    [showToast]
   );
 
   const handleStartArtistRadio = useCallback(
@@ -8138,7 +8373,7 @@ export function App() {
       <div className="relative z-10 flex-1 flex flex-col min-w-0 lg:h-dvh lg:overflow-y-auto">
         {/* TOP HEADER (Restored Classic Centered Layout · Graphite Studio & Acid Mint Theme) */}
         <header
-          className="sticky top-0 z-30 bg-[var(--bg-canvas)]/98 border-b border-[var(--border-hairline)]"
+          className="kafal-header-frosted sticky top-0 z-30"
           style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
         >
           <div className="max-w-5xl mx-auto px-4 sm:px-6 h-14 grid grid-cols-[1fr_auto_1fr] items-center gap-2">
@@ -8450,6 +8685,23 @@ export function App() {
                         );
                       }
                     }}
+                  />
+
+                  {/* Smart Local-First Auto-Albums (Fresh Drops · Heavy Rotation · Languages) */}
+                  <SmartAutoAlbumsStrip
+                    tracks={modeTracks}
+                    selectedLanguages={exploreScopedLanguages}
+                    playEventTick={localPlayTick}
+                    onOpenAlbum={(album, resolved) =>
+                      setActiveLocalAlbumView({ album, tracks: resolved })
+                    }
+                    onCreateNewAlbum={() =>
+                      setLocalAlbumDraft({
+                        open: true,
+                        tracks: resolvedCurrentTrack ? [resolvedCurrentTrack] : modeTracks.slice(0, 4),
+                        suggestedTitle: 'My Kafal Album',
+                      })
+                    }
                   />
 
                   {/* 3. Top Albums & EPs Showcase */}
@@ -10415,6 +10667,23 @@ export function App() {
                     : resolvedSourceLabel
                   : 'Audio · HQ'
               }
+              onReorderQueue={handleReorderQueue}
+              onRemoveQueueIndex={handleRemoveQueueIndex}
+              onPlayNextTracks={handlePlayNextTracks}
+              onAddTracksToQueue={handleAddTracksToQueue}
+              onSaveQueueAsAlbum={(tracks) =>
+                setLocalAlbumDraft({
+                  open: true,
+                  tracks,
+                  suggestedTitle: 'Saved Queue',
+                })
+              }
+              onAddToAlbum={(tracks) =>
+                setLocalAlbumDraft({
+                  open: true,
+                  tracks,
+                })
+              }
             />
           }
         />
@@ -10907,6 +11176,45 @@ export function App() {
           </div>
         </div>
       )}
+
+      {/* LOCAL-FIRST CREATE / ADD TO ALBUM SHEET */}
+      <CreateLocalAlbumSheet
+        open={localAlbumDraft.open}
+        initialTracks={localAlbumDraft.tracks}
+        suggestedTitle={localAlbumDraft.suggestedTitle}
+        defaultLanguage={exploreScopedLanguages[0] || 'All'}
+        existingAlbums={localAlbums}
+        onClose={() => setLocalAlbumDraft((prev) => ({ ...prev, open: false }))}
+        onCreateAlbum={(payload) => void handleCreateLocalAlbum(payload)}
+        onAddToExistingAlbum={(albumId, tracks) =>
+          void handleAddTracksToLocalAlbum(albumId, tracks)
+        }
+      />
+
+      {/* LOCAL-FIRST ALBUM DETAIL OVERLAY (Sticky Play/Shuffle + Batch Mode) */}
+      <LocalAlbumDetailOverlay
+        album={activeLocalAlbumView?.album || null}
+        tracks={activeLocalAlbumView?.tracks || []}
+        currentTrackId={resolvedCurrentTrack?.id || null}
+        isPlaying={isPlaying}
+        onClose={() => setActiveLocalAlbumView(null)}
+        onPlayAlbum={(startIdx, list, shuffle) => {
+          const queueToPlay = shuffle
+            ? [...list].sort(() => Math.random() - 0.5)
+            : list;
+          const target = queueToPlay[shuffle ? 0 : startIdx] || queueToPlay[0];
+          if (target) {
+            handleSelectTrack(target, queueToPlay, undefined, 'selected-languages');
+          }
+        }}
+        onPlayNext={handlePlayNextTracks}
+        onAddToQueue={handleAddTracksToQueue}
+        onAddToAlbum={(tracks) => setLocalAlbumDraft({ open: true, tracks })}
+        onRemoveTracksFromAlbum={(albumId, keys) =>
+          void handleRemoveTracksFromLocalAlbum(albumId, keys)
+        }
+        onDeleteAlbum={(albumId) => void handleDeleteLocalAlbum(albumId)}
+      />
 
       {/* INTERACTIVE ALBUM DETAIL MODAL */}
       <AlbumDetailModal

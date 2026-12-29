@@ -6,12 +6,14 @@ import {
   ChevronRight,
   Gauge,
   Heart,
+  Languages,
   ListMusic,
   Loader2,
   Maximize2,
   Moon,
   Pause,
   Play,
+  RefreshCw,
   Repeat,
   Repeat1,
   Shuffle,
@@ -29,16 +31,24 @@ import {
   usePlaybackProgress,
 } from '../../utils/playbackProgressStore';
 import { useDynamicTrackTheme } from '../../utils/artworkAmbientGlow';
+import { useAccentTheme } from '../../utils/accentTheme';
 import { EqualizerPreset } from '../../utils/audioEqualizer';
 import { SleepTimerMode } from '../PlayerOptionsSheet';
 import { audioEngine } from '../../playback/audioEngine';
 import { getCanonicalTrackKey } from '../../playback/trackKey';
 import { mediaSessionService } from '../../services/mediaSessionService';
 import {
+  LyricsDisplayScript,
   TrackLyricsPayload,
+  convertDevanagariToGurmukhi,
+  convertGurmukhiToDevanagari,
+  detectLyricsScript,
   fetchTrackLyrics,
   findActiveSyncedLineIndex,
   getCachedTrackLyrics,
+  getLyricsLanguageBadge,
+  hasNonLatinScript,
+  transliterateToRomanPhonetics,
 } from '../../services/lyricsService';
 import { FullBleedHeroArtwork } from './FullBleedHeroArtwork';
 import { HeroSheetMode, QueueAllSongsSheet } from './QueueAllSongsSheet';
@@ -80,6 +90,12 @@ export interface HeroThreeStatePlayerProps {
   onSelectEqPreset: (preset: EqualizerPreset) => void;
   onOpenVersionPicker: (track: Track) => void;
   sourceQualityLabel?: string;
+  onReorderQueue?: (fromIndex: number, toIndex: number) => void;
+  onRemoveQueueIndex?: (queueIndex: number) => void;
+  onPlayNextTracks?: (tracks: Track[]) => void;
+  onAddTracksToQueue?: (tracks: Track[]) => void;
+  onSaveQueueAsAlbum?: (tracks: Track[]) => void;
+  onAddToAlbum?: (tracks: Track[]) => void;
 }
 
 const SLEEP_CYCLE: SleepTimerMode[] = ['off', 15, 30, 'end-of-song'];
@@ -117,7 +133,7 @@ function formatTrackDuration(secs?: number): string {
 }
 
 /* ==========================================================================
-   ISOLATED PROGRESS LEAF COMPONENTS (Prevents re-rendering HeroPlayer & Artwork!)
+   ISOLATED PROGRESS LEAF COMPONENTS (Zero Hero/Artwork re-renders on tick!)
    ========================================================================== */
 
 const CollapsedProgressHairline: React.FC<{
@@ -306,121 +322,577 @@ const IsolatedSeekSlider: React.FC<{
 });
 IsolatedSeekSlider.displayName = 'IsolatedSeekSlider';
 
-const IsolatedInlineLyrics: React.FC<{
+/* ==========================================================================
+   FULL-SCREEN SYNCED LYRICS OVERLAY (Opens ONLY when Lyrics option clicked)
+   ========================================================================== */
+
+const LYRIC_FONT_SCALES = [
+  { key: 'sm', label: 'A-', active: 'text-[22px] sm:text-[26px]', idle: 'text-[17px] sm:text-[19px]', plain: 'text-[17px] sm:text-[19px]' },
+  { key: 'md', label: 'A', active: 'text-[26px] sm:text-[31px]', idle: 'text-[20px] sm:text-[22px]', plain: 'text-[20px] sm:text-[22px]' },
+  { key: 'lg', label: 'A+', active: 'text-[30px] sm:text-[36px]', idle: 'text-[23px] sm:text-[25px]', plain: 'text-[23px] sm:text-[25px]' },
+] as const;
+
+const FullScreenLyricsOverlay: React.FC<{
   track: Track;
+  isPlaying: boolean;
+  isDark: boolean;
+  accentGlowRgb: string;
   accentColor: string;
+  accentOnSolid: string;
+  onClose: () => void;
+  onTogglePlay: () => void;
+  onPrevTrack: () => void;
+  onNextTrack: () => void;
   onSeek: (timeSeconds: number) => void;
-  onExpandLyrics: () => void;
-}> = memo(({ track, accentColor, onSeek, onExpandLyrics }) => {
-  const progress = usePlaybackProgress(true);
-  const currentTime = !progress.trackId || progress.trackId === track.id ? progress.currentTime : 0;
-  const [payload, setPayload] = useState<TrackLyricsPayload | null>(() =>
-    getCachedTrackLyrics(track)
-  );
-  const [loading, setLoading] = useState(false);
+}> = memo(
+  ({
+    track,
+    isPlaying,
+    isDark,
+    accentGlowRgb,
+    accentColor,
+    accentOnSolid,
+    onClose,
+    onTogglePlay,
+    onPrevTrack,
+    onNextTrack,
+    onSeek,
+  }) => {
+    const progress = usePlaybackProgress(true);
+    const currentTime = !progress.trackId || progress.trackId === track.id ? progress.currentTime : 0;
+    const parsed = useMemo(() => parseTrackEntities(track), [track]);
+    const displayTitle = parsed.cleanTitle || track.title;
+    const displayArtist = parsed.displayArtistLine || track.artist;
 
-  useEffect(() => {
-    const cached = getCachedTrackLyrics(track);
-    if (cached) {
-      setPayload(cached);
-      if (
-        cached.source === 'lrclib-synced' ||
-        cached.source === 'lrclib-plain' ||
-        cached.source === 'unavailable'
-      ) {
-        setLoading(false);
-        return;
+    const [payload, setPayload] = useState<TrackLyricsPayload | null>(() =>
+      getCachedTrackLyrics(track)
+    );
+    const [loading, setLoading] = useState(false);
+    const [scriptMode, setScriptMode] = useState<LyricsDisplayScript>('original');
+    const [showMeaning, setShowMeaning] = useState(true);
+    const [fontScaleIdx, setFontScaleIdx] = useState(1);
+    const [isUserScrolling, setIsUserScrolling] = useState(false);
+
+    const scrollBoxRef = useRef<HTMLDivElement | null>(null);
+    const activeLineRef = useRef<HTMLButtonElement | null>(null);
+    const resumeAutoScrollTimerRef = useRef<number | null>(null);
+
+    const loadLyrics = useCallback(
+      (forceRefresh: boolean) => {
+        let cancelled = false;
+        setLoading(true);
+        void fetchTrackLyrics(track, { forceRefresh })
+          .then((res) => {
+            if (!cancelled) setPayload(res);
+          })
+          .finally(() => {
+            if (!cancelled) setLoading(false);
+          });
+        return () => {
+          cancelled = true;
+        };
+      },
+      [track]
+    );
+
+    useEffect(() => {
+      setScriptMode('original');
+      setIsUserScrolling(false);
+      const cached = getCachedTrackLyrics(track);
+      if (cached) {
+        setPayload(cached);
+        if (
+          cached.source === 'lrclib-synced' ||
+          cached.source === 'lrclib-plain' ||
+          cached.source === 'unavailable'
+        ) {
+          setLoading(false);
+          return;
+        }
       }
-    }
-    let cancelled = false;
-    setLoading(true);
-    void fetchTrackLyrics(track, { forceRefresh: false })
-      .then((res) => {
-        if (!cancelled) setPayload(res);
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [track]);
+      return loadLyrics(false);
+    }, [loadLyrics, track]);
 
-  const activeIdx = useMemo(() => {
-    if (!payload || payload.syncedLines.length === 0) return -1;
-    return findActiveSyncedLineIndex(payload.syncedLines, currentTime);
-  }, [currentTime, payload]);
+    useEffect(() => {
+      return () => {
+        if (resumeAutoScrollTimerRef.current !== null) {
+          window.clearTimeout(resumeAutoScrollTimerRef.current);
+        }
+      };
+    }, []);
 
-  const visibleSynced = useMemo(() => {
-    if (!payload || payload.syncedLines.length === 0) return [];
-    const center = Math.max(0, activeIdx);
-    const start = Math.max(0, center - 2);
-    return payload.syncedLines.slice(start, start + 8).map((line, i) => ({
-      ...line,
-      isActive: start + i === activeIdx,
-      key: `${start + i}-${line.timeSec}`,
-    }));
-  }, [activeIdx, payload]);
+    const sourceLines = useMemo(() => {
+      if (!payload) return [];
+      return payload.syncedLines.length > 0
+        ? payload.syncedLines.map((l) => l.text)
+        : payload.plainLines;
+    }, [payload]);
 
-  return (
-    <section className="w-full rounded-[22px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-4 space-y-3">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <Sparkles className="w-4 h-4" style={{ color: accentColor }} />
-          <h2 className="font-display text-[15px] font-bold text-[var(--text-primary)]">
-            Lyrics
-          </h2>
-        </div>
-        <button
-          type="button"
-          onClick={onExpandLyrics}
-          aria-label="Expand full lyrics"
-          className="h-7 px-2.5 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-[11px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+    const detectedScript = useMemo(() => {
+      if (!payload) return 'unknown';
+      return payload.detectedScript && payload.detectedScript !== 'unknown'
+        ? payload.detectedScript
+        : detectLyricsScript(sourceLines);
+    }, [payload, sourceLines]);
+
+    const languageBadge = useMemo(
+      () => getLyricsLanguageBadge(payload, track.languageLabel),
+      [payload, track.languageLabel]
+    );
+
+    const hasRomanOption = useMemo(() => {
+      if (!payload) return false;
+      if (payload.romanizedLines && payload.romanizedLines.length > 0) {
+        return detectedScript !== 'latin';
+      }
+      return sourceLines.some((l) => hasNonLatinScript(l));
+    }, [detectedScript, payload, sourceLines]);
+
+    const hasDevanagariToggle = detectedScript === 'gurmukhi';
+    const hasGurmukhiToggle = detectedScript === 'devanagari';
+    const hasMeaningOption = Boolean(payload?.meaningLines && payload.meaningLines.length > 0);
+    const hasScriptToolbar =
+      hasRomanOption || hasDevanagariToggle || hasGurmukhiToggle || hasMeaningOption;
+
+    const formatDisplayLine = useCallback(
+      (rawLine: string, idx: number): { primary: string; secondary?: string; isIndic: boolean } => {
+        if (!rawLine) return { primary: '♪', isIndic: false };
+        if (scriptMode === 'roman') {
+          const roman =
+            payload?.romanizedLines?.[idx] || transliterateToRomanPhonetics(rawLine);
+          const isChanged = roman.trim().toLowerCase() !== rawLine.trim().toLowerCase();
+          return {
+            primary: roman || rawLine,
+            secondary: isChanged ? rawLine : undefined,
+            isIndic: false,
+          };
+        }
+        if (scriptMode === 'devanagari' && detectedScript === 'gurmukhi') {
+          return {
+            primary: convertGurmukhiToDevanagari(rawLine),
+            secondary: rawLine,
+            isIndic: true,
+          };
+        }
+        if (scriptMode === 'gurmukhi' && detectedScript === 'devanagari') {
+          return {
+            primary: convertDevanagariToGurmukhi(rawLine),
+            secondary: rawLine,
+            isIndic: true,
+          };
+        }
+        const origIndic = hasNonLatinScript(rawLine);
+        const romanHint =
+          origIndic && payload?.romanizedLines?.[idx]
+            ? payload.romanizedLines[idx]
+            : undefined;
+        return {
+          primary: rawLine,
+          secondary:
+            romanHint && romanHint.trim().toLowerCase() !== rawLine.trim().toLowerCase()
+              ? romanHint
+              : undefined,
+          isIndic: origIndic,
+        };
+      },
+      [detectedScript, payload?.romanizedLines, scriptMode]
+    );
+
+    const activeIdx = useMemo(() => {
+      if (!payload || payload.syncedLines.length === 0) return -1;
+      return findActiveSyncedLineIndex(payload.syncedLines, currentTime);
+    }, [currentTime, payload]);
+
+    const scrollToActive = useCallback((behavior: ScrollBehavior = 'smooth') => {
+      if (activeLineRef.current) {
+        activeLineRef.current.scrollIntoView({
+          behavior,
+          block: 'center',
+        });
+      }
+    }, []);
+
+    useEffect(() => {
+      if (!isUserScrolling && activeLineRef.current) {
+        scrollToActive('smooth');
+      }
+    }, [activeIdx, isUserScrolling, scrollToActive]);
+
+    const pauseAutoScrollBriefly = useCallback(() => {
+      setIsUserScrolling(true);
+      if (resumeAutoScrollTimerRef.current !== null) {
+        window.clearTimeout(resumeAutoScrollTimerRef.current);
+      }
+      resumeAutoScrollTimerRef.current = window.setTimeout(() => {
+        setIsUserScrolling(false);
+        resumeAutoScrollTimerRef.current = null;
+      }, 4500);
+    }, []);
+
+    const scale = LYRIC_FONT_SCALES[fontScaleIdx];
+    const lineHeightCls =
+      scriptMode !== 'roman' && detectedScript !== 'latin' && detectedScript !== 'unknown'
+        ? 'leading-[1.52]'
+        : 'leading-[1.3]';
+
+    return (
+      <motion.div
+        key="fullscreen-lyrics-overlay"
+        data-testid="fullscreen-lyrics-view"
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Lyrics for ${displayTitle}`}
+        initial={{ opacity: 0, y: 24 }}
+        animate={{ opacity: 1, y: 0 }}
+        exit={{ opacity: 0, y: 24 }}
+        transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+        style={{
+          backgroundColor: 'var(--bg-canvas)',
+          height: '100dvh',
+          maxHeight: '100dvh',
+        }}
+        className="fixed inset-0 z-[95] flex flex-col overflow-hidden pointer-events-auto"
+      >
+        {/* Ambient Song-Color Wash */}
+        <div
+          aria-hidden="true"
+          style={{
+            background: `radial-gradient(120% 60% at 50% 0%, rgba(${accentGlowRgb}, ${isDark ? 0.28 : 0.16}) 0%, transparent 72%)`,
+          }}
+          className="pointer-events-none absolute inset-0"
+        />
+
+        {/* Header */}
+        <header
+          style={{ paddingTop: 'max(14px, env(safe-area-inset-top, 0px))' }}
+          className="relative z-10 px-4 pb-3 flex flex-col gap-2.5 border-b border-[var(--border-hairline)] shrink-0"
         >
-          Full view
-        </button>
-      </div>
-
-      {loading && !payload ? (
-        <div className="py-5 flex items-center gap-2 text-xs text-[var(--text-secondary)]">
-          <Loader2 className="w-4 h-4 animate-spin" style={{ color: accentColor }} />
-          <span>Syncing lyrics...</span>
-        </div>
-      ) : visibleSynced.length > 0 ? (
-        <div className="space-y-1.5">
-          {visibleSynced.map((line) => (
+          <div className="flex items-center gap-3">
+            <SafeCoverImage
+              trackId={track.id}
+              trackKey={getCanonicalTrackKey(track)}
+              videoId={track.youtubeId}
+              src={track.thumbnailUrl}
+              title={displayTitle}
+              artist={parsed.primaryArtist}
+              durationSeconds={track.durationSeconds}
+              alt={displayTitle}
+              variant="tile"
+              loading="eager"
+              className="w-11 h-11 rounded-xl overflow-hidden shrink-0 border border-[var(--border-hairline)]"
+              imgClassName="w-full h-full object-cover"
+            />
+            <div className="min-w-0 flex-1">
+              <h2 className="font-display text-[15px] font-bold text-[var(--text-primary)] truncate leading-tight">
+                {displayTitle}
+              </h2>
+              <p className="text-[12px] text-[var(--text-secondary)] truncate leading-tight mt-0.5">
+                {displayArtist}
+                <span className="mx-1.5 opacity-45">·</span>
+                <span style={{ color: 'var(--accent-text)' }} className="font-semibold">
+                  {languageBadge}
+                </span>
+              </p>
+            </div>
             <button
-              key={line.key}
               type="button"
-              onClick={() => onSeek(line.timeSec)}
-              style={line.isActive ? { color: accentColor } : undefined}
-              className={`w-full text-left py-0.5 transition-colors cursor-pointer ${
-                line.isActive
-                  ? 'text-[16px] font-bold leading-snug'
-                  : 'text-[13.5px] font-medium text-[var(--text-secondary)] leading-snug hover:text-[var(--text-primary)]'
-              }`}
+              onClick={() => setFontScaleIdx((prev) => (prev + 1) % LYRIC_FONT_SCALES.length)}
+              aria-label="Change lyrics text size"
+              className="h-9 px-2.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] flex items-center justify-center font-mono text-[11px] font-bold text-[var(--text-primary)] cursor-pointer active:scale-92 shrink-0"
             >
-              {line.text || '♪'}
+              {scale.label}
             </button>
-          ))}
+            <button
+              type="button"
+              onClick={() => loadLyrics(true)}
+              disabled={loading}
+              aria-label="Refresh lyrics"
+              className="w-9 h-9 rounded-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer active:scale-92 disabled:opacity-50 shrink-0"
+            >
+              <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+            </button>
+            <button
+              type="button"
+              data-testid="close-fullscreen-lyrics-btn"
+              onClick={onClose}
+              aria-label="Close full-screen lyrics"
+              className="w-9 h-9 rounded-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] flex items-center justify-center text-[var(--text-primary)] cursor-pointer active:scale-92 shrink-0"
+            >
+              <X className="w-4.5 h-4.5" />
+            </button>
+          </div>
+
+          {/* Language / Script Switcher Bar */}
+          {hasScriptToolbar && (
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+              <Languages className="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0 mr-0.5" />
+              <button
+                type="button"
+                onClick={() => setScriptMode('original')}
+                style={
+                  scriptMode === 'original'
+                    ? { backgroundColor: accentColor, color: accentOnSolid }
+                    : undefined
+                }
+                className={`h-7 px-3 rounded-full text-[11.5px] font-bold whitespace-nowrap cursor-pointer transition-colors shrink-0 ${
+                  scriptMode === 'original'
+                    ? ''
+                    : 'bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[var(--text-secondary)]'
+                }`}
+              >
+                Original
+              </button>
+              {hasRomanOption && (
+                <button
+                  type="button"
+                  onClick={() => setScriptMode('roman')}
+                  style={
+                    scriptMode === 'roman'
+                      ? { backgroundColor: accentColor, color: accentOnSolid }
+                      : undefined
+                  }
+                  className={`h-7 px-3 rounded-full text-[11.5px] font-bold whitespace-nowrap cursor-pointer transition-colors shrink-0 ${
+                    scriptMode === 'roman'
+                      ? ''
+                      : 'bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[var(--text-secondary)]'
+                  }`}
+                >
+                  Roman
+                </button>
+              )}
+              {hasDevanagariToggle && (
+                <button
+                  type="button"
+                  onClick={() => setScriptMode('devanagari')}
+                  style={
+                    scriptMode === 'devanagari'
+                      ? { backgroundColor: accentColor, color: accentOnSolid }
+                      : undefined
+                  }
+                  className={`h-7 px-3 rounded-full text-[11.5px] font-bold whitespace-nowrap cursor-pointer transition-colors shrink-0 ${
+                    scriptMode === 'devanagari'
+                      ? ''
+                      : 'bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[var(--text-secondary)]'
+                  }`}
+                >
+                  हिन्दी
+                </button>
+              )}
+              {hasGurmukhiToggle && (
+                <button
+                  type="button"
+                  onClick={() => setScriptMode('gurmukhi')}
+                  style={
+                    scriptMode === 'gurmukhi'
+                      ? { backgroundColor: accentColor, color: accentOnSolid }
+                      : undefined
+                  }
+                  className={`h-7 px-3 rounded-full text-[11.5px] font-bold whitespace-nowrap cursor-pointer transition-colors shrink-0 ${
+                    scriptMode === 'gurmukhi'
+                      ? ''
+                      : 'bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[var(--text-secondary)]'
+                  }`}
+                >
+                  ਪੰਜਾਬੀ
+                </button>
+              )}
+              {hasMeaningOption && (
+                <button
+                  type="button"
+                  onClick={() => setShowMeaning((v) => !v)}
+                  style={
+                    showMeaning
+                      ? { borderColor: accentColor, color: 'var(--accent-text)' }
+                      : undefined
+                  }
+                  className="h-7 px-3 rounded-full text-[11.5px] font-bold whitespace-nowrap cursor-pointer bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[var(--text-secondary)] shrink-0"
+                >
+                  Meaning
+                </button>
+              )}
+            </div>
+          )}
+        </header>
+
+        {/* Scrollable Full-Screen Lyrics Body */}
+        <div
+          ref={scrollBoxRef}
+          onTouchMove={pauseAutoScrollBriefly}
+          onWheel={pauseAutoScrollBriefly}
+          style={{ WebkitOverflowScrolling: 'touch' }}
+          className="relative z-10 flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-5 py-7 overscroll-contain touch-pan-y"
+        >
+          <div className="max-w-lg mx-auto space-y-5 pb-16">
+            {loading && !payload ? (
+              <div className="py-20 flex flex-col items-center gap-3 text-[var(--text-secondary)]">
+                <Loader2 className="w-6 h-6 animate-spin" style={{ color: accentColor }} />
+                <span className="text-sm font-medium">Finding synced lyrics...</span>
+              </div>
+            ) : payload && payload.syncedLines.length > 0 ? (
+              payload.syncedLines.map((line, i) => {
+                const isActive = i === activeIdx;
+                const isPast = activeIdx >= 0 && i < activeIdx;
+                const formatted = formatDisplayLine(line.text, i);
+                const meaningLine = showMeaning ? payload.meaningLines?.[i] : undefined;
+                return (
+                  <button
+                    key={`fs-lyric-${i}-${line.timeSec}`}
+                    ref={isActive ? activeLineRef : undefined}
+                    type="button"
+                    onClick={() => {
+                      setIsUserScrolling(false);
+                      onSeek(line.timeSec);
+                    }}
+                    style={isActive ? { color: accentColor } : undefined}
+                    className={`w-full text-left transition-all duration-150 cursor-pointer space-y-1 ${
+                      isActive
+                        ? `${scale.active} ${lineHeightCls} font-extrabold tracking-[-0.015em]`
+                        : `${scale.idle} ${lineHeightCls} font-bold ${
+                            isPast
+                              ? 'text-[var(--text-secondary)]/45 hover:text-[var(--text-primary)]'
+                              : 'text-[var(--text-primary)]/52 hover:text-[var(--text-primary)]'
+                          }`
+                    }`}
+                  >
+                    <span className="block">{formatted.primary}</span>
+                    {formatted.secondary && (
+                      <span
+                        className={`block text-[14px] sm:text-[15px] font-medium leading-snug ${
+                          isActive
+                            ? 'text-[var(--text-primary)]/80'
+                            : 'text-[var(--text-secondary)]/45'
+                        }`}
+                      >
+                        {formatted.secondary}
+                      </span>
+                    )}
+                    {meaningLine && (
+                      <span className="block text-[13px] font-normal italic leading-snug text-[var(--text-secondary)]/75">
+                        {meaningLine}
+                      </span>
+                    )}
+                  </button>
+                );
+              })
+            ) : payload && payload.plainLines.length > 0 ? (
+              payload.plainLines.map((line, i) => {
+                const formatted = formatDisplayLine(line, i);
+                const meaningLine = showMeaning ? payload.meaningLines?.[i] : undefined;
+                return (
+                  <div key={`fs-plain-${i}`} className="space-y-1">
+                    <p
+                      className={`${scale.plain} ${lineHeightCls} font-semibold text-[var(--text-primary)]/90`}
+                    >
+                      {formatted.primary}
+                    </p>
+                    {formatted.secondary && (
+                      <p className="text-[14px] font-medium text-[var(--text-secondary)]/70 leading-snug">
+                        {formatted.secondary}
+                      </p>
+                    )}
+                    {meaningLine && (
+                      <p className="text-[13px] italic text-[var(--text-secondary)]/65 leading-snug">
+                        {meaningLine}
+                      </p>
+                    )}
+                  </div>
+                );
+              })
+            ) : (
+              <div className="py-24 text-center space-y-3">
+                <Sparkles className="w-8 h-8 mx-auto text-[var(--text-secondary)]/60" />
+                <p className="text-base font-bold text-[var(--text-primary)]">
+                  No lyrics found yet
+                </p>
+                <p className="text-sm text-[var(--text-secondary)] max-w-xs mx-auto">
+                  Tap retry to search again across synced English, Hindi, Punjabi, and regional lyrics.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => loadLyrics(true)}
+                  disabled={loading}
+                  style={{ backgroundColor: accentColor, color: accentOnSolid }}
+                  className="mt-2 h-10 px-5 rounded-full inline-flex items-center gap-2 text-xs font-bold cursor-pointer active:scale-95 disabled:opacity-60"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+                  <span>{loading ? 'Searching...' : 'Search again'}</span>
+                </button>
+              </div>
+            )}
+          </div>
         </div>
-      ) : payload && payload.plainLines.length > 0 ? (
-        <div className="space-y-1.5">
-          {payload.plainLines.slice(0, 8).map((line, i) => (
-            <p key={i} className="text-[13.5px] font-medium text-[var(--text-secondary)] leading-snug">
-              {line}
-            </p>
-          ))}
+
+        {/* Floating Sync Chip when user manually scrolls */}
+        {isUserScrolling && activeIdx >= 0 && (
+          <div className="pointer-events-none fixed inset-x-0 bottom-[132px] z-20 flex justify-center">
+            <button
+              type="button"
+              onClick={() => {
+                setIsUserScrolling(false);
+                if (resumeAutoScrollTimerRef.current !== null) {
+                  window.clearTimeout(resumeAutoScrollTimerRef.current);
+                  resumeAutoScrollTimerRef.current = null;
+                }
+                scrollToActive('smooth');
+              }}
+              style={{ backgroundColor: accentColor, color: accentOnSolid }}
+              className="pointer-events-auto h-8 px-4 rounded-full text-xs font-bold shadow-lg cursor-pointer active:scale-95"
+            >
+              Sync to playing
+            </button>
+          </div>
+        )}
+
+        {/* Bottom Compact Mini Transport */}
+        <div
+          style={{ paddingBottom: 'max(16px, env(safe-area-inset-bottom, 0px))' }}
+          className="relative z-10 border-t border-[var(--border-hairline)] bg-[var(--bg-surface)]/95 px-4 pt-2 shrink-0"
+        >
+          <div className="max-w-lg mx-auto space-y-2">
+            <IsolatedSeekSlider
+              trackId={track.id}
+              fallbackDuration={track.durationSeconds}
+              accentColor={accentColor}
+              onSeek={onSeek}
+            />
+            <div className="flex items-center justify-center gap-6">
+              <button
+                type="button"
+                onClick={onPrevTrack}
+                aria-label="Previous track"
+                className="w-11 h-11 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-hairline)] flex items-center justify-center text-[var(--text-primary)] cursor-pointer active:scale-92"
+              >
+                <SkipBack className="w-5 h-5 fill-current" />
+              </button>
+              <button
+                type="button"
+                onClick={onTogglePlay}
+                aria-label={isPlaying ? 'Pause' : 'Play'}
+                style={{ backgroundColor: accentColor, color: accentOnSolid }}
+                className="w-16 h-11 rounded-full flex items-center justify-center cursor-pointer active:scale-94"
+              >
+                {isPlaying ? (
+                  <Pause className="w-5 h-5 fill-current" />
+                ) : (
+                  <Play className="w-5 h-5 fill-current ml-0.5" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={onNextTrack}
+                aria-label="Next track"
+                className="w-11 h-11 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-hairline)] flex items-center justify-center text-[var(--text-primary)] cursor-pointer active:scale-92"
+              >
+                <SkipForward className="w-5 h-5 fill-current" />
+              </button>
+            </div>
+          </div>
         </div>
-      ) : (
-        <p className="text-xs text-[var(--text-secondary)] py-2">
-          No synced lyrics available for this track.
-        </p>
-      )}
-    </section>
-  );
-});
-IsolatedInlineLyrics.displayName = 'IsolatedInlineLyrics';
+      </motion.div>
+    );
+  }
+);
+FullScreenLyricsOverlay.displayName = 'FullScreenLyricsOverlay';
 
 const IsolatedQueueSheet: React.FC<{
   mode: HeroSheetMode;
@@ -436,6 +908,12 @@ const IsolatedQueueSheet: React.FC<{
   onSelectQueueIndex: (index: number) => void;
   onSelectLibraryTrack: (track: Track, list: Track[]) => void;
   onSeek: (timeSeconds: number) => void;
+  onReorderQueue?: (fromIndex: number, toIndex: number) => void;
+  onRemoveQueueIndex?: (queueIndex: number) => void;
+  onPlayNextTracks?: (tracks: Track[]) => void;
+  onAddTracksToQueue?: (tracks: Track[]) => void;
+  onSaveQueueAsAlbum?: (tracks: Track[]) => void;
+  onAddToAlbum?: (tracks: Track[]) => void;
 }> = memo((props) => {
   const progress = usePlaybackProgress(Boolean(props.mode));
   const currentTime =
@@ -447,7 +925,7 @@ const IsolatedQueueSheet: React.FC<{
 IsolatedQueueSheet.displayName = 'IsolatedQueueSheet';
 
 /* ==========================================================================
-   MAIN 3-STATE PLAYER (Zero playback-tick re-renders!)
+   MAIN 3-STATE PLAYER
    ========================================================================== */
 
 export const HeroThreeStatePlayer: React.FC<HeroThreeStatePlayerProps> = memo(
@@ -480,6 +958,12 @@ export const HeroThreeStatePlayer: React.FC<HeroThreeStatePlayerProps> = memo(
     onSelectEqPreset,
     onOpenVersionPicker,
     sourceQualityLabel = 'Audio · HQ',
+    onReorderQueue,
+    onRemoveQueueIndex,
+    onPlayNextTracks,
+    onAddTracksToQueue,
+    onSaveQueueAsAlbum,
+    onAddToAlbum,
   }) => {
     const [playerState, setPlayerState] = useState<HeroPlayerState>(
       isExpandedControlled ? 'expanded' : 'collapsed'
@@ -487,9 +971,10 @@ export const HeroThreeStatePlayer: React.FC<HeroThreeStatePlayerProps> = memo(
     const [sheetMode, setSheetMode] = useState<HeroSheetMode>(null);
     const [queueInitialTab, setQueueInitialTab] = useState<'up-next' | 'lyrics'>('up-next');
     const [isOptionsOpen, setIsOptionsOpen] = useState(false);
+    const [isFullLyricsOpen, setIsFullLyricsOpen] = useState(false);
 
+    const { accentOnSolid } = useAccentTheme();
     const scrollContainerRef = useRef<HTMLDivElement | null>(null);
-    const inlineLyricsRef = useRef<HTMLDivElement | null>(null);
 
     useEffect(() => {
       setPlayerState((prev) => {
@@ -498,7 +983,6 @@ export const HeroThreeStatePlayer: React.FC<HeroThreeStatePlayerProps> = memo(
       });
     }, [isExpandedControlled]);
 
-    // Reset scroll cleanly when opening the expanded player
     useEffect(() => {
       if (playerState === 'expanded' && scrollContainerRef.current) {
         scrollContainerRef.current.scrollTop = 0;
@@ -512,6 +996,7 @@ export const HeroThreeStatePlayer: React.FC<HeroThreeStatePlayerProps> = memo(
         if (next !== 'expanded') {
           setSheetMode(null);
           setIsOptionsOpen(false);
+          setIsFullLyricsOpen(false);
         }
       },
       [onExpandedChange]
@@ -613,7 +1098,6 @@ export const HeroThreeStatePlayer: React.FC<HeroThreeStatePlayerProps> = memo(
 
     const dynamicTheme = useDynamicTrackTheme(displayTrack, isDark);
     const accentColor = 'var(--accent)';
-    const accentOnSolid = isDark ? '#080A09' : '#FFFFFF';
     const accentGlowRgb = dynamicTheme.glowPrimaryRgb || '16, 185, 129';
 
     const safeCall = useCallback((label: string, fn: () => unknown) => {
@@ -953,9 +1437,7 @@ export const HeroThreeStatePlayer: React.FC<HeroThreeStatePlayerProps> = memo(
 
     return (
       <>
-        {/* ================================================================ */}
-        {/* STATE A — COLLAPSED FLOATING CAPSULE (Zero blur for 60fps)       */}
-        {/* ================================================================ */}
+        {/* STATE A — COLLAPSED FLOATING CAPSULE */}
         <AnimatePresence initial={false}>
           {playerState === 'collapsed' && (
             <motion.div
@@ -979,7 +1461,7 @@ export const HeroThreeStatePlayer: React.FC<HeroThreeStatePlayerProps> = memo(
                 resetCapSpring();
               }}
               style={{ transform: 'translate3d(0, 0, 0)' }}
-              className="relative pointer-events-auto w-full sm:max-w-[520px] sm:mx-auto rounded-2xl bg-[var(--bg-surface)]/97 border border-[var(--border-hairline)] overflow-hidden select-none touch-pan-y will-change-transform"
+              className="kafal-dock-frosted relative pointer-events-auto w-full sm:max-w-[520px] sm:mx-auto rounded-2xl border overflow-hidden select-none touch-pan-y will-change-transform"
             >
               <CollapsedProgressHairline
                 trackId={displayTrack.id}
@@ -1064,9 +1546,7 @@ export const HeroThreeStatePlayer: React.FC<HeroThreeStatePlayerProps> = memo(
           )}
         </AnimatePresence>
 
-        {/* ================================================================ */}
-        {/* PORTALED OVERLAYS: HALF PEEK, SCROLLABLE SEAMLESS PLAYER, SHEETS */}
-        {/* ================================================================ */}
+        {/* PORTALED OVERLAYS */}
         {typeof document !== 'undefined' &&
           createPortal(
             <>
@@ -1241,11 +1721,7 @@ export const HeroThreeStatePlayer: React.FC<HeroThreeStatePlayerProps> = memo(
                 )}
               </AnimatePresence>
 
-              {/* ========================================================== */}
-              {/* STATE C — EXPANDED PLAYER (SEAMLESS MERGE + SCROLLABLE!)   */}
-              {/* First screen: Merged Hero Art -> Control Card -> Lyrics    */}
-              {/* Scroll down: Tools -> Synced Lyrics -> Up Next Queue       */}
-              {/* ========================================================== */}
+              {/* STATE C — EXPANDED PLAYER (Crisp Full Art + Snug Card + Lyrics Button) */}
               <AnimatePresence>
                 {playerState === 'expanded' && (
                   <motion.aside
@@ -1266,43 +1742,39 @@ export const HeroThreeStatePlayer: React.FC<HeroThreeStatePlayerProps> = memo(
                     }}
                     className="fixed inset-0 z-[80] overflow-hidden pointer-events-auto will-change-transform"
                   >
-                    {/* Subtle Ambient Song-Color Wash spanning the player canvas */}
+                    {/* Subtle Ambient Song-Color Wash */}
                     <div
                       aria-hidden="true"
                       style={{
-                        background: `radial-gradient(120% 55% at 50% 0%, rgba(${accentGlowRgb}, ${isDark ? 0.22 : 0.14}) 0%, transparent 72%)`,
+                        background: `radial-gradient(120% 60% at 50% 0%, rgba(${accentGlowRgb}, ${isDark ? 0.24 : 0.14}) 0%, transparent 72%)`,
                       }}
                       className="pointer-events-none absolute inset-0 z-0"
                     />
 
-                    {/* Native Smooth Scroll Container (60fps Android WebView) */}
+                    {/* Native Smooth Scroll Container */}
                     <div
                       ref={scrollContainerRef}
                       style={{ WebkitOverflowScrolling: 'touch' }}
                       className="relative z-10 w-full h-full overflow-y-auto overflow-x-hidden overscroll-contain touch-pan-y"
                     >
-                      {/* Screen 1: Full Seamless Hero + Control Card + Lyrics Bar */}
-                      <div className="min-h-[100dvh] flex flex-col">
-                        {/* Seamless Merged Cover Art Stage (~55dvh, zero hard border cutoff) */}
-                        <div className="relative w-full h-[54dvh] min-h-[290px] max-h-[500px] shrink-0">
-                          <FullBleedHeroArtwork
-                            track={displayTrack}
-                            queueLength={safeQueue.length}
-                            isDark={isDark}
-                            accentGlowRgb={accentGlowRgb}
-                            onCollapse={() => goToState('collapsed')}
-                            onOpenOptions={() => setIsOptionsOpen(true)}
-                            onPrevTrack={safePrevTrack}
-                            onNextTrack={safeNextTrack}
-                            onSeekBy={handleSeekBy}
-                            onTogglePlay={togglePlay}
-                          />
-                        </div>
+                      {/* Screen 1: Huge Full Cover Art + Control Card + Lyrics Button (ZERO black gap!) */}
+                      <div className="h-[100dvh] min-h-[580px] flex flex-col gap-3 pb-3">
+                        <FullBleedHeroArtwork
+                          track={displayTrack}
+                          queueLength={safeQueue.length}
+                          isDark={isDark}
+                          accentGlowRgb={accentGlowRgb}
+                          onCollapse={() => goToState('collapsed')}
+                          onOpenOptions={() => setIsOptionsOpen(true)}
+                          onPrevTrack={safePrevTrack}
+                          onNextTrack={safeNextTrack}
+                          onSeekBy={handleSeekBy}
+                          onTogglePlay={togglePlay}
+                        />
 
-                        {/* Merged Control Deck right below artwork (negative margin tucks cleanly into gradient melt) */}
-                        <div className="relative z-20 w-full max-w-lg mx-auto px-3.5 -mt-8 flex-1 flex flex-col justify-end gap-3 pb-4">
-                          {/* Main Control Card */}
-                          <div className="w-full rounded-[24px] bg-[var(--bg-surface)]/92 border border-[var(--border-hairline)] px-4 py-4 flex flex-col gap-4">
+                        <div className="w-full max-w-xl mx-auto px-3 sm:px-4 flex flex-col gap-2.5 shrink-0">
+                          {/* Control Card */}
+                          <div className="w-full rounded-[24px] bg-[var(--bg-surface)]/95 border border-[var(--border-hairline)] px-4 py-4 flex flex-col gap-4">
                             <div className="flex items-center justify-between gap-2">
                               <button
                                 type="button"
@@ -1341,7 +1813,6 @@ export const HeroThreeStatePlayer: React.FC<HeroThreeStatePlayerProps> = memo(
                               </button>
                             </div>
 
-                            {/* Isolated Ref/rAF Horizontal Seek Bar */}
                             <IsolatedSeekSlider
                               trackId={displayTrack.id}
                               fallbackDuration={displayTrack.durationSeconds}
@@ -1349,7 +1820,6 @@ export const HeroThreeStatePlayer: React.FC<HeroThreeStatePlayerProps> = memo(
                               onSeek={safeSeek}
                             />
 
-                            {/* Transport Row: Shuffle | Prev | Play Pill | Next | Repeat */}
                             <div className="flex items-center justify-between gap-2 pt-0.5">
                               <button
                                 type="button"
@@ -1414,17 +1884,12 @@ export const HeroThreeStatePlayer: React.FC<HeroThreeStatePlayerProps> = memo(
                             </div>
                           </div>
 
-                          {/* Lyrics Bar — Scrolls cleanly to inline Lyrics below */}
+                          {/* Lyrics Button — Opens Full-Screen Lyrics View on click */}
                           <button
                             type="button"
                             data-testid="hero-lyrics-bar-btn"
-                            onClick={() => {
-                              inlineLyricsRef.current?.scrollIntoView({
-                                behavior: 'smooth',
-                                block: 'start',
-                              });
-                            }}
-                            className="w-full h-14 px-5 rounded-[18px] bg-[var(--bg-surface)]/92 border border-[var(--border-hairline)] flex items-center justify-between text-left hover:border-[var(--accent)]/40 active:scale-[0.99] transition-colors cursor-pointer shrink-0"
+                            onClick={() => setIsFullLyricsOpen(true)}
+                            className="w-full h-14 px-5 rounded-[18px] bg-[var(--bg-surface)]/95 border border-[var(--border-hairline)] flex items-center justify-between text-left hover:border-[var(--accent)]/40 active:scale-[0.99] transition-colors cursor-pointer shrink-0"
                           >
                             <span className="font-display text-[15px] font-bold text-[var(--text-primary)]">
                               Lyrics
@@ -1436,7 +1901,7 @@ export const HeroThreeStatePlayer: React.FC<HeroThreeStatePlayerProps> = memo(
                         </div>
                       </div>
 
-                      {/* Below the Fold (Smooth Vertical Scroll Inside Expanded Player!) */}
+                      {/* Below the Fold: Controls & Up Next (NO inline full lyrics card!) */}
                       <div
                         style={{ paddingBottom: 'max(28px, env(safe-area-inset-bottom, 0px))' }}
                         className="w-full max-w-lg mx-auto px-3.5 pt-1 flex flex-col gap-3"
@@ -1478,19 +1943,6 @@ export const HeroThreeStatePlayer: React.FC<HeroThreeStatePlayerProps> = memo(
                             />
                             <span>{getEqShortLabel(eqPreset)}</span>
                           </button>
-                        </div>
-
-                        {/* Inline Synced Lyrics Card */}
-                        <div ref={inlineLyricsRef}>
-                          <IsolatedInlineLyrics
-                            track={displayTrack}
-                            accentColor={accentColor}
-                            onSeek={safeSeek}
-                            onExpandLyrics={() => {
-                              setQueueInitialTab('lyrics');
-                              setSheetMode('queue');
-                            }}
-                          />
                         </div>
 
                         {/* Inline Up Next Queue Section */}
@@ -1575,7 +2027,26 @@ export const HeroThreeStatePlayer: React.FC<HeroThreeStatePlayerProps> = memo(
                 )}
               </AnimatePresence>
 
-              {/* Compact Options Sheet triggered by (...) button on artwork */}
+              {/* FULL-SCREEN SYNCED LYRICS VIEW (Triggered only when user clicks Lyrics) */}
+              <AnimatePresence>
+                {isFullLyricsOpen && playerState === 'expanded' && (
+                  <FullScreenLyricsOverlay
+                    track={displayTrack}
+                    isPlaying={effectiveIsPlaying}
+                    isDark={isDark}
+                    accentGlowRgb={accentGlowRgb}
+                    accentColor={accentColor}
+                    accentOnSolid={accentOnSolid}
+                    onClose={() => setIsFullLyricsOpen(false)}
+                    onTogglePlay={togglePlay}
+                    onPrevTrack={safePrevTrack}
+                    onNextTrack={safeNextTrack}
+                    onSeek={safeSeek}
+                  />
+                )}
+              </AnimatePresence>
+
+              {/* Compact Options Sheet triggered by (...) button */}
               <AnimatePresence>
                 {isOptionsOpen && playerState === 'expanded' && (
                   <div className="fixed inset-0 z-[88] flex items-end justify-center pointer-events-auto">
@@ -1694,7 +2165,7 @@ export const HeroThreeStatePlayer: React.FC<HeroThreeStatePlayerProps> = memo(
                 )}
               </AnimatePresence>
 
-              {/* Isolated Queue / All Songs Sheet (Only subscribes to progress when open) */}
+              {/* Isolated Queue / All Songs Sheet */}
               <IsolatedQueueSheet
                 mode={sheetMode}
                 initialQueueTab={queueInitialTab}
@@ -1709,6 +2180,12 @@ export const HeroThreeStatePlayer: React.FC<HeroThreeStatePlayerProps> = memo(
                 onSelectQueueIndex={safeSelectQueueIndexImmediate}
                 onSelectLibraryTrack={safeSelectLibraryTrack}
                 onSeek={safeSeek}
+                onReorderQueue={onReorderQueue}
+                onRemoveQueueIndex={onRemoveQueueIndex}
+                onPlayNextTracks={onPlayNextTracks}
+                onAddTracksToQueue={onAddTracksToQueue}
+                onSaveQueueAsAlbum={onSaveQueueAsAlbum}
+                onAddToAlbum={onAddToAlbum}
               />
             </>,
             document.body

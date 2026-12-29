@@ -9,6 +9,7 @@ import {
   subscribePaletteCacheUpdates,
 } from '../utils/artworkAmbientGlow';
 import { getCanonicalTrackKey } from '../playback/trackKey';
+import { cacheTrackGlowColors } from '../db/libraryDb';
 
 interface AmbientLightStageProps {
   currentTrack: Track | null;
@@ -18,9 +19,9 @@ interface AmbientLightStageProps {
 
 type RgbPair = [string, string];
 
-// Graphite Studio Acid Mint ambient fallbacks (#10B981 & #34D399)
-const FALLBACK_PAIR_LIGHT: RgbPair = ['16, 185, 129', '52, 211, 153'];
-const FALLBACK_PAIR_DARK: RgbPair = ['16, 185, 129', '5, 150, 105'];
+// Neutral calm fallbacks (no green background tint)
+const FALLBACK_PAIR_LIGHT: RgbPair = ['203, 213, 225', '148, 163, 184'];
+const FALLBACK_PAIR_DARK: RgbPair = ['71, 85, 105', '51, 65, 85'];
 
 const sampledPairCache = new Map<string, RgbPair>();
 
@@ -177,8 +178,6 @@ export const AmbientLightStage: React.FC<AmbientLightStageProps> = memo(
       }
       return fallbackPair;
     });
-    const [previousColors, setPreviousColors] = useState<RgbPair>(fallbackPair);
-    const [isFadingIn, setIsFadingIn] = useState(true);
     const activeColorsRef = React.useRef<RgbPair>(activeColors);
 
     useEffect(() => {
@@ -195,21 +194,12 @@ export const AmbientLightStage: React.FC<AmbientLightStageProps> = memo(
 
     useEffect(() => {
       const targetFallback = isDark ? FALLBACK_PAIR_DARK : FALLBACK_PAIR_LIGHT;
-      let raf1 = 0;
-      let raf2 = 0;
 
       const applyNextPair = (next: RgbPair) => {
         const curr = activeColorsRef.current;
         if (curr[0] === next[0] && curr[1] === next[1]) return;
         activeColorsRef.current = next;
-        setPreviousColors(curr);
         setActiveColors(next);
-        setIsFadingIn(false);
-        raf1 = window.requestAnimationFrame(() => {
-          raf2 = window.requestAnimationFrame(() => {
-            setIsFadingIn(true);
-          });
-        });
       };
 
       // Instant 0ms lookup from persisted IndexedDB palette cache keyed by trackKey
@@ -217,28 +207,19 @@ export const AmbientLightStage: React.FC<AmbientLightStageProps> = memo(
         const persisted = getCachedAmbientPairByKey(trackKey);
         if (persisted) {
           applyNextPair(persisted);
-          return () => {
-            if (raf1) window.cancelAnimationFrame(raf1);
-            if (raf2) window.cancelAnimationFrame(raf2);
-          };
+          return;
         }
       }
 
       if (!coverUrl) {
         applyNextPair(targetFallback);
-        return () => {
-          if (raf1) window.cancelAnimationFrame(raf1);
-          if (raf2) window.cancelAnimationFrame(raf2);
-        };
+        return;
       }
 
       const cached = sampledPairCache.get(coverUrl);
       if (cached) {
         applyNextPair(cached);
-        return () => {
-          if (raf1) window.cancelAnimationFrame(raf1);
-          if (raf2) window.cancelAnimationFrame(raf2);
-        };
+        return;
       }
 
       let cancelled = false;
@@ -246,63 +227,27 @@ export const AmbientLightStage: React.FC<AmbientLightStageProps> = memo(
         if (cancelled) return;
         const resolved = sampled || targetFallback;
         sampledPairCache.set(coverUrl, resolved);
+        if (sampled && trackKey) {
+          cacheTrackGlowColors(trackKey, sampled[0], sampled[1]);
+        }
         applyNextPair(resolved);
       });
 
       return () => {
         cancelled = true;
-        if (raf1) window.cancelAnimationFrame(raf1);
-        if (raf2) window.cancelAnimationFrame(raf2);
       };
     }, [trackKey, coverUrl, isDark, paletteTick]);
 
-    const orb1Alpha = isDark ? 0.14 : 0.09;
-    const orb2Alpha = isDark ? 0.10 : 0.07;
+    // Sync canonical RGB triplets to :root so optional subtle accents stay aligned
+    useEffect(() => {
+      if (typeof document === 'undefined') return;
+      const root = document.documentElement;
+      root.style.setProperty('--glow-primary', activeColors[0]);
+      root.style.setProperty('--glow-secondary', activeColors[1]);
+    }, [activeColors]);
 
-    // Soft wide-falloff radial gradients avoid expensive full-screen CSS blur() passes on Android WebView
-    const renderOrbs = (pair: RgbPair) => (
-      <>
-        <div
-          className="absolute -top-44 -left-36 w-[520px] h-[520px] sm:w-[700px] sm:h-[700px] rounded-full"
-          style={{
-            background: `radial-gradient(circle, rgba(${pair[0]}, ${orb1Alpha}) 0%, rgba(${pair[0]}, ${orb1Alpha * 0.42}) 36%, rgba(${pair[0]}, ${orb1Alpha * 0.12}) 60%, transparent 76%)`,
-          }}
-        />
-        <div
-          className="absolute -bottom-44 -right-32 w-[500px] h-[500px] sm:w-[680px] sm:h-[680px] rounded-full"
-          style={{
-            background: `radial-gradient(circle, rgba(${pair[1]}, ${orb2Alpha}) 0%, rgba(${pair[1]}, ${orb2Alpha * 0.4}) 38%, rgba(${pair[1]}, ${orb2Alpha * 0.1}) 62%, transparent 78%)`,
-          }}
-        />
-      </>
-    );
-
-    return (
-      <div
-        aria-hidden="true"
-        style={{ transform: 'translateZ(0)' }}
-        className="fixed inset-0 z-0 pointer-events-none overflow-hidden"
-      >
-        {/* Outgoing GPU-composited layer */}
-        <div
-          style={{ willChange: 'opacity', transform: 'translateZ(0)' }}
-          className="absolute inset-0"
-        >
-          {renderOrbs(previousColors)}
-        </div>
-        {/* Incoming GPU-composited layer cross-fading smoothly over 1000ms */}
-        <div
-          className="absolute inset-0 transition-opacity duration-[1000ms] ease-in-out"
-          style={{
-            opacity: isFadingIn ? 1 : 0,
-            willChange: 'opacity',
-            transform: 'translateZ(0)',
-          }}
-        >
-          {renderOrbs(activeColors)}
-        </div>
-      </div>
-    );
+    // Keep main screens clean and tint-free; no background color wash.
+    return null;
   }
 );
 
