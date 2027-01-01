@@ -2,7 +2,7 @@
   "id": "./",
   "name": "Kafal FM",
   "short_name": "Kafal FM",
-  "description": "Fresh music in your languages with background playback, offline vault, and lock-screen media controls.",
+  "description": "Discover and stream music across genres and languages, explore artists and playlists, enjoy lyrics, and listen offline to supported tracks.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
