@@ -59,7 +59,6 @@ export function getTrackAudioSourceKind(
     track.license === 'CC0' ||
     track.license === 'CC-BY' ||
     track.license === 'CC-BY-NC' ||
-    Boolean(track.audioUrl && isSafeHttpsUrl(track.audioUrl) && !track.youtubeId)
   ) {
     return 'cc0-starter';
   }
@@ -288,8 +287,8 @@ function mapAudiusTrackToKafalTrack(item: AudiusApiTrack): Track | null {
     youtubeId: '',
     audioUrl: `${AUDIUS_API_BASE}/tracks/${encodeURIComponent(id)}/stream?app_name=${AUDIUS_APP_NAME}`,
     audioSource: 'audius',
-    license: 'CC-BY',
-    allowOffline: true,
+    license: 'Unknown',
+    allowOffline: false,
     sourceName: 'Audius',
     sourceUrl: item.permalink
       ? `https://audius.co${item.permalink.startsWith('/') ? '' : '/'}${item.permalink}`
@@ -450,8 +449,8 @@ export async function fetchInternetArchiveMusic(
         youtubeId: '',
         audioUrl: cachedMp3 || `archive://${identifier}`,
         audioSource: 'archive',
-        license: 'CC0',
-        allowOffline: true,
+        license: 'Unknown',
+        allowOffline: false,
         sourceName: 'Internet Archive',
         sourceUrl: `https://archive.org/details/${encodeURIComponent(identifier)}`,
         thumbnailUrl: `https://archive.org/services/img/${encodeURIComponent(identifier)}`,
