@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "react-example",
+      "name": "kafal-fm",
       "dependencies": {
         "@capacitor/app": "^7.1.0",
         "@capacitor/core": "^7.4.4",
