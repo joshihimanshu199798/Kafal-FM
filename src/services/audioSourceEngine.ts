@@ -58,7 +58,7 @@ export function getTrackAudioSourceKind(
     id.startsWith('cc0-') ||
     track.license === 'CC0' ||
     track.license === 'CC-BY' ||
-    track.license === 'CC-BY-NC' ||
+    (track.license === 'CC-BY-NC' && Boolean(track.licenseUrl))
   ) {
     return 'cc0-starter';
   }
@@ -66,8 +66,9 @@ export function getTrackAudioSourceKind(
 }
 
 export function isCopyrightFreeTrack(track: Track | null | undefined): boolean {
+  if (!track || !track.licenseUrl) return false;
   const kind = getTrackAudioSourceKind(track);
-  return kind === 'cc0-starter' || kind === 'audius' || kind === 'archive';
+  return kind === 'cc0-starter' && ['CC0', 'CC-BY', 'CC-BY-NC'].includes(track.license || '');
 }
 
 export function getSourceBadgeLabel(
@@ -85,7 +86,7 @@ export function resolvePlayableAudioSource(
 ): ResolvedAudioSourceInfo {
   const kind = getTrackAudioSourceKind(track);
   const badgeLabel = getSourceBadgeLabel(track);
-  const isCopyrightFree = kind !== 'stream';
+  const isCopyrightFree = isCopyrightFreeTrack(track);
 
   if (!track) {
     return {
