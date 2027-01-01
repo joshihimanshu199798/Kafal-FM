@@ -9,6 +9,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: kafal-fm-android-apk-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-apk:
     name: Build Debug APK
@@ -70,19 +74,19 @@ jobs:
       - name: Copy Debug APK to repository root
         run: cp android/app/build/outputs/apk/debug/app-debug.apk Kafal-FM-debug.apk
 
-      - name: Remove previous latest-apk release and remote tag
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release delete latest-apk --yes || true
-          git push origin :refs/tags/latest-apk || true
-
+      # Update the existing stable release in place. Deleting the release/tag
+      # before publishing creates an unnecessary failure window and can race
+      # with overlapping pushes.
       - name: Publish APK to GitHub Releases
         uses: softprops/action-gh-release@v3
         with:
           tag_name: latest-apk
           target_commitish: ${{ github.sha }}
           name: Kafal FM Latest APK (Build #${{ github.run_number }})
+          body: |
+            Automatically built Android debug APK for the latest Kafal FM commit.
+
+            Install this APK for testing. This is a debug build, not a signed Play Store release.
           prerelease: false
           make_latest: "true"
           overwrite_files: true
