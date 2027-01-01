@@ -46,7 +46,9 @@ Do not treat a provider's general terms, collection label, uploader assertion, s
 
 ## Reporting and contact readiness
 
-The repository's GitHub Issues are enabled and may be used for ordinary technical support. Because GitHub Issues are public, **do not post personal details or confidential copyright evidence there**. A private copyright-notice email/contact address has not been confirmed in the repository. The project owner must supply and publish a dedicated contact address before public release; do not substitute a personal/account email without explicit approval.
+**Private copyright notices:** [kafalfm.contact@gmail.com](mailto:kafalfm.contact@gmail.com)
+
+Ordinary technical support can use [GitHub Issues](https://github.com/joshihimanshu199798/Kafal-FM/issues). GitHub Issues are public; do not post personal details or confidential copyright evidence there. The dedicated private copyright contact address is now documented in the README and copyright guidelines.
 
 ## Release blockers
 
@@ -55,7 +57,7 @@ The repository's GitHub Issues are enabled and may be used for ordinary technica
 - [ ] Review LRCLIB and any bundled lyrics rights, caching and attribution requirements.
 - [ ] Review artwork, thumbnails, artist photos and video embed terms.
 - [ ] Review YouTube, Spotify, Audius and Internet Archive terms applicable to the actual app behaviour and territories.
-- [ ] Publish a dedicated private copyright contact channel.
+- [x] Publish a dedicated private copyright contact channel.
 - [ ] Have an India-qualified copyright lawyer review the final operating model if Kafal FM will be publicly or commercially distributed.
 
 ## Current conservative behaviour
