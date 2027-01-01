@@ -46,7 +46,7 @@ Only make music and media available through sources and uses that are authorised
 
 ## Copyright complaint workflow
 
-A written complaint should identify:
+Send private copyright notices to **[kafalfm.contact@gmail.com](mailto:kafalfm.contact@gmail.com)**. A written complaint should identify:
 1. The copyrighted work.
 2. The exact app URL, track ID or location of the allegedly infringing material.
 3. The complainant's contact details and authority to act for the rights holder.
@@ -75,5 +75,5 @@ Original Kafal FM code and project-created materials are governed by the applica
 - [ ] Artwork, photos and video have appropriate permissions and attribution.
 - [ ] Provider API and branding rules are followed.
 - [ ] Third-party software licences and notices are included.
-- [ ] A working copyright-report contact channel is published.
+- [ ] Private copyright notices can be sent to kafalfm.contact@gmail.com.
 - [ ] No API keys or private credentials are included in the build or repository.
