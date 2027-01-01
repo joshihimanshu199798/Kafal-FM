@@ -24,7 +24,6 @@ import {
   getLanguageOrDialectBadgeClasses,
   getTrackLanguageLabel,
 } from '../data/multiLanguageCatalog';
-import heroMountainImg from '../assets/images/kafal_himalayan_hero_1795044266585.jpg';
 import cassette90sImg from '../assets/images/kafal_cassette_90s_1795044267306.jpg';
 
 interface LandingPageProps {
@@ -151,7 +150,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs font-semibold kafal-text-muted">
-              <span>Discover regional artists</span>
+              <span>Discover artists</span>
               <span aria-hidden="true">·</span>
               <span>Explore music across decades</span>
               <span aria-hidden="true">·</span>
@@ -162,13 +161,16 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
         {/* Right Editorial Media Frame */}
         <div className="lg:col-span-6 relative rounded-2xl overflow-hidden kafal-ink-border kafal-shadow-card min-h-[245px] lg:min-h-[320px] bg-slate-900">
-          <img
-            src={heroMountainImg}
-            alt="Featured music artwork"
-            decoding="async"
-            referrerPolicy="no-referrer"
-            className="absolute inset-0 w-full h-full object-cover"
-          />
+          {featuredTrack && (
+            <TrackArtwork
+              trackId={featuredTrack.id}
+              videoId={featuredTrack.youtubeId}
+              thumbnailUrl={featuredTrack.thumbnailUrl}
+              alt={`${featuredTrack.title} by ${featuredTrack.artist}`}
+              artist={featuredTrack.artist}
+              className="absolute inset-0 h-full w-full object-cover"
+            />
+          )}
           <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/30 to-transparent" />
 
           {featuredTrack && (
@@ -181,7 +183,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   {featuredTrack.title}
                 </h2>
                 <p className="text-xs text-zinc-200 truncate">
-                  {featuredTrack.artist} · {featuredTrack.valley}
+                  {featuredTrack.artist} · {getTrackLanguageLabel(featuredTrack)}
                 </p>
               </div>
               <button
@@ -252,7 +254,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           <div className="lg:col-span-5 relative rounded-2xl overflow-hidden kafal-ink-border kafal-shadow-card min-h-[240px] flex flex-col justify-end p-5 bg-slate-900 group">
             <img
               src={cassette90sImg}
-              alt="1990s regional Uttarakhand cassette tapes and analog tape deck"
+              alt="Vintage cassette tapes and analog music player"
               loading="lazy"
               decoding="async"
               referrerPolicy="no-referrer"
@@ -262,7 +264,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
             <div className="relative z-10 space-y-2.5">
               <span className="inline-block px-2 py-0.5 rounded kafal-feature-pill text-[10px] font-mono tabular-nums font-black">
-                1990–1999 · {tracks90s.length} Golden Cassette Songs
+                1990–1999 · {tracks90s.length} tracks
               </span>
               <div>
                 <h3 className="font-display font-extrabold text-xl text-white">
@@ -449,7 +451,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         <div className="lg:col-span-8 kafal-card rounded-2xl p-3.5 space-y-2.5">
           <div className="flex items-center justify-between gap-2">
             <div>
-              <p className="text-xs font-extrabold kafal-accent-text">03. Verified Custodians</p>
+              <p className="text-xs font-extrabold kafal-accent-text">03. Featured Artists</p>
               <h3 className="font-display font-bold text-base kafal-text-primary">
                 Discover artists and their music
               </h3>
