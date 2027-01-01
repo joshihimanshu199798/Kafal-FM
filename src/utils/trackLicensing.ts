@@ -220,13 +220,8 @@ export function resolveTrackLicense(track: Track): TrackLicenseType {
   const lower = raw.toLowerCase();
   if (lower.includes('cc0') || lower.includes('public domain')) return 'CC0';
   if (lower.includes('cc-by-nc') || lower.includes('by-nc')) return 'CC-BY-NC';
-  if (lower.includes('cc-by') || lower.includes('creative commons')) return 'CC-BY';
-  if (
-    lower.includes('artist-approved') ||
-    lower.includes('artist approved') ||
-    lower.includes('indie') ||
-    lower.includes('local file')
-  ) {
+  if (lower.includes('cc-by')) return 'CC-BY';
+  if (lower.includes('artist-approved') || lower.includes('artist approved')) {
     return 'Artist-Approved';
   }
   return 'Unknown';
