@@ -108,7 +108,7 @@ Kafal FM must only make music and media available through sources and uses that 
 - Provide a way to report content that appears unauthorised and promptly review credible reports.
 
 ### 6. Copyright complaints and takedown process
-A rights holder or authorised representative who believes content in Kafal FM infringes their rights should send a written notice to the project's published support/contact address. The notice should include:
+A rights holder or authorised representative who believes content in Kafal FM infringes their rights should send a written notice to **[kafalfm.contact@gmail.com](mailto:kafalfm.contact@gmail.com)**. The notice should include:
 1. Identification of the copyrighted work claimed to be infringed.
 2. The exact Kafal FM URL, track identifier or other location of the reported material.
 3. The complainant's name and contact details, and their authority to act for the rights holder.
@@ -153,7 +153,9 @@ The project uses Capacitor. After building the web app, sync the generated web a
 
 ## Reporting a copyright concern
 
-Ordinary technical support: [open a GitHub issue](https://github.com/joshihimanshu199798/Kafal-FM/issues). GitHub issues are public; do not include personal details or confidential copyright evidence. A private copyright-notice email address has not yet been confirmed. The project owner must add a dedicated contact address before public release.
+**Private copyright notices:** [kafalfm.contact@gmail.com](mailto:kafalfm.contact@gmail.com)
+
+Ordinary technical support: [open a GitHub issue](https://github.com/joshihimanshu199798/Kafal-FM/issues). GitHub issues are public; do not include personal details or confidential copyright evidence.
 
 ## Project
 Repository: https://github.com/joshihimanshu199798/Kafal-FM
