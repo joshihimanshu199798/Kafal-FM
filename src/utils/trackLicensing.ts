@@ -196,8 +196,9 @@ export const ARTIST_OFFICIAL_CHANNELS: Record<string, ArtistChannelLink> = {
  * YouTube-embedded streams NEVER expose download / offline save controls.
  */
 export function canSaveTrackOffline(track?: Track | null): boolean {
-  if (!track) return false;
-  return track.allowOffline === true;
+  if (!track || track.allowOffline !== true) return false;
+  const license = resolveTrackLicense(track);
+  return license !== 'Unknown' && license !== 'YouTube-Stream' && Boolean(track.licenseUrl);
 }
 
 /**
@@ -210,7 +211,8 @@ export function resolveTrackLicense(track: Track): TrackLicenseType {
     raw === 'CC-BY' ||
     raw === 'CC-BY-NC' ||
     raw === 'Artist-Approved' ||
-    raw === 'YouTube-Stream'
+    raw === 'YouTube-Stream' ||
+    raw === 'Unknown'
   ) {
     return raw;
   }
@@ -227,7 +229,7 @@ export function resolveTrackLicense(track: Track): TrackLicenseType {
   ) {
     return 'Artist-Approved';
   }
-  return 'YouTube-Stream';
+  return 'Unknown';
 }
 
 /**
@@ -265,11 +267,18 @@ export function getTrackLicenseDisplay(track: Track): TrackLicenseDisplay {
         isOpenOrIndie: true,
       };
     case 'YouTube-Stream':
+      return {
+        license,
+        badgeText: 'Platform Stream',
+        detailText: 'Playback is provided by the linked platform; this label does not grant reuse or download rights.',
+        isOpenOrIndie: false,
+      };
+    case 'Unknown':
     default:
       return {
-        license: 'YouTube-Stream',
-        badgeText: 'Official Stream',
-        detailText: 'Streamed via official YouTube embed · Views go to rights holders',
+        license: 'Unknown',
+        badgeText: 'Licence not verified',
+        detailText: 'The source is identified, but the rights for this track have not been verified. Offline saving and redistribution are disabled.',
         isOpenOrIndie: false,
       };
   }
