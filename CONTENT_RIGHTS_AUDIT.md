@@ -7,7 +7,7 @@
 
 The repository contains a mixture of embedded-platform playback, dynamic third-party catalogues, a bundled starter catalogue, remote artwork, and a lyrics lookup service. The code review found places where a source was being treated as Creative Commons or offline-eligible without retrieving or validating a track-specific licence. Those automatic claims have been removed for dynamically discovered Audius and Internet Archive tracks in the current code changes.
 
-**No track-by-track rights clearance has been completed.** Do not describe the complete catalogue as licensed, copyright-free, or cleared for commercial distribution until the evidence for each item has been reviewed.
+**No track-by-track rights clearance has been completed.** The SoundHelix licence page describes the SoundHelix software as GPLv3 and says credit for generated results is requested but not mandatory; it does not establish a blanket CC0 licence for the sample MP3 URLs used in the catalogue. Kevin MacLeod's official FAQ permits streaming-site use with attribution, but each exact track still needs its correct title and attribution. LRCLIB's terms state that third-party lyrics may be copyright-protected and that the app operator is responsible for lawful use. Do not describe the complete catalogue as licensed, copyright-free, or cleared for commercial distribution until the evidence for each item has been reviewed.
 
 ## Findings and actions
 
@@ -16,11 +16,19 @@ The repository contains a mixture of embedded-platform playback, dynamic third-p
 | Audius discovery | The mapper assigned `CC-BY` and enabled offline saving without reading a track-specific licence field. | Changed dynamic Audius entries to `Unknown`; disabled offline saving unless a licence and licence URL are explicitly present. Verify Audius terms and individual creator permissions before enabling broader use. |
 | Internet Archive discovery | Search results from selected collections were automatically labelled `CC0` and offline-enabled. Collection membership alone does not prove that every item is CC0 or grant redistribution rights. | Changed dynamically discovered Archive entries to `Unknown`; disabled offline saving. Add per-item rights metadata and verify item-level terms before any reclassification. |
 | Direct audio URLs | A generic HTTPS audio URL could be inferred to be a CC0 source. | Removed this inference. A direct URL is not evidence of a licence. |
-| Bundled starter catalogue | Entries declare CC0 or CC BY and include source and licence URLs, but the source pages and individual recordings have not been independently verified in this repository audit. | Verify every recording, exact licence version, creator attribution, commercial-use permission and offline/cache permission. In particular, check each SoundHelix and Kevin MacLeod/Internet Archive entry against its original rights-holder page. |
+| Bundled starter catalogue | Several records were labelled CC0 or CC BY based on a generic SoundHelix demo URL or an Internet Archive collection-level URL, not a per-record rights-holder statement. | Changed all bundled starter entries to `Unknown` and disabled offline saving until each exact recording and attribution is verified. |
 | Lyrics | The app queries LRCLIB and may cache returned lyrics. The service's current terms, rights basis, attribution and caching permissions were not verified in this audit. | Review the provider's current terms and obtain required permissions. Do not publish or cache lyrics unless the source permits it. |
 | Artwork and artist images | Artwork and thumbnails are obtained from third-party sources including platform/video and archive URLs. | Verify provider terms for display, caching, transformations and attribution. Remove assets without a documented lawful source. |
 | Main catalogue metadata | Static track records include third-party titles, artist identities, video IDs, credits and potentially lyrics. The rights status of each record cannot be inferred from metadata. | Build a per-track evidence register. Confirm the video is an authorised platform embed and avoid downloading/extracting its audio. |
 | Spotify | OAuth and playlist metadata sync are present. | Keep Spotify audio inside Spotify's authorised playback surface. Do not extract, cache or rehost Spotify audio. Review current Spotify Developer Terms before release. |
+
+## References checked
+
+- [SoundHelix licence](https://www.soundhelix.com/license) — does not establish a blanket CC0 grant for the demo MP3 URLs.
+- [Kevin MacLeod / Incompetech music FAQ](https://static.incompetech.com/music/royalty-free/faq.html) — permits streaming-site use with attribution; exact per-track credits still required.
+- [Kevin MacLeod / Incompetech licence selector](https://downloads.incompetech.com/music/royalty-free/licenses/) — offers CC BY with attribution and a separate standard licence.
+- [Audius Terms of Use](https://audius.co/documents/TermsOfUse.pdf) — creators retain rights and may select alternative licence terms; do not infer CC BY for all tracks.
+- [LRCLIB Terms of Use](https://lrclib.net/terms) — third-party lyrics may be protected; users are responsible for lawful use.
 
 ## Required release evidence register
 
