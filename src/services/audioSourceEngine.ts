@@ -77,7 +77,7 @@ export function getSourceBadgeLabel(
   const kind = getTrackAudioSourceKind(track);
   if (kind === 'audius') return 'Audius';
   if (kind === 'archive') return 'Archive';
-  if (kind === 'cc0-starter') return 'CC0 / Free';
+  if (kind === 'cc0-starter' && isCopyrightFreeTrack(track)) return 'CC0 / Free';
   return 'Stream';
 }
 
