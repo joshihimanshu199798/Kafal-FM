@@ -1,6 +1,8 @@
 {
-  "name": "Kafal FM — Uttarakhandi Music Radio & Lyrics",
-  "description": "Discover classic and modern Uttarakhandi folk music across Garhwali, Kumaoni, and Jaunsari traditions with live radio, Devanagari lyrics, romanization, and cultural stories.",
+  "name": "Kafal FM — Music Streaming App",
+  "description": "Discover and stream music across genres and languages. Explore artists, albums and playlists, enjoy synced lyrics, save favourites and listen offline to supported tracks.",
   "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }
