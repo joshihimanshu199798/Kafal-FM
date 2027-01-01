@@ -134,11 +134,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 textWrap: 'balance',
               }}
             >
-              The living sound of Uttarakhand, across every decade.
+              Where the Himalayas find their rhythm.
             </h1>
 
             <p className="text-sm sm:text-[15px] kafal-text-secondary leading-relaxed max-w-xl">
-              Stream 90s cassette classics, sacred Jagars, Bansuri folk melodies, and modern Uttarakhandi releases with full artist discographies, live song discovery, and offline vault playback.
+              Discover the sounds of the Himalayas — from timeless Garhwali, Kumaoni and Jaunsari folk to today’s regional releases. Explore artists, revisit cassette-era favourites and find your next song.
             </p>
           </div>
 
@@ -164,11 +164,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs font-semibold kafal-text-muted">
-              <span>Live Artist &amp; Genre Fetch</span>
+              <span>Discover regional artists</span>
               <span aria-hidden="true">·</span>
-              <span>Browse 1952–2026 by Year</span>
+              <span>Explore music across decades</span>
               <span aria-hidden="true">·</span>
-              <span>Background Play &amp; Downloads</span>
+              <span>Listen your way, online or offline</span>
             </div>
           </div>
         </div>
