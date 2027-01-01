@@ -13,8 +13,8 @@ interface RawStarterEntry {
   thumbnailUrl?: string;
   sourceName: string;
   sourceUrl: string;
-  license: 'CC0' | 'CC-BY';
-  licenseUrl: string;
+  license: 'CC0' | 'CC-BY' | 'Unknown';
+  licenseUrl?: string;
   releaseYear: string;
   bpm: number;
   culturalNote: string;
@@ -47,7 +47,7 @@ function makeStarterTrack(params: RawStarterEntry): Track {
     audioSource: 'cc0-starter',
     license: params.license,
     licenseUrl: params.licenseUrl,
-    allowOffline: true,
+    allowOffline: params.license !== 'Unknown' && Boolean(params.licenseUrl),
     sourceName: params.sourceName,
     sourceUrl: params.sourceUrl,
     thumbnailUrl: params.thumbnailUrl,
