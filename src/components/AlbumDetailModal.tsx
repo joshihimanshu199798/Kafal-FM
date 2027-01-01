@@ -13,6 +13,12 @@ import {
   Sparkles,
   Loader2,
   ChevronRight,
+  Pencil,
+  Check,
+  ArrowUp,
+  ArrowDown,
+  Search,
+  Plus,
 } from 'lucide-react';
 import { LanguageId, Track } from '../data/tracks';
 import {
@@ -45,6 +51,9 @@ interface AlbumDetailModalProps {
   onTogglePlayPause: () => void;
   onToggleSaveAlbum: (album: CatalogAlbum) => void;
   onDeleteCustomAlbum?: (albumId: string) => void;
+  onRenameCustomAlbum?: (albumId: string, nextTitle: string) => void;
+  onRemoveTrackFromCustomAlbum?: (albumId: string, trackId: string) => void;
+  onReorderCustomAlbumTrack?: (albumId: string, fromIndex: number, toIndex: number) => void;
   onSelectArtistByName: (artistName: string, artistId?: string) => void;
   onToggleFavorite: (trackId: string, e: React.MouseEvent) => void;
   onPlayNext?: (track: Track) => void;
@@ -69,6 +78,9 @@ export const AlbumDetailModal: React.FC<AlbumDetailModalProps> = ({
   onTogglePlayPause,
   onToggleSaveAlbum,
   onDeleteCustomAlbum,
+  onRenameCustomAlbum,
+  onRemoveTrackFromCustomAlbum,
+  onReorderCustomAlbumTrack,
   onSelectArtistByName,
   onToggleFavorite,
   onPlayNext,
@@ -81,6 +93,11 @@ export const AlbumDetailModal: React.FC<AlbumDetailModalProps> = ({
   const [itunesMeta, setItunesMeta] = useState<ItunesAlbumLookupResult | null>(null);
   const [isHydratingLive, setIsHydratingLive] = useState(false);
   const [liveGenre, setLiveGenre] = useState<string | undefined>(undefined);
+  const [isRenaming, setIsRenaming] = useState(false);
+  const [renameDraft, setRenameDraft] = useState('');
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [isAddSongsOpen, setIsAddSongsOpen] = useState(false);
+  const [addSongQuery, setAddSongQuery] = useState('');
   const scrollBodyRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -96,6 +113,11 @@ export const AlbumDetailModal: React.FC<AlbumDetailModalProps> = ({
     setHydratedAlbum(album);
     setItunesMeta(null);
     setLiveGenre(undefined);
+    setIsRenaming(false);
+    setRenameDraft(album.title);
+    setConfirmingDelete(false);
+    setIsAddSongsOpen(false);
+    setAddSongQuery('');
 
     // Smoothly reset scroll to top when switching albums from bottom shelves
     if (scrollBodyRef.current) {
@@ -187,12 +209,29 @@ export const AlbumDetailModal: React.FC<AlbumDetailModalProps> = ({
   const computedTotalDurationSeconds = useMemo(() => {
     const sumFromTracks = displayAlbum
       ? displayAlbum.tracks.reduce(
-          (sum, t) => sum + (Number.isFinite(t.durationSeconds) && t.durationSeconds > 0 ? t.durationSeconds : 210),
+          (sum, t) => sum + (Number.isFinite(t.durationSeconds) && t.durationSeconds > 0 ? t.durationSeconds : 0),
           0
         )
       : 0;
     return sumFromTracks > 0 ? sumFromTracks : displayAlbum?.totalDurationSeconds || 0;
   }, [displayAlbum]);
+
+  const addableTracks = useMemo(() => {
+    if (!displayAlbum?.isCustomAlbum || !isAddSongsOpen) return [];
+    const existingIds = new Set(displayAlbum.tracks.map((t) => t.id));
+    const q = addSongQuery.trim().toLowerCase();
+    return allCatalogTracks
+      .filter((t) => {
+        if (existingIds.has(t.id)) return false;
+        if (!q) return true;
+        return (
+          t.title.toLowerCase().includes(q) ||
+          (t.artist || '').toLowerCase().includes(q) ||
+          (t.albumTitle || t.album || '').toLowerCase().includes(q)
+        );
+      })
+      .slice(0, 24);
+  }, [displayAlbum, isAddSongsOpen, addSongQuery, allCatalogTracks]);
 
   if (!album || !displayAlbum) return null;
 
@@ -201,19 +240,34 @@ export const AlbumDetailModal: React.FC<AlbumDetailModalProps> = ({
   );
   const displayCover =
     displayAlbum.coverUrl || itunesMeta?.artworkUrl600 || album.coverUrl;
-  const displayYear =
+  const displayYearRaw =
     displayAlbum.releaseYear || itunesMeta?.releaseYear || album.releaseYear;
+  const displayYear = displayYearRaw && displayYearRaw > 1900 ? displayYearRaw : 0;
   const trackCountLabel = `${displayAlbum.tracks.length} ${
     displayAlbum.tracks.length === 1 ? 'track' : 'tracks'
   }`;
-  const durationLabel = formatAlbumDuration(computedTotalDurationSeconds);
+  const durationLabel =
+    computedTotalDurationSeconds > 0 ? formatAlbumDuration(computedTotalDurationSeconds) : '';
   const genreLabel = liveGenre || itunesMeta?.primaryGenreName;
 
   const badgeLabel = displayAlbum.isCustomAlbum
-    ? 'Custom Album'
+    ? 'My Album'
     : displayAlbum.isConceptAlbum
       ? 'Curated Album'
       : displayAlbum.albumType;
+
+  const handleCommitRename = () => {
+    const trimmed = renameDraft.trim();
+    if (!trimmed) {
+      setRenameDraft(displayAlbum.title);
+      setIsRenaming(false);
+      return;
+    }
+    if (trimmed !== displayAlbum.title && onRenameCustomAlbum) {
+      onRenameCustomAlbum(displayAlbum.id, trimmed);
+    }
+    setIsRenaming(false);
+  };
 
   return (
     <div
@@ -231,21 +285,54 @@ export const AlbumDetailModal: React.FC<AlbumDetailModalProps> = ({
           <div className="flex items-center gap-2 min-w-0">
             <Disc3 className="w-4 h-4 kafal-accent-text shrink-0" />
             <span className="text-xs font-extrabold uppercase tracking-[0.14em] kafal-text-secondary truncate">
-              {badgeLabel} · {displayAlbum.language}
+              {[badgeLabel, displayAlbum.language].filter(Boolean).join(' · ')}
             </span>
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            {displayAlbum.isCustomAlbum && onDeleteCustomAlbum && (
+            {displayAlbum.isCustomAlbum && onRenameCustomAlbum && !confirmingDelete && (
               <button
                 type="button"
-                onClick={() => onDeleteCustomAlbum(displayAlbum.id)}
-                aria-label="Delete custom album"
-                title="Delete custom album"
-                className="w-10 h-10 rounded-full kafal-elevated flex items-center justify-center text-red-500 hover:bg-red-500/10 transition-colors cursor-pointer"
+                onClick={() => {
+                  setRenameDraft(displayAlbum.title);
+                  setIsRenaming((v) => !v);
+                }}
+                aria-label="Rename album"
+                title="Rename album"
+                className="w-9 h-9 rounded-full kafal-elevated flex items-center justify-center kafal-text-primary hover:opacity-80 transition-opacity cursor-pointer"
               >
-                <Trash2 className="w-4 h-4" />
+                <Pencil className="w-4 h-4" />
               </button>
+            )}
+            {displayAlbum.isCustomAlbum && onDeleteCustomAlbum && (
+              confirmingDelete ? (
+                <div className="flex items-center gap-1 bg-red-500/10 border border-red-500/30 rounded-full px-2 py-1">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmingDelete(false)}
+                    className="px-2 py-0.5 text-[11px] font-bold kafal-text-secondary cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onDeleteCustomAlbum(displayAlbum.id)}
+                    className="px-2.5 py-0.5 rounded-full bg-red-500 text-white text-[11px] font-bold cursor-pointer"
+                  >
+                    Delete
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmingDelete(true)}
+                  aria-label="Delete custom album"
+                  title="Delete custom album"
+                  className="w-9 h-9 rounded-full kafal-elevated flex items-center justify-center text-red-500 hover:bg-red-500/10 transition-colors cursor-pointer"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              )
             )}
             <button
               type="button"
@@ -288,8 +375,12 @@ export const AlbumDetailModal: React.FC<AlbumDetailModalProps> = ({
             <div className="flex-1 min-w-0 text-center sm:text-left space-y-2">
               <div className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-[0.14em] kafal-accent-text">
                 <span>{displayAlbum.albumType}</span>
-                <span aria-hidden="true">·</span>
-                <span>{displayYear}</span>
+                {displayYear > 0 && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span>{displayYear}</span>
+                  </>
+                )}
                 {isHydratingLive && (
                   <>
                     <span aria-hidden="true">·</span>
@@ -301,23 +392,55 @@ export const AlbumDetailModal: React.FC<AlbumDetailModalProps> = ({
                 )}
               </div>
 
-              <h2 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight kafal-text-primary leading-tight break-words">
-                {displayAlbum.title}
-              </h2>
+              {isRenaming && displayAlbum.isCustomAlbum ? (
+                <div className="flex items-center gap-2 max-w-md mx-auto sm:mx-0">
+                  <input
+                    type="text"
+                    value={renameDraft}
+                    onChange={(e) => setRenameDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') handleCommitRename();
+                      if (e.key === 'Escape') {
+                        setRenameDraft(displayAlbum.title);
+                        setIsRenaming(false);
+                      }
+                    }}
+                    autoFocus
+                    maxLength={80}
+                    aria-label="New album title"
+                    className="flex-1 min-w-0 h-10 px-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-ink)] text-sm font-bold kafal-text-primary outline-none focus:border-[#FF3B5C]"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleCommitRename}
+                    aria-label="Save album name"
+                    className="h-10 px-3 rounded-xl bg-[#FF3B5C] text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    <span>Save</span>
+                  </button>
+                </div>
+              ) : (
+                <h2 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight kafal-text-primary leading-tight break-words">
+                  {displayAlbum.title}
+                </h2>
+              )}
 
-              <div className="flex items-center justify-center sm:justify-start gap-2 flex-wrap">
-                <button
-                  type="button"
-                  onClick={() => {
-                    onSelectArtistByName(displayAlbum.artist, displayAlbum.artistId);
-                    onClose();
-                  }}
-                  className="inline-flex items-center gap-1.5 text-sm font-bold kafal-accent-text hover:underline cursor-pointer"
-                >
-                  <User className="w-3.5 h-3.5 shrink-0" />
-                  <span>{displayAlbum.artist}</span>
-                </button>
-              </div>
+              {displayAlbum.artist && (
+                <div className="flex items-center justify-center sm:justify-start gap-2 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSelectArtistByName(displayAlbum.artist, displayAlbum.artistId);
+                      onClose();
+                    }}
+                    className="inline-flex items-center gap-1.5 text-sm font-bold kafal-accent-text hover:underline cursor-pointer"
+                  >
+                    <User className="w-3.5 h-3.5 shrink-0" />
+                    <span>{displayAlbum.artist}</span>
+                  </button>
+                </div>
+              )}
 
               {displayAlbum.description && (
                 <p className="text-xs kafal-text-secondary leading-relaxed line-clamp-2 max-w-md mx-auto sm:mx-0">
@@ -327,11 +450,15 @@ export const AlbumDetailModal: React.FC<AlbumDetailModalProps> = ({
 
               <div className="flex items-center justify-center sm:justify-start gap-2 text-xs font-semibold kafal-text-muted pt-0.5 flex-wrap">
                 <span>{trackCountLabel}</span>
-                <span aria-hidden="true">·</span>
-                <span className="inline-flex items-center gap-1">
-                  <Clock className="w-3.5 h-3.5" />
-                  {durationLabel}
-                </span>
+                {durationLabel && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="inline-flex items-center gap-1">
+                      <Clock className="w-3.5 h-3.5" />
+                      {durationLabel}
+                    </span>
+                  </>
+                )}
                 {genreLabel && (
                   <>
                     <span aria-hidden="true">·</span>
@@ -342,10 +469,11 @@ export const AlbumDetailModal: React.FC<AlbumDetailModalProps> = ({
             </div>
           </div>
 
-          {/* Primary Action Row: Electric Violet Play Album, Shuffle, Rose Coral Save Heart */}
+          {/* Primary Action Row */}
           <div className="flex items-center justify-center sm:justify-start gap-2.5 flex-wrap">
             <button
               type="button"
+              disabled={displayAlbum.tracks.length === 0}
               onClick={() => {
                 if (isThisAlbumActive && isPlaying) {
                   onTogglePlayPause();
@@ -353,7 +481,7 @@ export const AlbumDetailModal: React.FC<AlbumDetailModalProps> = ({
                   onPlayAlbum(displayAlbum, 0);
                 }
               }}
-              className="min-h-[44px] px-5 py-2.5 rounded-full bg-[#FF3B5C] hover:brightness-110 text-white  text-sm font-extrabold inline-flex items-center gap-2 shadow-md transition-all cursor-pointer kafal-press"
+              className="min-h-[44px] px-5 py-2.5 rounded-full bg-[#FF3B5C] hover:brightness-110 text-white text-sm font-extrabold inline-flex items-center gap-2 shadow-md transition-all cursor-pointer kafal-press disabled:opacity-45"
             >
               {isThisAlbumActive && isPlaying ? (
                 <>
@@ -363,34 +491,109 @@ export const AlbumDetailModal: React.FC<AlbumDetailModalProps> = ({
               ) : (
                 <>
                   <Play className="w-4 h-4 fill-current" />
-                  <span>Play Album</span>
+                  <span>Play</span>
                 </>
               )}
             </button>
 
             <button
               type="button"
+              disabled={displayAlbum.tracks.length === 0}
               onClick={() => onShuffleAlbum(displayAlbum)}
-              className="min-h-[44px] px-4 py-2.5 rounded-full kafal-elevated border border-[var(--border-hairline)] kafal-text-primary text-sm font-bold inline-flex items-center gap-2 hover:border-[var(--accent-primary)] transition-colors cursor-pointer kafal-press"
+              className="min-h-[44px] px-4 py-2.5 rounded-full kafal-elevated border border-[var(--border-hairline)] kafal-text-primary text-sm font-bold inline-flex items-center gap-2 hover:border-[var(--accent-primary)] transition-colors cursor-pointer kafal-press disabled:opacity-45"
             >
               <Shuffle className="w-4 h-4 kafal-accent-text" />
               <span>Shuffle</span>
             </button>
 
-            <button
-              type="button"
-              onClick={() => onToggleSaveAlbum(displayAlbum)}
-              aria-pressed={isSaved}
-              className={`min-h-[44px] px-4 py-2.5 rounded-full border text-sm font-bold inline-flex items-center gap-2 transition-colors cursor-pointer kafal-press ${
-                isSaved
-                  ? 'border-[#FF3B5C]/50 bg-[#FF3B5C]/15 text-[#FF3B5C]'
-                  : 'kafal-elevated border-[var(--border-hairline)] kafal-text-primary hover:border-[#FF3B5C]/40'
-              }`}
-            >
-              <Heart className={`w-4 h-4 ${isSaved ? 'fill-current' : ''}`} />
-              <span>{isSaved ? 'Saved' : 'Save Album'}</span>
-            </button>
+            {displayAlbum.isCustomAlbum && onAddTrackToCustomAlbum && (
+              <button
+                type="button"
+                onClick={() => setIsAddSongsOpen((v) => !v)}
+                className={`min-h-[44px] px-4 py-2.5 rounded-full border text-sm font-bold inline-flex items-center gap-2 transition-colors cursor-pointer kafal-press ${
+                  isAddSongsOpen
+                    ? 'border-[#FF3B5C]/50 bg-[#FF3B5C]/15 text-[#FF3B5C]'
+                    : 'kafal-elevated border-[var(--border-hairline)] kafal-text-primary hover:border-[#FF3B5C]/40'
+                }`}
+              >
+                <Plus className="w-4 h-4" />
+                <span>Add Songs</span>
+              </button>
+            )}
+
+            {!displayAlbum.isCustomAlbum && (
+              <button
+                type="button"
+                onClick={() => onToggleSaveAlbum(displayAlbum)}
+                aria-pressed={isSaved}
+                className={`min-h-[44px] px-4 py-2.5 rounded-full border text-sm font-bold inline-flex items-center gap-2 transition-colors cursor-pointer kafal-press ${
+                  isSaved
+                    ? 'border-[#FF3B5C]/50 bg-[#FF3B5C]/15 text-[#FF3B5C]'
+                    : 'kafal-elevated border-[var(--border-hairline)] kafal-text-primary hover:border-[#FF3B5C]/40'
+                }`}
+              >
+                <Heart className={`w-4 h-4 ${isSaved ? 'fill-current' : ''}`} />
+                <span>{isSaved ? 'Saved' : 'Save Album'}</span>
+              </button>
+            )}
           </div>
+
+          {/* Searchable Add Songs Picker (Custom Albums) */}
+          {displayAlbum.isCustomAlbum && isAddSongsOpen && onAddTrackToCustomAlbum && (
+            <div className="rounded-2xl border border-[var(--border-ink)] bg-[var(--bg-elevated)]/70 p-3 space-y-2.5">
+              <div className="relative">
+                <Search className="w-4 h-4 kafal-text-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={addSongQuery}
+                  onChange={(e) => setAddSongQuery(e.target.value)}
+                  placeholder="Search songs to add..."
+                  className="w-full h-9 pl-9 pr-8 rounded-xl kafal-surface border border-[var(--border-hairline)] text-xs font-medium kafal-text-primary outline-none focus:border-[#FF3B5C]"
+                />
+                {addSongQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setAddSongQuery('')}
+                    aria-label="Clear search"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 kafal-text-muted cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+              <div className="max-h-52 overflow-y-auto divide-y divide-[var(--border-ink)]/35">
+                {addableTracks.length === 0 ? (
+                  <p className="py-4 text-center text-xs kafal-text-muted">
+                    No matching songs available to add.
+                  </p>
+                ) : (
+                  addableTracks.map((candidate) => (
+                    <div
+                      key={candidate.id}
+                      className="flex items-center justify-between gap-2 py-2 px-1"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold kafal-text-primary truncate">
+                          {candidate.title}
+                        </p>
+                        <p className="text-[11px] kafal-text-secondary truncate">
+                          {candidate.artist}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onAddTrackToCustomAlbum(displayAlbum.id, candidate)}
+                        className="h-7 px-2.5 rounded-full bg-[#FF3B5C] text-white text-[11px] font-bold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                      >
+                        <Plus className="w-3 h-3" />
+                        <span>Add</span>
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
 
           {/* Numbered Tracklist (01, 02, 03 ... 15) */}
           <div className="space-y-1.5">
@@ -471,7 +674,38 @@ export const AlbumDetailModal: React.FC<AlbumDetailModalProps> = ({
                     </button>
 
                     {/* Actions + Duration */}
-                    <div className="flex items-center gap-1 shrink-0">
+                    <div className="flex items-center gap-0.5 shrink-0">
+                      {displayAlbum.isCustomAlbum && onReorderCustomAlbumTrack && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={index === 0}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onReorderCustomAlbumTrack(displayAlbum.id, index, index - 1);
+                            }}
+                            title="Move up"
+                            aria-label={`Move ${track.title} up`}
+                            className="w-7 h-7 rounded-full flex items-center justify-center kafal-text-muted hover:kafal-accent-text hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-default"
+                          >
+                            <ArrowUp className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={index === displayAlbum.tracks.length - 1}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onReorderCustomAlbumTrack(displayAlbum.id, index, index + 1);
+                            }}
+                            title="Move down"
+                            aria-label={`Move ${track.title} down`}
+                            className="w-7 h-7 rounded-full flex items-center justify-center kafal-text-muted hover:kafal-accent-text hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-default"
+                          >
+                            <ArrowDown className="w-3.5 h-3.5" />
+                          </button>
+                        </>
+                      )}
+
                       {onPlayNext && (
                         <button
                           type="button"
@@ -481,9 +715,24 @@ export const AlbumDetailModal: React.FC<AlbumDetailModalProps> = ({
                           }}
                           title="Play Next"
                           aria-label={`Play ${track.title} next`}
-                          className="w-9 h-9 rounded-full flex items-center justify-center kafal-text-muted hover:kafal-accent-text hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer"
+                          className="w-8 h-8 rounded-full flex items-center justify-center kafal-text-muted hover:kafal-accent-text hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer"
                         >
                           <ListPlus className="w-4 h-4" />
+                        </button>
+                      )}
+
+                      {displayAlbum.isCustomAlbum && onRemoveTrackFromCustomAlbum && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onRemoveTrackFromCustomAlbum(displayAlbum.id, track.id);
+                          }}
+                          title="Remove from album"
+                          aria-label={`Remove ${track.title} from album`}
+                          className="w-8 h-8 rounded-full flex items-center justify-center kafal-text-muted hover:text-red-500 hover:bg-red-500/10 transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       )}
 
@@ -496,7 +745,7 @@ export const AlbumDetailModal: React.FC<AlbumDetailModalProps> = ({
                             ? `Unlike ${track.title}`
                             : `Like ${track.title}`
                         }
-                        className={`w-9 h-9 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
+                        className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
                           isTrackLiked
                             ? 'text-[#FF3B5C]'
                             : 'kafal-text-muted hover:text-[#FF3B5C]'
@@ -514,6 +763,23 @@ export const AlbumDetailModal: React.FC<AlbumDetailModalProps> = ({
                   </div>
                 );
               })}
+              {displayAlbum.tracks.length === 0 && (
+                <div className="py-8 text-center space-y-2">
+                  <p className="text-xs font-semibold kafal-text-secondary">
+                    No songs in this album yet.
+                  </p>
+                  {displayAlbum.isCustomAlbum && onAddTrackToCustomAlbum && (
+                    <button
+                      type="button"
+                      onClick={() => setIsAddSongsOpen(true)}
+                      className="h-9 px-4 rounded-full bg-[#FF3B5C] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Add Songs</span>
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           </div>
 
@@ -695,16 +961,22 @@ export const AlbumDetailModal: React.FC<AlbumDetailModalProps> = ({
             </section>
           )}
 
-          {/* Optional iTunes Copyright / Release Footnote */}
-          <div className="pt-2 pb-1 text-[11px] kafal-text-muted flex items-center justify-between gap-2 flex-wrap border-t border-[var(--border-ink)]/35">
-            <span>
-              {itunesMeta?.copyright ||
-                `© ${displayYear} ${displayAlbum.artist} · ${
-                  displayAlbum.label || 'Kafal FM Catalog'
-                }`}
-            </span>
-            <span>{displayAlbum.language}</span>
-          </div>
+          {/* Optional iTunes Copyright / Release Footnote (only when real metadata exists) */}
+          {(itunesMeta?.copyright || displayAlbum.label || displayAlbum.language) && (
+            <div className="pt-2 pb-1 text-[11px] kafal-text-muted flex items-center justify-between gap-2 flex-wrap border-t border-[var(--border-ink)]/35">
+              <span>
+                {itunesMeta?.copyright ||
+                  [
+                    displayYear > 0 ? `© ${displayYear}` : '',
+                    displayAlbum.artist,
+                    displayAlbum.label,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+              </span>
+              {displayAlbum.language && <span>{displayAlbum.language}</span>}
+            </div>
+          )}
         </div>
       </div>
     </div>

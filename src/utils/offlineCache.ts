@@ -801,6 +801,27 @@ export function removeCachedTrackFromLocalStorage(trackId: string): void {
   void removeCachedThumbnailBlob(trackId);
 }
 
+export function getOfflineAudioCacheSummary(): {
+  trackCount: number;
+  audioBytes: number;
+  thumbnailBytes: number;
+  totalBytes: number;
+} {
+  const all = getAllOfflineCachedTracks();
+  const entries = Object.values(all);
+  let audioBytes = 0;
+  for (const entry of entries) {
+    audioBytes += Number.isFinite(entry?.sizeBytes) ? Math.max(0, entry.sizeBytes) : 0;
+  }
+  const thumbnailBytes = Math.max(0, getTotalCachedThumbnailBytes());
+  return {
+    trackCount: entries.length,
+    audioBytes,
+    thumbnailBytes,
+    totalBytes: audioBytes + thumbnailBytes,
+  };
+}
+
 export function clearAllOfflineCache(): void {
   try {
     localStorage.removeItem(OFFLINE_TRACKS_STORAGE_KEY);

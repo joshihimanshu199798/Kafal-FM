@@ -8,6 +8,10 @@ import {
 } from '../utils/audioEqualizer';
 import { supportsCorsAudioStream } from './audioResolver';
 import { saveCrossfadeEnabled } from '../utils/settingsStorage';
+import {
+  clampHeadroomTrimDb,
+  headroomDbToLinear,
+} from '../utils/deviceAudioProfiles';
 
 export type DspEqPreset =
   | 'Balanced'
@@ -290,6 +294,7 @@ export class AudioDspEngine {
   private settings: AudioDspSettings = readAudioDspSettings();
   private activeDeckId: 'A' | 'B' = 'A';
   private masterVolume = 1;
+  private headroomTrimDb = 0;
   private isMuted = false;
   private crossfadeIntervalId: number | null = null;
   private crossfadeToken = 0;
@@ -404,6 +409,76 @@ export class AudioDspEngine {
     const slot = this.getDeckSlot(standbyId);
     if (!slot.currentUrl) return null;
     return slot.activeMode === 'dsp' ? slot.corsAudio : slot.standardAudio;
+  }
+
+  public getDiagnosticsAudioContextInfo(): {
+    sampleRate: number | null;
+    baseLatency: number | null;
+    state: AudioContextState | null;
+  } {
+    const ctx = this.audioCtx;
+    if (!ctx) {
+      return { sampleRate: null, baseLatency: null, state: null };
+    }
+    const rawBaseLatency = (ctx as AudioContext & { baseLatency?: number }).baseLatency;
+    return {
+      sampleRate: Number.isFinite(ctx.sampleRate) ? ctx.sampleRate : null,
+      baseLatency:
+        typeof rawBaseLatency === 'number' && Number.isFinite(rawBaseLatency)
+          ? rawBaseLatency
+          : null,
+      state: ctx.state,
+    };
+  }
+
+  public getDiagnosticsGainInfo(): {
+    masterVolume: number;
+    headroomTrimDb: number;
+    isMuted: boolean;
+    activeDeck: 'A' | 'B';
+    activeMode: 'dsp' | 'standard';
+    activeDeckGain: number;
+    nightDriveLeveler: boolean;
+    eqPreset: DspEqPreset;
+    vocalReduce: boolean;
+    crossfadeSeconds: number;
+    isCrossfading: boolean;
+    corsFallbackActive: boolean;
+    currentUrl: string;
+  } {
+    const slot = this.getDeckSlot(this.activeDeckId);
+    return {
+      masterVolume: this.masterVolume,
+      headroomTrimDb: this.headroomTrimDb,
+      isMuted: this.isMuted,
+      activeDeck: this.activeDeckId,
+      activeMode: slot.activeMode,
+      activeDeckGain: slot.softwareGain,
+      nightDriveLeveler: this.settings.nightDriveLeveler,
+      eqPreset: this.settings.eqPreset,
+      vocalReduce: this.settings.vocalReduce,
+      crossfadeSeconds: this.settings.crossfadeSeconds,
+      isCrossfading: this.isCrossfading,
+      corsFallbackActive: Boolean(slot.currentUrl && slot.corsFailedForCurrentUrl),
+      currentUrl: slot.currentUrl,
+    };
+  }
+
+  public getHeadroomTrimDb(): number {
+    return this.headroomTrimDb;
+  }
+
+  public setHeadroomTrimDb(db: number): void {
+    const clamped = clampHeadroomTrimDb(db);
+    if (this.headroomTrimDb === clamped) return;
+    this.headroomTrimDb = clamped;
+    this.syncDeckElementVolumes();
+    if (this.masterGainNode && this.audioCtx && this.audioCtx.state !== 'closed') {
+      const eff = this.isMuted
+        ? 0
+        : Math.max(0, Math.min(1, this.masterVolume * headroomDbToLinear(this.headroomTrimDb)));
+      this.masterGainNode.gain.setTargetAtTime(eff, this.audioCtx.currentTime, 0.03);
+    }
   }
 
   public isCorsRestrictedUrl(url: string): boolean {
@@ -592,15 +667,15 @@ export class AudioDspEngine {
       this.karaokeWetGain.gain.setTargetAtTime(karaokeOn ? 1 : 0, now, 0.04);
     }
 
-    // 3. Night Drive Smart Leveler (DynamicsCompressorNode)
+    // 3. Night Drive / Loudness Normalization (DynamicsCompressorNode, capped at 0 dB ceiling)
     if (this.compressorNode && this.levelerMakeupGain) {
       if (this.settings.nightDriveLeveler) {
-        this.compressorNode.threshold.setTargetAtTime(-22, now, 0.04);
+        this.compressorNode.threshold.setTargetAtTime(-20, now, 0.04);
         this.compressorNode.knee.setTargetAtTime(18, now, 0.04);
-        this.compressorNode.ratio.setTargetAtTime(4.5, now, 0.04);
+        this.compressorNode.ratio.setTargetAtTime(3.5, now, 0.04);
         this.compressorNode.attack.setTargetAtTime(0.008, now, 0.02);
         this.compressorNode.release.setTargetAtTime(0.24, now, 0.04);
-        this.levelerMakeupGain.gain.setTargetAtTime(1.22, now, 0.05);
+        this.levelerMakeupGain.gain.setTargetAtTime(1.0, now, 0.05);
       } else {
         this.compressorNode.threshold.setTargetAtTime(0, now, 0.04);
         this.compressorNode.knee.setTargetAtTime(0, now, 0.04);
@@ -609,9 +684,12 @@ export class AudioDspEngine {
       }
     }
 
-    // 4. Master gain synced with volume/mute
+    // 4. Master gain synced with volume/mute + strictly non-positive headroom trim
     if (this.masterGainNode) {
-      const effectiveMaster = this.isMuted ? 0 : Math.max(0, Math.min(1, this.masterVolume));
+      const trimLinear = headroomDbToLinear(this.headroomTrimDb);
+      const effectiveMaster = this.isMuted
+        ? 0
+        : Math.max(0, Math.min(1, this.masterVolume * trimLinear));
       this.masterGainNode.gain.setTargetAtTime(effectiveMaster, now, 0.02);
     }
   }
@@ -621,13 +699,15 @@ export class AudioDspEngine {
     this.isMuted = muted;
     this.syncDeckElementVolumes();
     if (this.masterGainNode && this.audioCtx && this.audioCtx.state !== 'closed') {
-      const eff = muted ? 0 : this.masterVolume;
+      const trimLinear = headroomDbToLinear(this.headroomTrimDb);
+      const eff = muted ? 0 : Math.max(0, Math.min(1, this.masterVolume * trimLinear));
       this.masterGainNode.gain.setTargetAtTime(eff, this.audioCtx.currentTime, 0.02);
     }
   }
 
   private syncDeckElementVolumes(): void {
-    const master = this.isMuted ? 0 : Math.max(0, Math.min(1, this.masterVolume));
+    const trimLinear = headroomDbToLinear(this.headroomTrimDb);
+    const master = this.isMuted ? 0 : Math.max(0, Math.min(1, this.masterVolume * trimLinear));
     for (const slot of [this.deckA, this.deckB]) {
       if (slot.activeMode === 'dsp') {
         if (slot.corsAudio) {

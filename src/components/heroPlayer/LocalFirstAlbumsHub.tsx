@@ -2,6 +2,8 @@ import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from '
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  ArrowDown,
+  ArrowUp,
   Check,
   ChevronLeft,
   Disc3,
@@ -11,8 +13,10 @@ import {
   ListEnd,
   ListPlus,
   MoreVertical,
+  Pencil,
   Play,
   Plus,
+  Search,
   Shuffle,
   Sparkles,
   Trash2,
@@ -307,20 +311,25 @@ CreateLocalAlbumSheet.displayName = 'CreateLocalAlbumSheet';
 
 export const SmartAutoAlbumsStrip: React.FC<{
   tracks: Track[];
+  allTracksForResolve?: Track[];
+  customAlbums?: LibraryAlbum[];
   selectedLanguages: string[];
   playEventTick?: number;
   onOpenAlbum: (album: LibraryAlbum, resolvedTracks: Track[]) => void;
   onCreateNewAlbum?: () => void;
-}> = memo(({ tracks, selectedLanguages, playEventTick = 0, onOpenAlbum, onCreateNewAlbum }) => {
+}> = memo(({ tracks, allTracksForResolve, customAlbums = [], selectedLanguages, playEventTick = 0, onOpenAlbum, onCreateNewAlbum }) => {
   const [includeAllLanguages, setIncludeAllLanguages] = useState(false);
 
   const trackByKey = useMemo(() => {
     const m = new Map<string, Track>();
+    for (const t of allTracksForResolve || tracks) {
+      m.set(getCanonicalTrackKey(t), t);
+    }
     for (const t of tracks) {
       m.set(getCanonicalTrackKey(t), t);
     }
     return m;
-  }, [tracks]);
+  }, [allTracksForResolve, tracks]);
 
   const smart = useMemo(() => {
     const counts = readLocalPlayCounts();
@@ -336,11 +345,14 @@ export const SmartAutoAlbumsStrip: React.FC<{
 
   const cards = useMemo(() => {
     const out: LibraryAlbum[] = [];
+    for (const c of customAlbums) {
+      if (c.isCustom) out.push(c);
+    }
     if (smart.heavyRotation) out.push(smart.heavyRotation);
     out.push(...smart.freshDrops);
     out.push(...smart.languageCollections);
     return out;
-  }, [smart]);
+  }, [customAlbums, smart]);
 
   if (cards.length === 0) return null;
 
@@ -411,19 +423,28 @@ export const SmartAutoAlbumsStrip: React.FC<{
                 alt={alb.title}
                 className="w-full aspect-square rounded-xl"
               />
-              {alb.smartKind === 'heavy-rotation' && (
+              {alb.isCustom ? (
+                <span className="absolute top-1.5 left-1.5 h-5 px-1.5 rounded-md bg-black/70 text-[10px] font-bold text-white inline-flex items-center gap-1">
+                  My Album
+                </span>
+              ) : alb.smartKind === 'heavy-rotation' ? (
                 <span className="absolute top-1.5 left-1.5 h-5 px-1.5 rounded-md bg-black/70 text-[10px] font-bold text-white inline-flex items-center gap-1">
                   <Flame className="w-2.5 h-2.5 text-amber-400" />
                   Top
                 </span>
-              )}
+              ) : null}
             </div>
             <div className="min-w-0 px-0.5">
               <p className="text-[12.5px] font-bold text-[var(--text-primary)] truncate leading-tight">
                 {alb.title}
               </p>
               <p className="text-[11px] text-[var(--text-secondary)] truncate mt-0.5">
-                {alb.trackKeys.length} songs · {alb.language}
+                {[
+                  `${alb.trackKeys.length} ${alb.trackKeys.length === 1 ? 'song' : 'songs'}`,
+                  alb.language,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
               </p>
             </div>
           </button>
@@ -441,6 +462,7 @@ SmartAutoAlbumsStrip.displayName = 'SmartAutoAlbumsStrip';
 export const LocalAlbumDetailOverlay: React.FC<{
   album: LibraryAlbum | null;
   tracks: Track[];
+  allCandidateTracks?: Track[];
   currentTrackId: string | null;
   isPlaying: boolean;
   onClose: () => void;
@@ -448,12 +470,16 @@ export const LocalAlbumDetailOverlay: React.FC<{
   onPlayNext: (tracks: Track[]) => void;
   onAddToQueue: (tracks: Track[]) => void;
   onAddToAlbum: (tracks: Track[]) => void;
+  onAddTracksDirect?: (albumId: string, tracks: Track[]) => void;
   onRemoveTracksFromAlbum?: (albumId: string, trackKeys: string[]) => void;
+  onRenameAlbum?: (albumId: string, nextTitle: string) => void;
+  onReorderTrack?: (albumId: string, fromIndex: number, toIndex: number) => void;
   onDeleteAlbum?: (albumId: string) => void;
 }> = memo(
   ({
     album,
     tracks,
+    allCandidateTracks = [],
     currentTrackId,
     isPlaying,
     onClose,
@@ -461,12 +487,20 @@ export const LocalAlbumDetailOverlay: React.FC<{
     onPlayNext,
     onAddToQueue,
     onAddToAlbum,
+    onAddTracksDirect,
     onRemoveTracksFromAlbum,
+    onRenameAlbum,
+    onReorderTrack,
     onDeleteAlbum,
   }) => {
     const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
     const [openRowMenuKey, setOpenRowMenuKey] = useState<string | null>(null);
     const [isHeaderDocked, setIsHeaderDocked] = useState(false);
+    const [isRenaming, setIsRenaming] = useState(false);
+    const [renameDraft, setRenameDraft] = useState('');
+    const [confirmingDelete, setConfirmingDelete] = useState(false);
+    const [isAddSongsOpen, setIsAddSongsOpen] = useState(false);
+    const [addSongQuery, setAddSongQuery] = useState('');
     const longPressTimerRef = useRef<number | null>(null);
     const isBatchMode = selectedKeys.size > 0;
 
@@ -474,7 +508,30 @@ export const LocalAlbumDetailOverlay: React.FC<{
       setSelectedKeys(new Set());
       setOpenRowMenuKey(null);
       setIsHeaderDocked(false);
+      setIsRenaming(false);
+      setRenameDraft(album?.title || '');
+      setConfirmingDelete(false);
+      setIsAddSongsOpen(false);
+      setAddSongQuery('');
     }, [album?.albumId]);
+
+    const addableTracks = useMemo(() => {
+      if (!album?.isCustom || !isAddSongsOpen) return [];
+      const existingKeys = new Set(album.trackKeys);
+      const q = addSongQuery.trim().toLowerCase();
+      return allCandidateTracks
+        .filter((t) => {
+          const tk = getCanonicalTrackKey(t);
+          if (existingKeys.has(tk)) return false;
+          if (!q) return true;
+          return (
+            t.title.toLowerCase().includes(q) ||
+            (t.artist || '').toLowerCase().includes(q) ||
+            (t.albumTitle || t.album || '').toLowerCase().includes(q)
+          );
+        })
+        .slice(0, 24);
+    }, [album, isAddSongsOpen, addSongQuery, allCandidateTracks]);
 
     const toggleSelect = useCallback((key: string) => {
       setSelectedKeys((prev) => {
@@ -562,27 +619,61 @@ export const LocalAlbumDetailOverlay: React.FC<{
                   </button>
 
                   <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => onAddToAlbum(tracks)}
-                      aria-label="Save copy as album"
-                      className="h-9 px-3 rounded-full bg-[var(--bg-surface-solid)] border border-[var(--border-glass)] inline-flex items-center gap-1.5 text-xs font-bold text-[var(--text-primary)] cursor-pointer"
-                    >
-                      <FolderPlus className="w-3.5 h-3.5" />
-                      <span>Save</span>
-                    </button>
-                    {album.isCustom && onDeleteAlbum && (
+                    {album.isCustom && onRenameAlbum && !confirmingDelete && (
                       <button
                         type="button"
                         onClick={() => {
-                          onDeleteAlbum(album.albumId);
-                          onClose();
+                          setRenameDraft(album.title);
+                          setIsRenaming((v) => !v);
                         }}
-                        aria-label="Delete album"
-                        className="w-9 h-9 rounded-full bg-[var(--bg-surface-solid)] border border-[var(--border-glass)] flex items-center justify-center text-rose-500 cursor-pointer"
+                        aria-label="Rename album"
+                        className="w-9 h-9 rounded-full bg-[var(--bg-surface-solid)] border border-[var(--border-glass)] flex items-center justify-center text-[var(--text-primary)] cursor-pointer"
                       >
-                        <Trash2 className="w-4 h-4" />
+                        <Pencil className="w-4 h-4" />
                       </button>
+                    )}
+                    {!album.isCustom && (
+                      <button
+                        type="button"
+                        onClick={() => onAddToAlbum(tracks)}
+                        aria-label="Save copy as album"
+                        className="h-9 px-3 rounded-full bg-[var(--bg-surface-solid)] border border-[var(--border-glass)] inline-flex items-center gap-1.5 text-xs font-bold text-[var(--text-primary)] cursor-pointer"
+                      >
+                        <FolderPlus className="w-3.5 h-3.5" />
+                        <span>Save</span>
+                      </button>
+                    )}
+                    {album.isCustom && onDeleteAlbum && (
+                      confirmingDelete ? (
+                        <div className="flex items-center gap-1 rounded-full bg-rose-500/15 border border-rose-500/30 px-2 py-1">
+                          <button
+                            type="button"
+                            onClick={() => setConfirmingDelete(false)}
+                            className="px-2 py-0.5 text-[11px] font-bold text-[var(--text-primary)] cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onDeleteAlbum(album.albumId);
+                              onClose();
+                            }}
+                            className="px-2.5 py-0.5 rounded-full bg-rose-500 text-white text-[11px] font-bold cursor-pointer"
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmingDelete(true)}
+                          aria-label="Delete album"
+                          className="w-9 h-9 rounded-full bg-[var(--bg-surface-solid)] border border-[var(--border-glass)] flex items-center justify-center text-rose-500 cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )
                     )}
                   </div>
                 </div>
@@ -594,12 +685,63 @@ export const LocalAlbumDetailOverlay: React.FC<{
                   className="w-[210px] h-[210px] sm:w-[240px] sm:h-[240px] rounded-[24px] shadow-[0_18px_48px_rgba(0,0,0,0.3)]"
                 />
 
-                <div className="max-w-md space-y-1">
-                  <h1 className="font-display text-[22px] sm:text-[26px] font-extrabold tracking-[-0.02em] text-[var(--text-primary)] leading-tight">
-                    {album.title}
-                  </h1>
+                <div className="max-w-md w-full space-y-1">
+                  {isRenaming && album.isCustom && onRenameAlbum ? (
+                    <div className="flex items-center gap-2 max-w-sm mx-auto">
+                      <input
+                        type="text"
+                        value={renameDraft}
+                        onChange={(e) => setRenameDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            const trimmed = renameDraft.trim();
+                            if (trimmed && trimmed !== album.title) {
+                              onRenameAlbum(album.albumId, trimmed);
+                            }
+                            setIsRenaming(false);
+                          }
+                          if (e.key === 'Escape') {
+                            setRenameDraft(album.title);
+                            setIsRenaming(false);
+                          }
+                        }}
+                        autoFocus
+                        maxLength={80}
+                        aria-label="New album title"
+                        className="flex-1 min-w-0 h-10 px-3 rounded-xl bg-[var(--bg-surface-solid)] border border-[var(--border-glass)] text-sm font-bold text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const trimmed = renameDraft.trim();
+                          if (trimmed && trimmed !== album.title) {
+                            onRenameAlbum(album.albumId, trimmed);
+                          }
+                          setIsRenaming(false);
+                        }}
+                        style={{
+                          backgroundColor: 'var(--accent)',
+                          color: 'var(--accent-on-solid, #080A09)',
+                        }}
+                        className="h-10 px-3 rounded-xl text-xs font-bold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                        <span>Save</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <h1 className="font-display text-[22px] sm:text-[26px] font-extrabold tracking-[-0.02em] text-[var(--text-primary)] leading-tight">
+                      {album.title}
+                    </h1>
+                  )}
                   <p className="text-[12.5px] font-medium text-[var(--text-secondary)]">
-                    {album.artist} · {tracks.length} songs · {album.language}
+                    {[
+                      album.artist,
+                      `${tracks.length} ${tracks.length === 1 ? 'song' : 'songs'}`,
+                      album.language,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
                   </p>
                 </div>
               </div>
@@ -607,7 +749,7 @@ export const LocalAlbumDetailOverlay: React.FC<{
               {/* Sticky Play / Shuffle Pill Bar */}
               <div
                 style={{ backgroundColor: isHeaderDocked ? 'var(--bg-surface-solid)' : 'transparent' }}
-                className={`sticky top-0 z-20 px-4 py-2.5 flex items-center gap-2.5 transition-colors ${
+                className={`sticky top-0 z-20 px-4 py-2.5 flex items-center gap-2 transition-colors ${
                   isHeaderDocked ? 'border-b border-[var(--border-glass)]' : ''
                 }`}
               >
@@ -633,7 +775,83 @@ export const LocalAlbumDetailOverlay: React.FC<{
                   <Shuffle className="w-4 h-4" />
                   <span>Shuffle</span>
                 </button>
+                {album.isCustom && onAddTracksDirect && (
+                  <button
+                    type="button"
+                    onClick={() => setIsAddSongsOpen((v) => !v)}
+                    aria-label="Add songs to album"
+                    className={`h-11 px-3.5 rounded-full border inline-flex items-center justify-center gap-1.5 text-xs font-bold cursor-pointer shrink-0 ${
+                      isAddSongsOpen
+                        ? 'bg-[var(--bg-active-card)] border-[var(--accent)] text-[var(--text-primary)]'
+                        : 'bg-[var(--bg-surface-solid)] border-[var(--border-glass)] text-[var(--text-primary)]'
+                    }`}
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>Add</span>
+                  </button>
+                )}
               </div>
+
+              {/* Searchable Add Songs Picker for Custom Albums */}
+              {album.isCustom && isAddSongsOpen && onAddTracksDirect && (
+                <div className="mx-3 mb-2 rounded-2xl border border-[var(--border-glass)] bg-[var(--bg-surface-solid)] p-3 space-y-2">
+                  <div className="relative">
+                    <Search className="w-4 h-4 text-[var(--text-secondary)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={addSongQuery}
+                      onChange={(e) => setAddSongQuery(e.target.value)}
+                      placeholder="Search songs to add..."
+                      className="w-full h-9 pl-9 pr-8 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-glass)] text-xs font-medium text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                    />
+                    {addSongQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setAddSongQuery('')}
+                        aria-label="Clear search"
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-secondary)] cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                  <div className="max-h-52 overflow-y-auto divide-y divide-[var(--border-glass)]">
+                    {addableTracks.length === 0 ? (
+                      <p className="py-3 text-center text-xs text-[var(--text-secondary)]">
+                        No matching songs available to add.
+                      </p>
+                    ) : (
+                      addableTracks.map((candidate) => (
+                        <div
+                          key={getCanonicalTrackKey(candidate)}
+                          className="flex items-center justify-between gap-2 py-2 px-1"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-[var(--text-primary)] truncate">
+                              {candidate.title}
+                            </p>
+                            <p className="text-[11px] text-[var(--text-secondary)] truncate">
+                              {candidate.artist}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => onAddTracksDirect(album.albumId, [candidate])}
+                            style={{
+                              backgroundColor: 'var(--accent)',
+                              color: 'var(--accent-on-solid, #080A09)',
+                            }}
+                            className="h-7 px-2.5 rounded-full text-[11px] font-bold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                          >
+                            <Plus className="w-3 h-3" />
+                            <span>Add</span>
+                          </button>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
 
               {/* Track List (Zero blur — unblurred solid surfaces for 60fps scrolling) */}
               <div
@@ -732,16 +950,40 @@ export const LocalAlbumDetailOverlay: React.FC<{
                       </button>
 
                       {!isBatchMode && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setOpenRowMenuKey((prev) => (prev === tk ? null : tk))
-                          }
-                          aria-label={`More actions for ${title}`}
-                          className="w-8 h-8 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer shrink-0"
-                        >
-                          <MoreVertical className="w-4 h-4" />
-                        </button>
+                        <div className="flex items-center gap-0.5 shrink-0">
+                          {album.isCustom && onReorderTrack && (
+                            <>
+                              <button
+                                type="button"
+                                disabled={idx === 0}
+                                onClick={() => onReorderTrack(album.albumId, idx, idx - 1)}
+                                aria-label={`Move ${title} up`}
+                                className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer disabled:opacity-30 disabled:cursor-default"
+                              >
+                                <ArrowUp className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={idx === tracks.length - 1}
+                                onClick={() => onReorderTrack(album.albumId, idx, idx + 1)}
+                                aria-label={`Move ${title} down`}
+                                className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer disabled:opacity-30 disabled:cursor-default"
+                              >
+                                <ArrowDown className="w-3.5 h-3.5" />
+                              </button>
+                            </>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setOpenRowMenuKey((prev) => (prev === tk ? null : tk))
+                            }
+                            aria-label={`More actions for ${title}`}
+                            className="w-8 h-8 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer shrink-0"
+                          >
+                            <MoreVertical className="w-4 h-4" />
+                          </button>
+                        </div>
                       )}
 
                       {openRowMenuKey === tk && (
@@ -800,6 +1042,27 @@ export const LocalAlbumDetailOverlay: React.FC<{
                     </div>
                   );
                 })}
+                {tracks.length === 0 && (
+                  <div className="py-10 text-center space-y-2">
+                    <p className="text-xs font-semibold text-[var(--text-secondary)]">
+                      No songs in this album yet.
+                    </p>
+                    {album.isCustom && onAddTracksDirect && (
+                      <button
+                        type="button"
+                        onClick={() => setIsAddSongsOpen(true)}
+                        style={{
+                          backgroundColor: 'var(--accent)',
+                          color: 'var(--accent-on-solid, #080A09)',
+                        }}
+                        className="h-9 px-4 rounded-full text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Add Songs</span>
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
 

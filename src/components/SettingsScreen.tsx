@@ -1,10 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
   ArrowRight,
   Check,
+  ChevronRight,
   ClipboardCopy,
   Clock,
+  Download,
   FileText,
   Globe2,
   HardDrive,
@@ -18,6 +21,7 @@ import {
   Sparkles,
   Sun,
   Trash2,
+  Upload,
   Users,
   Volume2,
   Wifi,
@@ -31,6 +35,7 @@ import {
 import { ArtistPortraitAvatar } from './ArtistPortraitAvatar';
 import { LanguageMultiSelectPicker } from './LanguageMultiSelectPicker';
 import { SleepTimerMode } from './PlayerOptionsSheet';
+import { AudioPipelineSheet } from './AudioPipelineSheet';
 import { EqualizerPreset } from '../utils/audioEqualizer';
 import {
   AudioSourceFilterMode,
@@ -125,6 +130,10 @@ interface SettingsScreenProps {
   playbackLogCount?: number;
   onCopyPlaybackLog?: () => Promise<boolean>;
   onClearPlaybackLog?: () => void;
+
+  // 8. Full Library Backup (JSON)
+  onExportBackup?: () => void;
+  onImportBackupJson?: (jsonText: string) => { ok: boolean; message: string };
 }
 
 const SLEEP_TIMER_PRESETS: Array<{
@@ -256,17 +265,50 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   playbackLogCount,
   onCopyPlaybackLog,
   onClearPlaybackLog,
+  onExportBackup,
+  onImportBackupJson,
 }) => {
   const [confirmPrivacyAction, setConfirmPrivacyAction] = useState<
     null | 'history' | 'recommendations' | 'artwork'
   >(null);
+  const backupFileInputRef = useRef<HTMLInputElement | null>(null);
+  const [backupStatus, setBackupStatus] = useState<{
+    tone: 'ok' | 'error';
+    text: string;
+  } | null>(null);
   const playbackEngine = useAudioEngine();
   const { accentHex, setAccent, presets } = useAccentTheme();
+  const [isAudioPipelineOpen, setIsAudioPipelineOpen] = useState(false);
   const [logCopyStatus, setLogCopyStatus] = useState<'idle' | 'copied' | 'error'>('idle');
   const resolvedLogCount =
     typeof playbackLogCount === 'number'
       ? playbackLogCount
       : playbackEngine.logCount;
+
+  const handleBackupFileChange = useCallback(
+    async (e: React.ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file || !onImportBackupJson) return;
+      try {
+        const text = await file.text();
+        const result = onImportBackupJson(text);
+        setBackupStatus({
+          tone: result.ok ? 'ok' : 'error',
+          text:
+            result.message ||
+            (result.ok ? 'Library backup restored.' : 'Invalid backup JSON file.'),
+        });
+      } catch {
+        setBackupStatus({
+          tone: 'error',
+          text: 'Could not read that JSON file.',
+        });
+      }
+      window.setTimeout(() => setBackupStatus(null), 5000);
+    },
+    [onImportBackupJson]
+  );
 
   const handleCopyLogClick = useCallback(async () => {
     let ok = false;
@@ -1333,6 +1375,70 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               <span>Reset All Preferences</span>
             </button>
           </div>
+
+          {(onExportBackup || onImportBackupJson) && (
+            <div className="pt-3 border-t kafal-hairline flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-0.5 min-w-0">
+                <p className="text-xs font-bold kafal-text-primary">
+                  Full Library Backup (JSON)
+                </p>
+                <p className="text-[11px] kafal-text-secondary">
+                  Export or restore favorites, playlists, albums, history, and preferences in one tap.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {onExportBackup && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onExportBackup();
+                      setBackupStatus({
+                        tone: 'ok',
+                        text: 'Downloaded full library backup JSON.',
+                      });
+                      window.setTimeout(() => setBackupStatus(null), 4000);
+                    }}
+                    className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-hairline)] hover:border-[var(--accent-primary)] text-xs font-semibold kafal-text-primary flex items-center gap-1.5 whitespace-nowrap cursor-pointer kafal-press"
+                  >
+                    <Download className="w-3.5 h-3.5 kafal-accent-text" />
+                    <span>Export Library JSON</span>
+                  </button>
+                )}
+                {onImportBackupJson && (
+                  <>
+                    <input
+                      ref={backupFileInputRef}
+                      type="file"
+                      accept=".json,application/json"
+                      className="hidden"
+                      onChange={handleBackupFileChange}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => backupFileInputRef.current?.click()}
+                      className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-hairline)] hover:border-[var(--accent-primary)] text-xs font-semibold kafal-text-primary flex items-center gap-1.5 whitespace-nowrap cursor-pointer kafal-press"
+                    >
+                      <Upload className="w-3.5 h-3.5 kafal-accent-text" />
+                      <span>Import Library JSON</span>
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          )}
+
+          {backupStatus && (
+            <p
+              role="status"
+              className={`text-xs font-semibold px-3 py-2 rounded-xl border ${
+                backupStatus.tone === 'ok'
+                  ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                  : 'border-red-500/35 bg-red-500/10 text-red-700 dark:text-red-300'
+              }`}
+            >
+              {backupStatus.text}
+            </p>
+          )}
         </section>
 
         {/* ================================================================== */}
@@ -1487,6 +1593,88 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             label="Smart Track Buffering"
             description="Off by default. Pre-buffers more audio ahead of playback to cushion short network drops during listening and seeking."
           />
+
+          <button
+            type="button"
+            onClick={() => setIsAudioPipelineOpen(true)}
+            className="w-full min-h-[48px] px-3.5 py-2.5 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-hairline)] hover:border-[var(--accent-primary)] flex items-center justify-between gap-3 text-left cursor-pointer kafal-press transition-colors"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <span className="w-8 h-8 rounded-xl bg-[var(--accent-primary)]/12 text-[var(--accent-text)] flex items-center justify-center shrink-0">
+                <Activity className="w-4 h-4" />
+              </span>
+              <div className="min-w-0">
+                <p className="text-xs sm:text-sm font-semibold kafal-text-primary leading-tight">
+                  Audio Pipeline
+                </p>
+                <p className="text-[11px] kafal-text-secondary truncate mt-0.5">
+                  Read-only signal path, mixer rate &amp; output route
+                </p>
+              </div>
+            </div>
+            <ChevronRight className="w-4 h-4 kafal-text-muted shrink-0" />
+          </button>
+
+          {/* Compact Engine-Backed Sleep Timer Row (Diagnostics) */}
+          <div className="rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-hairline)] p-3 space-y-2.5">
+            <div className="flex items-center justify-between gap-2 min-w-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <Clock className="w-3.5 h-3.5 kafal-accent-text shrink-0" />
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold kafal-text-primary leading-tight">
+                    Sleep Timer
+                  </p>
+                  <p className="text-[10.5px] kafal-text-secondary truncate">
+                    10s fade-out (5s End of Track) with auto volume restore
+                  </p>
+                </div>
+              </div>
+              <span className="text-[10.5px] font-mono font-semibold kafal-accent-text whitespace-nowrap shrink-0 kafal-tabular">
+                {playbackEngine.sleepTimer.mode === 'off'
+                  ? 'Off'
+                  : playbackEngine.sleepTimer.mode === 'end_of_track'
+                    ? playbackEngine.sleepTimer.isFadingOut
+                      ? 'Fading'
+                      : 'End of Track'
+                    : playbackEngine.sleepTimer.remainingSec !== null
+                      ? formatCountdownClock(playbackEngine.sleepTimer.remainingSec)
+                      : `${playbackEngine.sleepTimer.mode}:00`}
+              </span>
+            </div>
+            <div
+              className="grid grid-cols-3 sm:grid-cols-6 gap-1.5"
+              role="group"
+              aria-label="Diagnostics sleep timer presets"
+            >
+              {(
+                [
+                  { id: 'off', label: 'Off' },
+                  { id: 15, label: '15m' },
+                  { id: 30, label: '30m' },
+                  { id: 45, label: '45m' },
+                  { id: 60, label: '60m' },
+                  { id: 'end_of_track', label: 'End of Track' },
+                ] as const
+              ).map((opt) => {
+                const active = playbackEngine.sleepTimer.mode === opt.id;
+                return (
+                  <button
+                    key={String(opt.id)}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => playbackEngine.setSleepTimer(opt.id)}
+                    className={`min-h-[30px] px-1.5 rounded-lg border text-[10.5px] font-semibold cursor-pointer transition-colors whitespace-nowrap truncate kafal-press ${
+                      active
+                        ? 'bg-[var(--accent-primary)] border-[var(--accent-primary)] text-white'
+                        : 'bg-[var(--bg-surface-solid)] border-[var(--border-hairline)] kafal-text-secondary hover:border-[var(--accent-primary)] hover:kafal-text-primary'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
 
           <div className="flex flex-wrap items-center gap-2 pt-1">
             <button
@@ -1668,6 +1856,10 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           </div>
         </div>
       )}
+      <AudioPipelineSheet
+        isOpen={isAudioPipelineOpen}
+        onClose={() => setIsAudioPipelineOpen(false)}
+      />
     </div>
   );
 };

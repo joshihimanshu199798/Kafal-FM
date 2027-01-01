@@ -1,5 +1,5 @@
 import React from 'react';
-import { Disc3, Play, Sparkles, X } from 'lucide-react';
+import { Disc3, Play, Shuffle, Sparkles, X } from 'lucide-react';
 import { Album, Track } from '../data/tracks';
 import { TrackArtwork } from './TrackArtwork';
 
@@ -10,7 +10,20 @@ interface AlbumViewProps {
   onSelectAlbum: (albumId: string | null) => void;
   currentTrack: Track | null;
   isPlaying: boolean;
-  onSelectTrack: (track: Track) => void;
+  onSelectTrack: (track: Track, queue?: Track[]) => void;
+}
+
+function tracksBelongToAlbum(track: Track, album: Album): boolean {
+  if (track.albumId && album.id && track.albumId === album.id) return true;
+  if (`album-single-${track.id}` === album.id) return true;
+  const trackAlbum = (track.albumTitle || track.album || '').trim().toLowerCase();
+  const targetAlbum = (album.title || '').trim().toLowerCase();
+  const trackArtist = (track.artist || '').trim().toLowerCase();
+  const targetArtist = (album.artist || '').trim().toLowerCase();
+  if (trackAlbum && targetAlbum && trackArtist && targetArtist) {
+    return trackAlbum === targetAlbum && trackArtist === targetArtist;
+  }
+  return false;
 }
 
 export const AlbumView: React.FC<AlbumViewProps> = ({
@@ -23,14 +36,7 @@ export const AlbumView: React.FC<AlbumViewProps> = ({
 }) => {
   const activeAlbum = albums.find((a) => a.id === selectedAlbumId) || null;
   const albumTracks = activeAlbum
-    ? allTracks.filter(
-        (t) =>
-          t.albumId === activeAlbum.id ||
-          (activeAlbum.title &&
-            t.albumTitle?.trim().toLowerCase() ===
-              activeAlbum.title.trim().toLowerCase()) ||
-          `album-single-${t.id}` === activeAlbum.id
-      )
+    ? allTracks.filter((t) => tracksBelongToAlbum(t, activeAlbum))
     : [];
 
   return (
@@ -58,7 +64,9 @@ export const AlbumView: React.FC<AlbumViewProps> = ({
       <div className="flex items-stretch gap-4 overflow-x-auto snap-x snap-mandatory no-scrollbar pb-2">
         {albums.map((album, idx) => {
           const isSelected = album.id === selectedAlbumId;
-          const trackCount = allTracks.filter((t) => t.albumId === album.id).length;
+          const matchingTracks = allTracks.filter((t) => tracksBelongToAlbum(t, album));
+          const trackCount = matchingTracks.length;
+          const badgeParts = [album.region, album.releaseYear].filter(Boolean);
 
           return (
             <div
@@ -78,32 +86,42 @@ export const AlbumView: React.FC<AlbumViewProps> = ({
                     region={album.region}
                     alt={album.title}
                     artist={album.artist}
-                    fallbackCandidates={allTracks
-                      .filter((t) => t.albumId === album.id)
+                    fallbackCandidates={matchingTracks
                       .slice(0, 6)
                       .map((t) => ({ title: t.title, artist: t.artist }))}
                     artworkKind="album"
                     className="w-full h-full"
                   />
-                  <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-black/70 backdrop-blur-md text-[10px] font-bold text-white">
-                    {album.region} · {album.releaseYear}
-                  </span>
+                  {badgeParts.length > 0 && (
+                    <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-black/70 backdrop-blur-md text-[10px] font-bold text-white">
+                      {badgeParts.join(' · ')}
+                    </span>
+                  )}
                 </div>
 
                 <h3 className="font-display text-sm font-bold kafal-text-primary truncate">
                   {album.title}
                 </h3>
-                <p className="font-devanagari text-xs kafal-accent-text truncate">
-                  {album.devanagariTitle}
-                </p>
-                <p className="text-[11px] kafal-text-secondary truncate mt-0.5">
-                  {album.artist}
-                </p>
+                {album.devanagariTitle && (
+                  <p className="font-devanagari text-xs kafal-accent-text truncate">
+                    {album.devanagariTitle}
+                  </p>
+                )}
+                {album.artist && (
+                  <p className="text-[11px] kafal-text-secondary truncate mt-0.5">
+                    {album.artist}
+                  </p>
+                )}
               </div>
 
               <div className="mt-2 pt-2 flex items-center justify-between text-[11px]">
                 <span className="kafal-text-muted truncate">
-                  {trackCount} Songs · {album.label}
+                  {[
+                    `${trackCount} ${trackCount === 1 ? 'Song' : 'Songs'}`,
+                    album.label,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
                 </span>
                 <span className="kafal-accent-text font-semibold shrink-0 ml-1">
                   {isSelected ? 'Open' : '→'}
@@ -119,29 +137,50 @@ export const AlbumView: React.FC<AlbumViewProps> = ({
         <div className="p-5 rounded-2xl kafal-card space-y-3.5 animate-fade-in-up">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <p className="text-[11px] font-bold uppercase tracking-wider kafal-accent-text">
-                {activeAlbum.label} · {activeAlbum.releaseYear} · {activeAlbum.region}
-              </p>
+              {[activeAlbum.label, activeAlbum.releaseYear, activeAlbum.region].some(Boolean) && (
+                <p className="text-[11px] font-bold uppercase tracking-wider kafal-accent-text">
+                  {[activeAlbum.label, activeAlbum.releaseYear, activeAlbum.region]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </p>
+              )}
               <h3 className="font-display text-lg font-extrabold kafal-text-primary mt-0.5">
-                {activeAlbum.title}{' '}
-                <span className="font-devanagari kafal-accent-text">
-                  ({activeAlbum.devanagariTitle})
-                </span>
+                {activeAlbum.title}
+                {activeAlbum.devanagariTitle ? (
+                  <span className="font-devanagari kafal-accent-text">
+                    {' '}({activeAlbum.devanagariTitle})
+                  </span>
+                ) : null}
               </h3>
-              <p className="text-xs kafal-text-secondary mt-1 max-w-3xl leading-relaxed">
-                {activeAlbum.linerNotes} {activeAlbum.culturalLegacy}
-              </p>
+              {(activeAlbum.linerNotes || activeAlbum.culturalLegacy) && (
+                <p className="text-xs kafal-text-secondary mt-1 max-w-3xl leading-relaxed">
+                  {[activeAlbum.linerNotes, activeAlbum.culturalLegacy].filter(Boolean).join(' ')}
+                </p>
+              )}
             </div>
 
             {albumTracks.length > 0 && (
-              <button
-                type="button"
-                onClick={() => onSelectTrack(albumTracks[0])}
-                className="px-4 py-2 rounded-full kafal-accent-bg text-xs font-bold flex items-center gap-1.5 shadow-sm cursor-pointer transition-transform duration-150 active:scale-95"
-              >
-                <Play className="w-3.5 h-3.5 fill-current" />
-                <span>Play Full Album</span>
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => onSelectTrack(albumTracks[0], albumTracks)}
+                  className="px-4 py-2 rounded-full kafal-accent-bg text-xs font-bold flex items-center gap-1.5 shadow-sm cursor-pointer transition-transform duration-150 active:scale-95"
+                >
+                  <Play className="w-3.5 h-3.5 fill-current" />
+                  <span>Play</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const shuffled = [...albumTracks].sort(() => Math.random() - 0.5);
+                    onSelectTrack(shuffled[0], shuffled);
+                  }}
+                  className="px-4 py-2 rounded-full kafal-elevated border border-[var(--border-hairline)] text-xs font-bold kafal-text-primary flex items-center gap-1.5 cursor-pointer transition-transform duration-150 active:scale-95"
+                >
+                  <Shuffle className="w-3.5 h-3.5 kafal-accent-text" />
+                  <span>Shuffle</span>
+                </button>
+              </div>
             )}
           </div>
 

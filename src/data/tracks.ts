@@ -372,6 +372,10 @@ export interface Track {
   folkForm: string;
   instruments: string[];
   youtubeId: string;
+  /** Optional official music video YouTube ID shown via Now Playing Audio/Video switch */
+  youtubeVideoId?: string;
+  /** Optional start offset in seconds aligning the music video with the audio track */
+  videoOffset?: number;
   audioUrl?: string;
   audioSource?: 'cc0-starter' | 'audius' | 'archive' | 'stream';
   license?: TrackLicenseType | string;

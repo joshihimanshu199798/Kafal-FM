@@ -4,6 +4,7 @@ export interface PlaybackProgressSnapshot {
   trackId: string | null;
   currentTime: number;
   duration: number;
+  isBuffering: boolean;
 }
 
 type Listener = () => void;
@@ -14,6 +15,7 @@ let snapshot: PlaybackProgressSnapshot = {
   trackId: null,
   currentTime: 0,
   duration: 240,
+  isBuffering: false,
 };
 
 let emitScheduled = false;
@@ -76,6 +78,23 @@ export function updatePlaybackProgress(
     trackId: resolvedTrackId,
     currentTime: safeTime,
     duration: nextDuration,
+    isBuffering: trackChanged ? false : snapshot.isBuffering,
+  };
+  emit();
+}
+
+export function setPlaybackBuffering(
+  isBuffering: boolean,
+  trackId?: string | null
+): void {
+  const resolvedTrackId = trackId !== undefined ? trackId : snapshot.trackId;
+  if (snapshot.isBuffering === isBuffering && snapshot.trackId === resolvedTrackId) {
+    return;
+  }
+  snapshot = {
+    ...snapshot,
+    trackId: resolvedTrackId,
+    isBuffering,
   };
   emit();
 }
@@ -99,6 +118,7 @@ export function resetPlaybackProgress(
     trackId,
     currentTime: 0,
     duration: safeDuration,
+    isBuffering: snapshot.trackId === trackId ? snapshot.isBuffering : false,
   };
   emit();
 }

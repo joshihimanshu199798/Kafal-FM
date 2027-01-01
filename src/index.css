@@ -144,16 +144,26 @@ html,
   backdrop-filter: blur(14px);
 }
 
+.kafal-sheet-frosted {
+  background-color: color-mix(in srgb, var(--bg-surface-solid) 88%, transparent);
+  border: 1px solid var(--border-glass);
+  box-shadow: var(--glass-mini-shadow);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+}
+
 @supports not (backdrop-filter: blur(1px)) {
   .kafal-dock-frosted,
-  .kafal-header-frosted {
+  .kafal-header-frosted,
+  .kafal-sheet-frosted {
     background-color: var(--bg-surface-solid);
   }
 }
 
 @media (prefers-reduced-transparency: reduce) {
   .kafal-dock-frosted,
-  .kafal-header-frosted {
+  .kafal-header-frosted,
+  .kafal-sheet-frosted {
     background-color: var(--bg-surface-solid);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;

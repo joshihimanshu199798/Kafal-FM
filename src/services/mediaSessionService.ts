@@ -82,6 +82,10 @@ function selectNativeArtwork(artwork: NativeMediaImage[]): NativeMediaImage[] {
  * - On web browsers, falls back cleanly to `navigator.mediaSession`.
  */
 export const mediaSessionService = {
+  isMediaSessionAvailable(): boolean {
+    return isNativeCapacitor() || hasWebMediaSession();
+  },
+
   syncNativeBackgroundKeepAlive(active: boolean): void {
     if (typeof window === 'undefined') return;
     try {

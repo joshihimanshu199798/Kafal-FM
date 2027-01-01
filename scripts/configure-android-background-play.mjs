@@ -487,7 +487,509 @@ fs.writeFileSync(
 );
 console.log('Generated KafalPlaybackPlugin.java.');
 
-// 7. Write MainActivity.java registering KafalPlaybackPlugin AND preserving WakeLock + WebView bridge
+// 6b. Write lightweight read-only AudioDiagnosticsPlugin.java (no BLUETOOTH_CONNECT prompt, no hidden APIs)
+const audioDiagnosticsPluginJava = `package ${APP_PACKAGE};
+
+import android.content.Context;
+import android.media.AudioAttributes;
+import android.media.AudioDeviceCallback;
+import android.media.AudioDeviceInfo;
+import android.media.AudioFocusRequest;
+import android.media.AudioManager;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import com.getcapacitor.JSArray;
+import com.getcapacitor.JSObject;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
+import java.util.TimeZone;
+
+/**
+ * Lightweight read-only Capacitor plugin exposing active Android audio output
+ * route, native mixer properties, supported sample rates, and live route changes.
+ *
+ * Strictly uses public AudioManager / AudioDeviceInfo APIs (API 26+) with no
+ * hidden APIs, no root calls, and no BLUETOOTH_CONNECT runtime prompts.
+ */
+@CapacitorPlugin(name = "AudioDiagnostics")
+public class AudioDiagnosticsPlugin extends Plugin {
+
+    private static final String BT_CODEC_NOTE = "System Managed (Not exposed by Android)";
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private AudioManager audioManager;
+    private boolean deviceCallbackRegistered = false;
+    private boolean focusHeld = false;
+    private AudioFocusRequest focusRequest = null;
+    private volatile Integer lastTrackSampleRate = null;
+
+    private final AudioManager.OnAudioFocusChangeListener focusChangeListener = focusChange -> {
+        String state = "granted";
+        String reason = "AUDIOFOCUS_GAIN";
+        if (focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
+            state = "ducked";
+            reason = "AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK";
+        } else if (focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+            state = "lost_transient";
+            reason = "AUDIOFOCUS_LOSS_TRANSIENT";
+        } else if (focusChange == AudioManager.AUDIOFOCUS_LOSS) {
+            state = "lost";
+            reason = "AUDIOFOCUS_LOSS";
+            focusHeld = false;
+        }
+        try {
+            JSObject payload = new JSObject();
+            payload.put("state", state);
+            payload.put("rawFocusChange", focusChange);
+            payload.put("reason", reason);
+            payload.put("timestamp", isoTimestamp());
+            notifyListeners("audioFocusChanged", payload);
+        } catch (Throwable ignored) {
+            // Never disrupt playback on diagnostics focus callback
+        }
+    };
+
+    private final AudioDeviceCallback audioDeviceCallback = new AudioDeviceCallback() {
+        @Override
+        public void onAudioDevicesAdded(AudioDeviceInfo[] addedDevices) {
+            if (containsOutputDevice(addedDevices)) {
+                emitRouteChanged();
+            }
+        }
+
+        @Override
+        public void onAudioDevicesRemoved(AudioDeviceInfo[] removedDevices) {
+            if (containsOutputDevice(removedDevices)) {
+                emitRouteChanged();
+            }
+        }
+    };
+
+    @Override
+    public void load() {
+        super.load();
+        Context ctx = getContext();
+        if (ctx != null) {
+            Object svc = ctx.getSystemService(Context.AUDIO_SERVICE);
+            if (svc instanceof AudioManager) {
+                audioManager = (AudioManager) svc;
+                registerDeviceCallbackSafe();
+            }
+        }
+    }
+
+    private void registerDeviceCallbackSafe() {
+        if (audioManager == null || deviceCallbackRegistered) return;
+        try {
+            audioManager.registerAudioDeviceCallback(audioDeviceCallback, mainHandler);
+            deviceCallbackRegistered = true;
+        } catch (Throwable ignored) {
+            // Safe guard on restricted OEM builds
+        }
+    }
+
+    private void unregisterDeviceCallbackSafe() {
+        if (audioManager == null || !deviceCallbackRegistered) return;
+        try {
+            audioManager.unregisterAudioDeviceCallback(audioDeviceCallback);
+        } catch (Throwable ignored) {
+            // Safe guard if already unregistered during teardown
+        } finally {
+            deviceCallbackRegistered = false;
+        }
+    }
+
+    private boolean containsOutputDevice(AudioDeviceInfo[] devices) {
+        if (devices == null || devices.length == 0) return false;
+        for (AudioDeviceInfo info : devices) {
+            if (info != null && info.isSink()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void emitRouteChanged() {
+        try {
+            JSObject snapshot = buildSnapshotObject(lastTrackSampleRate);
+            notifyListeners("audioRouteChanged", snapshot);
+        } catch (Throwable ignored) {
+            // Never disrupt playback or crash UI on diagnostics callback
+        }
+    }
+
+    @PluginMethod
+    public void setFocusMonitoringActive(PluginCall call) {
+        boolean active = call != null && Boolean.TRUE.equals(call.getBoolean("active", false));
+        ensureAudioManager();
+        if (active) {
+            requestAudioFocusSafe();
+        } else {
+            abandonAudioFocusSafe();
+        }
+        if (call != null) {
+            call.resolve();
+        }
+    }
+
+    private void ensureAudioManager() {
+        if (audioManager != null) return;
+        Context ctx = getContext();
+        if (ctx != null) {
+            Object svc = ctx.getSystemService(Context.AUDIO_SERVICE);
+            if (svc instanceof AudioManager) {
+                audioManager = (AudioManager) svc;
+                registerDeviceCallbackSafe();
+            }
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void requestAudioFocusSafe() {
+        if (audioManager == null || focusHeld) return;
+        try {
+            int result;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                if (focusRequest == null) {
+                    AudioAttributes attrs = new AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                            .build();
+                    focusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                            .setAudioAttributes(attrs)
+                            .setAcceptsDelayedFocusGain(true)
+                            .setOnAudioFocusChangeListener(focusChangeListener, mainHandler)
+                            .build();
+                }
+                result = audioManager.requestAudioFocus(focusRequest);
+            } else {
+                result = audioManager.requestAudioFocus(
+                        focusChangeListener,
+                        AudioManager.STREAM_MUSIC,
+                        AudioManager.AUDIOFOCUS_GAIN
+                );
+            }
+            if (result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+                focusHeld = true;
+                JSObject payload = new JSObject();
+                payload.put("state", "granted");
+                payload.put("reason", "AUDIOFOCUS_REQUEST_GRANTED");
+                payload.put("timestamp", isoTimestamp());
+                notifyListeners("audioFocusChanged", payload);
+            }
+        } catch (Throwable ignored) {
+            // Safe guard on restricted OEM builds
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void abandonAudioFocusSafe() {
+        if (audioManager == null) return;
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && focusRequest != null) {
+                audioManager.abandonAudioFocusRequest(focusRequest);
+            } else {
+                audioManager.abandonAudioFocus(focusChangeListener);
+            }
+        } catch (Throwable ignored) {
+            // Safe guard on teardown
+        } finally {
+            focusHeld = false;
+        }
+    }
+
+    @PluginMethod
+    public void getSnapshot(PluginCall call) {
+        try {
+            Integer trackSampleRate = null;
+            if (call != null && call.hasOption("trackSampleRate")) {
+                Integer parsed = call.getInt("trackSampleRate");
+                if (parsed != null && parsed > 0) {
+                    trackSampleRate = parsed;
+                }
+            }
+            lastTrackSampleRate = trackSampleRate;
+            JSObject snapshot = buildSnapshotObject(trackSampleRate);
+            if (call != null) {
+                call.resolve(snapshot);
+            }
+        } catch (Throwable ex) {
+            if (call != null) {
+                call.reject("Unable to read audio diagnostics: " + ex.getMessage());
+            }
+        }
+    }
+
+    private int getRoutePriority(int type) {
+        if (type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP) {
+            return 100;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (type == AudioDeviceInfo.TYPE_BLE_HEADSET || type == AudioDeviceInfo.TYPE_BLE_SPEAKER) {
+                return 95;
+            }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (type == AudioDeviceInfo.TYPE_BLE_BROADCAST) {
+                return 92;
+            }
+        }
+        if (type == AudioDeviceInfo.TYPE_WIRED_HEADSET || type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES) {
+            return 80;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && type == AudioDeviceInfo.TYPE_USB_HEADSET) {
+            return 70;
+        }
+        if (type == AudioDeviceInfo.TYPE_USB_DEVICE || type == AudioDeviceInfo.TYPE_USB_ACCESSORY) {
+            return 65;
+        }
+        if (type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) {
+            return 40;
+        }
+        if (type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER_SAFE) {
+            return 35;
+        }
+        return 10;
+    }
+
+    private String mapRouteType(int type) {
+        if (type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP) return "bluetooth_a2dp";
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (type == AudioDeviceInfo.TYPE_BLE_HEADSET || type == AudioDeviceInfo.TYPE_BLE_SPEAKER) {
+                return "bluetooth_a2dp";
+            }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (type == AudioDeviceInfo.TYPE_BLE_BROADCAST) {
+                return "bluetooth_a2dp";
+            }
+        }
+        if (type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO) return "bluetooth_sco";
+        if (type == AudioDeviceInfo.TYPE_WIRED_HEADSET || type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES) {
+            return "wired_headset";
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && type == AudioDeviceInfo.TYPE_USB_HEADSET) {
+            return "usb_audio";
+        }
+        if (type == AudioDeviceInfo.TYPE_USB_DEVICE || type == AudioDeviceInfo.TYPE_USB_ACCESSORY) {
+            return "usb_audio";
+        }
+        if (type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER || type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER_SAFE) {
+            return "speaker";
+        }
+        return "unknown";
+    }
+
+    private String mapRouteLabel(int type) {
+        if (type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP) return "Bluetooth A2DP";
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (type == AudioDeviceInfo.TYPE_BLE_HEADSET) return "BLE Audio Headset";
+            if (type == AudioDeviceInfo.TYPE_BLE_SPEAKER) return "BLE Audio Speaker";
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (type == AudioDeviceInfo.TYPE_BLE_BROADCAST) return "BLE Audio Broadcast";
+        }
+        if (type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO) return "Bluetooth SCO";
+        if (type == AudioDeviceInfo.TYPE_WIRED_HEADSET) return "Wired Headset";
+        if (type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES) return "Wired Headphones";
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && type == AudioDeviceInfo.TYPE_USB_HEADSET) {
+            return "USB Audio Headset";
+        }
+        if (type == AudioDeviceInfo.TYPE_USB_DEVICE || type == AudioDeviceInfo.TYPE_USB_ACCESSORY) {
+            return "USB Audio";
+        }
+        if (type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER || type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER_SAFE) {
+            return "Built-in Speaker";
+        }
+        return "Android Audio Output";
+    }
+
+    private boolean isBluetoothDeviceType(int type) {
+        if (type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO) {
+            return true;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (type == AudioDeviceInfo.TYPE_BLE_HEADSET || type == AudioDeviceInfo.TYPE_BLE_SPEAKER) {
+                return true;
+            }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (type == AudioDeviceInfo.TYPE_BLE_BROADCAST) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private AudioDeviceInfo selectPrimaryOutputDevice(AudioManager manager) {
+        if (manager == null) return null;
+        AudioDeviceInfo[] outputs = null;
+        try {
+            outputs = manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS);
+        } catch (Throwable ignored) {
+            return null;
+        }
+        if (outputs == null || outputs.length == 0) return null;
+
+        AudioDeviceInfo best = null;
+        int bestPriority = -1;
+        for (AudioDeviceInfo device : outputs) {
+            if (device == null) continue;
+            int priority = getRoutePriority(device.getType());
+            if (priority > bestPriority) {
+                bestPriority = priority;
+                best = device;
+            }
+        }
+        return best;
+    }
+
+    private Integer parsePositiveProperty(AudioManager manager, String propertyKey) {
+        if (manager == null) return null;
+        try {
+            String raw = manager.getProperty(propertyKey);
+            if (raw == null || raw.trim().isEmpty()) return null;
+            int val = Integer.parseInt(raw.trim());
+            return val > 0 ? val : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private String resolveFriendlyDeviceName(AudioDeviceInfo device, String fallbackLabel) {
+        if (device == null) return fallbackLabel;
+        try {
+            CharSequence prod = device.getProductName();
+            if (prod != null) {
+                String trimmed = prod.toString().trim();
+                if (!trimmed.isEmpty()) {
+                    return trimmed;
+                }
+            }
+        } catch (Throwable ignored) {
+            // Never prompt or fail if OEM restricts product name
+        }
+        return fallbackLabel;
+    }
+
+    private String isoTimestamp() {
+        SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
+        sdf.setTimeZone(TimeZone.getTimeZone("UTC"));
+        return sdf.format(new Date());
+    }
+
+    private JSObject buildSnapshotObject(Integer trackSampleRate) {
+        if (audioManager == null) {
+            Context ctx = getContext();
+            if (ctx != null) {
+                Object svc = ctx.getSystemService(Context.AUDIO_SERVICE);
+                if (svc instanceof AudioManager) {
+                    audioManager = (AudioManager) svc;
+                    registerDeviceCallbackSafe();
+                }
+            }
+        }
+
+        AudioDeviceInfo primary = selectPrimaryOutputDevice(audioManager);
+        int deviceType = primary != null ? primary.getType() : -1;
+        String outputRoute = primary != null ? mapRouteLabel(deviceType) : "Unknown Route";
+        String routeType = primary != null ? mapRouteType(deviceType) : "unknown";
+        boolean isBluetooth = primary != null && isBluetoothDeviceType(deviceType);
+        String deviceName = resolveFriendlyDeviceName(primary, outputRoute);
+
+        Integer mixerSampleRate = parsePositiveProperty(audioManager, AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE);
+        Integer framesPerBuffer = parsePositiveProperty(audioManager, AudioManager.PROPERTY_OUTPUT_FRAMES_PER_BUFFER);
+
+        JSArray supportedRatesArray = new JSArray();
+        boolean supportedListNonEmpty = false;
+        boolean supportedContainsTrackRate = false;
+        if (primary != null) {
+            try {
+                int[] rates = primary.getSampleRates();
+                if (rates != null && rates.length > 0) {
+                    supportedListNonEmpty = true;
+                    for (int r : rates) {
+                        if (r > 0) {
+                            supportedRatesArray.put(r);
+                            if (trackSampleRate != null && r == trackSampleRate) {
+                                supportedContainsTrackRate = true;
+                            }
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
+                // Safe guard
+            }
+        }
+
+        String resamplingStatus = "Unknown";
+        boolean resamplingLikely = false;
+        if (trackSampleRate != null && trackSampleRate > 0) {
+            if (mixerSampleRate != null && mixerSampleRate > 0) {
+                if (mixerSampleRate.equals(trackSampleRate) && (!supportedListNonEmpty || supportedContainsTrackRate)) {
+                    resamplingStatus = "Passthrough";
+                    resamplingLikely = false;
+                } else {
+                    resamplingStatus = "Resampling Likely";
+                    resamplingLikely = true;
+                }
+            } else if (supportedListNonEmpty) {
+                if (supportedContainsTrackRate) {
+                    resamplingStatus = "Passthrough";
+                    resamplingLikely = false;
+                } else {
+                    resamplingStatus = "Resampling Likely";
+                    resamplingLikely = true;
+                }
+            }
+        }
+
+        JSObject out = new JSObject();
+        out.put("timestamp", isoTimestamp());
+        out.put("outputRoute", outputRoute);
+        out.put("routeType", routeType);
+        out.put("deviceName", deviceName);
+        out.put("isBluetooth", isBluetooth);
+        if (mixerSampleRate != null) {
+            out.put("sampleRate", mixerSampleRate);
+        }
+        if (framesPerBuffer != null) {
+            out.put("framesPerBuffer", framesPerBuffer);
+        }
+        if (trackSampleRate != null && trackSampleRate > 0) {
+            out.put("trackSampleRate", trackSampleRate);
+        }
+        out.put("supportedSampleRates", supportedRatesArray);
+        out.put("resamplingLikely", resamplingLikely);
+        out.put("resamplingStatus", resamplingStatus);
+        if (isBluetooth) {
+            out.put("codecNote", BT_CODEC_NOTE);
+        }
+        return out;
+    }
+
+    @Override
+    protected void handleOnDestroy() {
+        abandonAudioFocusSafe();
+        unregisterDeviceCallbackSafe();
+        mainHandler.removeCallbacksAndMessages(null);
+        super.handleOnDestroy();
+    }
+}
+`;
+fs.writeFileSync(
+  path.join(javaPackageDir, 'AudioDiagnosticsPlugin.java'),
+  audioDiagnosticsPluginJava,
+  'utf8'
+);
+console.log('Generated AudioDiagnosticsPlugin.java.');
+
+// 7. Write MainActivity.java registering KafalPlaybackPlugin and AudioDiagnosticsPlugin AND preserving WakeLock + WebView bridge
 const mainActivityJava = `package ${APP_PACKAGE};
 
 import android.Manifest;
@@ -521,6 +1023,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         registerPlugin(KafalPlaybackPlugin.class);
+        registerPlugin(AudioDiagnosticsPlugin.class);
         super.onCreate(savedInstanceState);
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -627,4 +1130,4 @@ fs.writeFileSync(
   mainActivityJava,
   'utf8'
 );
-console.log('Generated MainActivity.java with KafalPlaybackPlugin registration and background WakeLock bridge.');
+console.log('Generated MainActivity.java with KafalPlaybackPlugin & AudioDiagnosticsPlugin registration and background WakeLock bridge.');

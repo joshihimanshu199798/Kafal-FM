@@ -28,8 +28,11 @@ import { SafeCoverImage } from '../SafeCoverImage';
 import { parseTrackEntities } from '../../utils/trackMetadataParser';
 import {
   getPlaybackProgressSnapshot,
+  updatePlaybackProgress,
   usePlaybackProgress,
 } from '../../utils/playbackProgressStore';
+import { extractCleanYouTubeId } from '../../utils/artworkFallback';
+import { isValidYouTubeVideoId } from '../../services/youtubeFallback';
 import { useDynamicTrackTheme } from '../../utils/artworkAmbientGlow';
 import { useAccentTheme } from '../../utils/accentTheme';
 import { EqualizerPreset } from '../../utils/audioEqualizer';
@@ -51,6 +54,10 @@ import {
   transliterateToRomanPhonetics,
 } from '../../services/lyricsService';
 import { FullBleedHeroArtwork } from './FullBleedHeroArtwork';
+import {
+  NowPlayingVideoEmbed,
+  type NowPlayingVideoHandle,
+} from './NowPlayingVideoEmbed';
 import { HeroSheetMode, QueueAllSongsSheet } from './QueueAllSongsSheet';
 
 const TRACK_LOAD_DEBOUNCE_MS = 120;
@@ -77,6 +84,8 @@ export interface HeroThreeStatePlayerProps {
   isExpandedControlled: boolean;
   onExpandedChange: (expanded: boolean) => void;
   onPlayPause: () => void;
+  onSetPlaying?: (playing: boolean) => void;
+  onNotify?: (message: string) => void;
   onNextTrack: () => void;
   onPreviousTrack: () => void;
   onSeek: (timeSeconds: number) => void;
@@ -199,6 +208,27 @@ const MiniPlayerTimeReadout: React.FC<{
   );
 });
 MiniPlayerTimeReadout.displayName = 'MiniPlayerTimeReadout';
+
+const PlayPauseOrSpinner: React.FC<{
+  trackId: string;
+  isPlaying: boolean;
+  isVideoMode?: boolean;
+  className: string;
+  playClassName?: string;
+}> = memo(({ trackId, isPlaying, isVideoMode = false, className, playClassName }) => {
+  const progress = usePlaybackProgress(true);
+  const isTrackMatch = !progress.trackId || !trackId || progress.trackId === trackId;
+  const showSpinner = isPlaying && !isVideoMode && isTrackMatch && progress.isBuffering;
+
+  if (showSpinner) {
+    return <Loader2 aria-hidden="true" className={`${className} animate-spin`} />;
+  }
+  if (isPlaying) {
+    return <Pause className={`${className} fill-current`} />;
+  }
+  return <Play className={`${className} fill-current ${playClassName ?? 'ml-0.5'}`} />;
+});
+PlayPauseOrSpinner.displayName = 'PlayPauseOrSpinner';
 
 const IsolatedSeekSlider: React.FC<{
   trackId: string;
@@ -1101,6 +1131,8 @@ export const HeroThreeStatePlayer: React.FC<HeroThreeStatePlayerProps> = memo(
     isExpandedControlled,
     onExpandedChange,
     onPlayPause,
+    onSetPlaying,
+    onNotify,
     onNextTrack,
     onPreviousTrack,
     onSeek,
@@ -1128,9 +1160,28 @@ export const HeroThreeStatePlayer: React.FC<HeroThreeStatePlayerProps> = memo(
     const [queueInitialTab, setQueueInitialTab] = useState<'up-next' | 'lyrics'>('up-next');
     const [isOptionsOpen, setIsOptionsOpen] = useState(false);
     const [isFullLyricsOpen, setIsFullLyricsOpen] = useState(false);
+    const [mediaMode, setMediaMode] = useState<'audio' | 'video'>('audio');
+    const [videoStartSec, setVideoStartSec] = useState<number>(0);
+    const [videoAutoPlay, setVideoAutoPlay] = useState<boolean>(true);
+    const [videoIsPlaying, setVideoIsPlaying] = useState<boolean>(false);
+    const [videoSessionId, setVideoSessionId] = useState<number>(0);
+    const [videoNotice, setVideoNotice] = useState<string | null>(null);
+    const [videoRetryAvailable, setVideoRetryAvailable] = useState<boolean>(false);
 
     const { accentOnSolid } = useAccentTheme();
     const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+    const videoHandleRef = useRef<NowPlayingVideoHandle | null>(null);
+    const lastVideoTimeRef = useRef<number>(0);
+    const savedAudioSongTimeRef = useRef<number>(0);
+    const resumeAudioOnFallbackRef = useRef<boolean>(false);
+    const videoNoticeTimerRef = useRef<number | null>(null);
+    const mediaModeRef = useRef<'audio' | 'video'>('audio');
+    const videoIsPlayingRef = useRef<boolean>(false);
+    const videoOffsetRef = useRef<number>(0);
+    const videoModeSeqRef = useRef<number>(0);
+    const prevVideoTrackIdRef = useRef<string | null>(null);
+    mediaModeRef.current = mediaMode;
+    videoIsPlayingRef.current = videoIsPlaying;
 
     useEffect(() => {
       setPlayerState((prev) => {
@@ -1143,10 +1194,26 @@ export const HeroThreeStatePlayer: React.FC<HeroThreeStatePlayerProps> = memo(
       if (playerState === 'expanded' && scrollContainerRef.current) {
         scrollContainerRef.current.scrollTop = 0;
       }
+      if (playerState !== 'expanded' && mediaModeRef.current === 'video') {
+        const pausedAt = videoHandleRef.current?.getCurrentTime?.() ?? lastVideoTimeRef.current;
+        lastVideoTimeRef.current = pausedAt;
+        setVideoStartSec(pausedAt);
+        setVideoAutoPlay(false);
+        videoHandleRef.current?.pause?.();
+        setVideoIsPlaying(false);
+      }
     }, [playerState]);
 
     const goToState = useCallback(
       (next: HeroPlayerState) => {
+        if (next !== 'expanded' && mediaModeRef.current === 'video') {
+          const pausedAt = videoHandleRef.current?.getCurrentTime?.() ?? lastVideoTimeRef.current;
+          lastVideoTimeRef.current = pausedAt;
+          setVideoStartSec(pausedAt);
+          setVideoAutoPlay(false);
+          videoHandleRef.current?.pause?.();
+          setVideoIsPlaying(false);
+        }
         setPlayerState(next);
         onExpandedChange(next === 'expanded');
         if (next !== 'expanded') {
@@ -1188,7 +1255,24 @@ export const HeroThreeStatePlayer: React.FC<HeroThreeStatePlayerProps> = memo(
       () => safeQueue[safeIndex] ?? currentTrack,
       [currentTrack, safeIndex, safeQueue]
     );
-    const effectiveIsPlaying = optimisticPlaying !== null ? optimisticPlaying : isPlaying;
+    const validTrackVideoId = useMemo(() => {
+      const raw = displayTrack?.youtubeVideoId?.trim() || '';
+      if (!raw) return '';
+      const cleaned = extractCleanYouTubeId(raw);
+      return isValidYouTubeVideoId(cleaned) ? cleaned : '';
+    }, [displayTrack?.youtubeVideoId]);
+    const videoOffsetSec = useMemo(() => {
+      const raw = displayTrack?.videoOffset;
+      return typeof raw === 'number' && Number.isFinite(raw) ? raw : 0;
+    }, [displayTrack?.videoOffset]);
+    videoOffsetRef.current = videoOffsetSec;
+
+    const effectiveIsPlaying =
+      mediaMode === 'video'
+        ? videoIsPlaying
+        : optimisticPlaying !== null
+          ? optimisticPlaying
+          : isPlaying;
 
     const audioEngineRef = useRef(audioEngine);
     const queueRef = useRef(safeQueue);
@@ -1204,6 +1288,8 @@ export const HeroThreeStatePlayer: React.FC<HeroThreeStatePlayerProps> = memo(
     isPlayingRef.current = effectiveIsPlaying;
 
     const onPlayPauseRef = useRef(onPlayPause);
+    const onSetPlayingRef = useRef(onSetPlaying);
+    const onNotifyRef = useRef(onNotify);
     const onNextTrackRef = useRef(onNextTrack);
     const onPreviousTrackRef = useRef(onPreviousTrack);
     const onSeekRef = useRef(onSeek);
@@ -1214,6 +1300,8 @@ export const HeroThreeStatePlayer: React.FC<HeroThreeStatePlayerProps> = memo(
     const onCycleRepeatModeRef = useRef(onCycleRepeatMode);
     const onOpenVersionPickerRef = useRef(onOpenVersionPicker);
     onPlayPauseRef.current = onPlayPause;
+    onSetPlayingRef.current = onSetPlaying;
+    onNotifyRef.current = onNotify;
     onNextTrackRef.current = onNextTrack;
     onPreviousTrackRef.current = onPreviousTrack;
     onSeekRef.current = onSeek;
@@ -1249,8 +1337,240 @@ export const HeroThreeStatePlayer: React.FC<HeroThreeStatePlayerProps> = memo(
         if (loadDebounceTimerRef.current !== null) window.clearTimeout(loadDebounceTimerRef.current);
         if (optimisticPlayTimerRef.current !== null) window.clearTimeout(optimisticPlayTimerRef.current);
         if (optimisticIdxTimerRef.current !== null) window.clearTimeout(optimisticIdxTimerRef.current);
+        if (videoNoticeTimerRef.current !== null) window.clearTimeout(videoNoticeTimerRef.current);
       };
     }, []);
+
+    // Strictly prevent audio and video from ever playing simultaneously
+    useEffect(() => {
+      if (mediaMode === 'video' && isPlaying) {
+        onSetPlayingRef.current?.(false);
+        try {
+          void Promise.resolve(audioEngineRef.current?.pause?.()).catch(() => {});
+        } catch {
+          // ignore
+        }
+      }
+    }, [mediaMode, isPlaying]);
+
+    // Stop video and reset to Audio mode whenever the active track changes
+    useEffect(() => {
+      const nextId = displayTrack?.id ?? null;
+      if (prevVideoTrackIdRef.current !== null && prevVideoTrackIdRef.current !== nextId) {
+        videoModeSeqRef.current += 1;
+        if (mediaModeRef.current === 'video') {
+          videoHandleRef.current?.stop?.();
+          setVideoIsPlaying(false);
+          setMediaMode('audio');
+        }
+        setVideoStartSec(0);
+        setVideoAutoPlay(true);
+        setVideoNotice(null);
+        setVideoRetryAvailable(false);
+        if (videoNoticeTimerRef.current !== null) {
+          window.clearTimeout(videoNoticeTimerRef.current);
+          videoNoticeTimerRef.current = null;
+        }
+        lastVideoTimeRef.current = 0;
+        savedAudioSongTimeRef.current = 0;
+        resumeAudioOnFallbackRef.current = false;
+      }
+      prevVideoTrackIdRef.current = nextId;
+    }, [displayTrack?.id]);
+
+    const dismissVideoNotice = useCallback(() => {
+      setVideoNotice(null);
+      setVideoRetryAvailable(false);
+      if (videoNoticeTimerRef.current !== null) {
+        window.clearTimeout(videoNoticeTimerRef.current);
+        videoNoticeTimerRef.current = null;
+      }
+    }, []);
+
+    const showVideoNotice = useCallback((message: string, allowRetry = false) => {
+      setVideoNotice(message);
+      setVideoRetryAvailable(allowRetry);
+      onNotifyRef.current?.(message);
+      if (videoNoticeTimerRef.current !== null) {
+        window.clearTimeout(videoNoticeTimerRef.current);
+      }
+      videoNoticeTimerRef.current = window.setTimeout(() => {
+        setVideoNotice(null);
+        setVideoRetryAvailable(false);
+        videoNoticeTimerRef.current = null;
+      }, allowRetry ? 8000 : 3600);
+    }, []);
+
+    const exitVideoMode = useCallback(
+      (options?: {
+        resumeAudio?: boolean;
+        fallbackMessage?: string;
+        allowRetry?: boolean;
+      }) => {
+        videoModeSeqRef.current += 1;
+        const track = queueRef.current[indexRef.current];
+        const fallbackDur =
+          track && typeof track.durationSeconds === 'number' && track.durationSeconds > 0
+            ? track.durationSeconds
+            : getPlaybackProgressSnapshot().duration || 240;
+        const measuredVideoTime =
+          videoHandleRef.current?.getCurrentTime?.() ?? lastVideoTimeRef.current;
+        videoHandleRef.current?.stop?.();
+
+        const rawMatched = options?.fallbackMessage
+          ? Math.max(
+              savedAudioSongTimeRef.current,
+              Math.max(0, measuredVideoTime - videoOffsetRef.current)
+            )
+          : Math.max(0, measuredVideoTime - videoOffsetRef.current);
+        const matchedSongTime =
+          fallbackDur > 0 ? Math.min(fallbackDur, rawMatched) : rawMatched;
+
+        const shouldResume =
+          options?.resumeAudio !== undefined
+            ? options.resumeAudio
+            : videoIsPlayingRef.current;
+
+        setVideoIsPlaying(false);
+        setMediaMode('audio');
+        setVideoAutoPlay(true);
+
+        try {
+          onSeekRef.current(matchedSongTime);
+        } catch {
+          // ignore
+        }
+        if (track) {
+          updatePlaybackProgress(matchedSongTime, fallbackDur, track.id);
+        }
+
+        if (shouldResume) {
+          onSetPlayingRef.current?.(true);
+        } else {
+          onSetPlayingRef.current?.(false);
+        }
+
+        if (options?.fallbackMessage) {
+          showVideoNotice(options.fallbackMessage, Boolean(options.allowRetry));
+        }
+      },
+      [showVideoNotice]
+    );
+
+    const handleChangeMediaMode = useCallback(
+      (nextMode: 'audio' | 'video') => {
+        if (nextMode === mediaModeRef.current) return;
+        const track = queueRef.current[indexRef.current];
+        if (nextMode === 'video') {
+          if (!track || !validTrackVideoId) return;
+          dismissVideoNotice();
+          const snap = getPlaybackProgressSnapshot();
+          const currentSongTime =
+            !snap.trackId || snap.trackId === track.id
+              ? Math.max(0, snap.currentTime)
+              : 0;
+          const startVideoAt = Math.max(0, currentSongTime + videoOffsetRef.current);
+          savedAudioSongTimeRef.current = currentSongTime;
+          resumeAudioOnFallbackRef.current = Boolean(isPlayingRef.current);
+          lastVideoTimeRef.current = startVideoAt;
+
+          // Pause audio player strictly before launching YouTube video
+          onSetPlayingRef.current?.(false);
+          try {
+            void Promise.resolve(audioEngineRef.current?.pause?.()).catch(() => {});
+          } catch {
+            // ignore
+          }
+
+          const nextSeq = ++videoModeSeqRef.current;
+          setVideoSessionId(nextSeq);
+          setVideoStartSec(startVideoAt);
+          setVideoAutoPlay(true);
+          setVideoIsPlaying(true);
+          setMediaMode('video');
+        } else {
+          exitVideoMode();
+        }
+      },
+      [dismissVideoNotice, exitVideoMode, validTrackVideoId]
+    );
+
+    const handleVideoTimeUpdate = useCallback(
+      (videoTimeSec: number, videoDurationSec: number) => {
+        if (mediaModeRef.current !== 'video') return;
+        lastVideoTimeRef.current = videoTimeSec;
+        const track = queueRef.current[indexRef.current];
+        if (!track) return;
+        const trackDur =
+          typeof track.durationSeconds === 'number' && track.durationSeconds > 0
+            ? track.durationSeconds
+            : Math.max(0, videoDurationSec - videoOffsetRef.current);
+        const rawSongTime = Math.max(0, videoTimeSec - videoOffsetRef.current);
+        const clampedSongTime =
+          trackDur > 0 ? Math.min(trackDur, rawSongTime) : rawSongTime;
+        updatePlaybackProgress(
+          clampedSongTime,
+          trackDur > 0 ? trackDur : 240,
+          track.id
+        );
+      },
+      []
+    );
+
+    const handleVideoStateChange = useCallback(
+      (state: 'playing' | 'paused' | 'buffering' | 'ended') => {
+        if (mediaModeRef.current !== 'video') return;
+        if (state === 'playing') {
+          // Extra safeguard: ensure audio is always paused whenever video plays
+          onSetPlayingRef.current?.(false);
+          try {
+            void Promise.resolve(audioEngineRef.current?.pause?.()).catch(() => {});
+          } catch {
+            // ignore
+          }
+          setVideoIsPlaying(true);
+          void Promise.resolve(
+            mediaSessionService.setPlaybackState({ playbackState: 'playing' })
+          ).catch(() => {});
+        } else if (state === 'paused') {
+          setVideoIsPlaying(false);
+          void Promise.resolve(
+            mediaSessionService.setPlaybackState({ playbackState: 'paused' })
+          ).catch(() => {});
+        } else if (state === 'ended') {
+          setVideoIsPlaying(false);
+          if (repeatMode === 'one') {
+            const restartVideoAt = Math.max(0, videoOffsetRef.current);
+            lastVideoTimeRef.current = restartVideoAt;
+            videoHandleRef.current?.seekTo?.(restartVideoAt);
+            videoHandleRef.current?.play?.();
+            setVideoIsPlaying(true);
+          } else {
+            exitVideoMode({ resumeAudio: true });
+            onNextTrackRef.current();
+          }
+        }
+      },
+      [exitVideoMode, repeatMode]
+    );
+
+    const handleVideoError = useCallback(
+      (reason: string, kind: 'error' | 'timeout' = 'error') => {
+        if (mediaModeRef.current !== 'video') return;
+        if (import.meta.env.DEV) {
+          console.warn('[KafalVideo] YouTube Video mode failed:', reason);
+        }
+        exitVideoMode({
+          resumeAudio: resumeAudioOnFallbackRef.current || videoIsPlayingRef.current,
+          fallbackMessage:
+            kind === 'timeout'
+              ? "Video didn't start — back to audio"
+              : 'Video unavailable — back to audio',
+          allowRetry: Boolean(validTrackVideoId),
+        });
+      },
+      [exitVideoMode, validTrackVideoId]
+    );
 
     const dynamicTheme = useDynamicTrackTheme(displayTrack, isDark);
     const accentColor = 'var(--accent)';
@@ -1275,6 +1595,27 @@ export const HeroThreeStatePlayer: React.FC<HeroThreeStatePlayerProps> = memo(
     }, []);
 
     const togglePlay = useCallback(() => {
+      if (mediaModeRef.current === 'video') {
+        const nextPlaying = !videoIsPlayingRef.current;
+        videoIsPlayingRef.current = nextPlaying;
+        setVideoIsPlaying(nextPlaying);
+        if (nextPlaying) {
+          videoHandleRef.current?.play?.();
+        } else {
+          videoHandleRef.current?.pause?.();
+        }
+        try {
+          void Promise.resolve(
+            mediaSessionService.setPlaybackState({
+              playbackState: nextPlaying ? 'playing' : 'paused',
+            })
+          ).catch(() => {});
+        } catch {
+          // ignore
+        }
+        return;
+      }
+
       const engine = audioEngineRef.current;
       const seq = ++requestSeqRef.current;
       const nextPlaying = !isPlayingRef.current;
@@ -1398,7 +1739,27 @@ export const HeroThreeStatePlayer: React.FC<HeroThreeStatePlayerProps> = memo(
 
     const safeNextTrack = useCallback(() => handleStepTrack(1, TRACK_LOAD_DEBOUNCE_MS), [handleStepTrack]);
     const safePrevTrack = useCallback(() => handleStepTrack(-1, TRACK_LOAD_DEBOUNCE_MS), [handleStepTrack]);
-    const safeSeek = useCallback((t: number) => safeCall('seek', () => onSeekRef.current(t)), [safeCall]);
+    const safeSeek = useCallback(
+      (t: number) => {
+        if (mediaModeRef.current === 'video') {
+          const track = queueRef.current[indexRef.current];
+          const dur =
+            track && typeof track.durationSeconds === 'number' && track.durationSeconds > 0
+              ? track.durationSeconds
+              : getPlaybackProgressSnapshot().duration || 240;
+          const clampedSongTime = Math.max(0, Math.min(dur, t));
+          const targetVideoTime = Math.max(0, clampedSongTime + videoOffsetRef.current);
+          lastVideoTimeRef.current = targetVideoTime;
+          videoHandleRef.current?.seekTo?.(targetVideoTime);
+          if (track) {
+            updatePlaybackProgress(clampedSongTime, dur, track.id);
+          }
+          return;
+        }
+        safeCall('seek', () => onSeekRef.current(t));
+      },
+      [safeCall]
+    );
     const safeSelectQueueIndexImmediate = useCallback(
       (idx: number) => scheduleTrackSelection(idx, 0),
       [scheduleTrackSelection]
@@ -1583,7 +1944,13 @@ export const HeroThreeStatePlayer: React.FC<HeroThreeStatePlayerProps> = memo(
 
     const handleExpandedTouchStart = useCallback((e: React.TouchEvent<HTMLElement>) => {
       const target = e.target as HTMLElement | null;
-      if (target?.closest('button, input, select, [role="slider"]')) return;
+      if (
+        target?.closest(
+          'button, input, select, iframe, [role="slider"], [data-testid="now-playing-youtube-video"]'
+        )
+      ) {
+        return;
+      }
       const touch = e.touches[0];
       if (!touch) return;
       const scroller = scrollContainerRef.current;
@@ -1804,11 +2171,12 @@ export const HeroThreeStatePlayer: React.FC<HeroThreeStatePlayerProps> = memo(
                   style={{ backgroundColor: accentColor, color: accentOnSolid }}
                   className="w-9 h-9 rounded-full flex items-center justify-center shrink-0 cursor-pointer active:scale-92 transition-transform"
                 >
-                  {effectiveIsPlaying ? (
-                    <Pause className="w-4 h-4 fill-current" />
-                  ) : (
-                    <Play className="w-4 h-4 fill-current ml-0.5" />
-                  )}
+                  <PlayPauseOrSpinner
+                    trackId={displayTrack?.id || ''}
+                    isPlaying={effectiveIsPlaying}
+                    isVideoMode={mediaMode === 'video'}
+                    className="w-4 h-4"
+                  />
                 </button>
               </div>
             </motion.div>
@@ -1951,11 +2319,12 @@ export const HeroThreeStatePlayer: React.FC<HeroThreeStatePlayerProps> = memo(
                           style={{ backgroundColor: accentColor, color: accentOnSolid }}
                           className="w-16 h-11 rounded-full flex items-center justify-center cursor-pointer active:scale-94"
                         >
-                          {effectiveIsPlaying ? (
-                            <Pause className="w-5 h-5 fill-current" />
-                          ) : (
-                            <Play className="w-5 h-5 fill-current ml-0.5" />
-                          )}
+                          <PlayPauseOrSpinner
+                            trackId={displayTrack?.id || ''}
+                            isPlaying={effectiveIsPlaying}
+                            isVideoMode={mediaMode === 'video'}
+                            className="w-5 h-5"
+                          />
                         </button>
                         <button
                           type="button"
@@ -2043,6 +2412,24 @@ export const HeroThreeStatePlayer: React.FC<HeroThreeStatePlayerProps> = memo(
                           queueLength={safeQueue.length}
                           isDark={isDark}
                           accentGlowRgb={accentGlowRgb}
+                          hasVideo={Boolean(validTrackVideoId)}
+                          mediaMode={mediaMode}
+                          onChangeMediaMode={handleChangeMediaMode}
+                          videoSlot={
+                            validTrackVideoId && mediaMode === 'video' ? (
+                              <NowPlayingVideoEmbed
+                                ref={videoHandleRef}
+                                videoId={validTrackVideoId}
+                                sessionId={videoSessionId}
+                                startSeconds={videoStartSec}
+                                autoPlay={videoAutoPlay}
+                                isVisible={playerState === 'expanded'}
+                                onTimeUpdate={handleVideoTimeUpdate}
+                                onStateChange={handleVideoStateChange}
+                                onError={handleVideoError}
+                              />
+                            ) : null
+                          }
                           onCollapse={() => goToState('collapsed')}
                           onOpenOptions={() => setIsOptionsOpen(true)}
                           onPrevTrack={safePrevTrack}
@@ -2050,6 +2437,41 @@ export const HeroThreeStatePlayer: React.FC<HeroThreeStatePlayerProps> = memo(
                           onSeekBy={handleSeekBy}
                           onTogglePlay={togglePlay}
                         />
+
+                        {videoNotice && (
+                          <div className="w-full max-w-xl mx-auto px-3 sm:px-4 shrink-0">
+                            <div
+                              role="status"
+                              aria-live="polite"
+                              data-testid="hero-video-fallback-notice"
+                              className="px-3 py-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] flex items-center justify-between gap-2"
+                            >
+                              <p className="text-[11.5px] font-semibold text-[var(--text-primary)] truncate min-w-0">
+                                {videoNotice}
+                              </p>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                {videoRetryAvailable && validTrackVideoId && (
+                                  <button
+                                    type="button"
+                                    data-testid="hero-video-retry-btn"
+                                    onClick={() => handleChangeMediaMode('video')}
+                                    className="min-h-[26px] px-2.5 rounded-lg bg-[var(--accent)] text-white text-[11px] font-bold cursor-pointer active:scale-95 whitespace-nowrap"
+                                  >
+                                    Retry
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={dismissVideoNotice}
+                                  aria-label="Dismiss video notice"
+                                  className="w-6 h-6 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        )}
 
                         <div className="w-full max-w-xl mx-auto px-3 sm:px-4 flex flex-col gap-2.5 shrink-0">
                           {/* Control Card */}
@@ -2129,11 +2551,12 @@ export const HeroThreeStatePlayer: React.FC<HeroThreeStatePlayerProps> = memo(
                                 style={{ backgroundColor: accentColor, color: accentOnSolid }}
                                 className="h-12 min-w-[74px] px-6 rounded-full flex items-center justify-center active:scale-94 transition-transform cursor-pointer shrink-0"
                               >
-                                {effectiveIsPlaying ? (
-                                  <Pause className="w-5 h-5 fill-current" />
-                                ) : (
-                                  <Play className="w-5 h-5 fill-current ml-0.5" />
-                                )}
+                                <PlayPauseOrSpinner
+                                  trackId={displayTrack?.id || ''}
+                                  isPlaying={effectiveIsPlaying}
+                                  isVideoMode={mediaMode === 'video'}
+                                  className="w-5 h-5"
+                                />
                               </button>
 
                               <button

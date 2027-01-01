@@ -19,6 +19,10 @@ interface FullBleedHeroArtworkProps {
   queueLength: number;
   isDark: boolean;
   accentGlowRgb: string;
+  hasVideo?: boolean;
+  mediaMode?: 'audio' | 'video';
+  onChangeMediaMode?: (mode: 'audio' | 'video') => void;
+  videoSlot?: React.ReactNode;
   onCollapse: () => void;
   onOpenOptions: () => void;
   onPrevTrack: () => void;
@@ -40,6 +44,10 @@ export const FullBleedHeroArtwork: React.FC<FullBleedHeroArtworkProps> = memo(
     queueLength,
     isDark,
     accentGlowRgb,
+    hasVideo = false,
+    mediaMode = 'audio',
+    onChangeMediaMode,
+    videoSlot,
     onCollapse,
     onOpenOptions,
     onPrevTrack,
@@ -356,8 +364,57 @@ export const FullBleedHeroArtwork: React.FC<FullBleedHeroArtworkProps> = memo(
           </button>
         </header>
 
-        {/* Crisp HUGE Full Square Artwork Container Filling Available Space */}
-        <div className="relative flex-1 min-h-0 w-full flex items-center justify-center">
+        {/* Optional Audio / Video Switch — shown strictly when track.youtubeVideoId exists, outside the video frame */}
+        {hasVideo && onChangeMediaMode && (
+          <div className="flex justify-center shrink-0">
+            <div
+              role="tablist"
+              aria-label="Playback media mode"
+              data-art-action="true"
+              className="inline-flex items-center p-1 rounded-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-sm"
+            >
+              <button
+                type="button"
+                role="tab"
+                data-art-action="true"
+                data-testid="hero-mode-audio-btn"
+                aria-selected={mediaMode === 'audio'}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (mediaMode !== 'audio') onChangeMediaMode('audio');
+                }}
+                className={`min-h-[28px] px-3.5 rounded-full text-[11.5px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                  mediaMode === 'audio'
+                    ? 'bg-[var(--accent)] text-white shadow-sm'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                Audio
+              </button>
+              <button
+                type="button"
+                role="tab"
+                data-art-action="true"
+                data-testid="hero-mode-video-btn"
+                aria-selected={mediaMode === 'video'}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (mediaMode !== 'video') onChangeMediaMode('video');
+                }}
+                className={`min-h-[28px] px-3.5 rounded-full text-[11.5px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                  mediaMode === 'video'
+                    ? 'bg-[var(--accent)] text-white shadow-sm'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                Video
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Crisp HUGE Full Square Artwork / Video Container Filling Available Space */}
+        <div className="relative flex-1 min-h-[200px] w-full flex items-center justify-center">
           {/* Soft radial song-color aura merging artwork into canvas */}
           <div
             aria-hidden="true"
@@ -367,6 +424,15 @@ export const FullBleedHeroArtwork: React.FC<FullBleedHeroArtworkProps> = memo(
             className="pointer-events-none absolute -inset-4 rounded-full"
           />
 
+          {mediaMode === 'video' && videoSlot ? (
+            <div
+              data-testid="hero-video-stage"
+              style={{ transform: 'translateZ(0)' }}
+              className="relative w-full max-w-[min(520px,58dvh)] max-h-full aspect-square min-w-[200px] min-h-[200px] rounded-[22px] overflow-hidden border border-[var(--border-hairline)] bg-black shadow-[0_20px_54px_rgba(0,0,0,0.32)]"
+            >
+              {videoSlot}
+            </div>
+          ) : (
           <div
             data-testid="hero-fullbleed-artwork"
             onPointerDown={handlePointerDown}
@@ -478,6 +544,7 @@ export const FullBleedHeroArtwork: React.FC<FullBleedHeroArtworkProps> = memo(
               </div>
             )}
           </div>
+          )}
         </div>
       </div>
     );

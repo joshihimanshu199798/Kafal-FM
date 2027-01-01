@@ -79,10 +79,13 @@ export interface YTPlayerInstance {
   cueVideoById?: (videoId: string, startSeconds?: number) => void;
   playVideo?: () => void;
   pauseVideo?: () => void;
+  stopVideo?: () => void;
   seekTo?: (seconds: number, allowSeekAhead?: boolean) => void;
   getCurrentTime?: () => number;
   getDuration?: () => number;
   getPlayerState?: () => number;
+  getVideoData?: () => { video_id?: string; title?: string; author?: string };
+  getVideoUrl?: () => string;
   setVolume?: (volume: number) => void;
   mute?: () => void;
   unMute?: () => void;

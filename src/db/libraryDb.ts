@@ -152,8 +152,14 @@ export function toLibraryTrack(track: Track): LibraryTrack {
   const cleanTitle = stripMetadataNoise(parsed.cleanTitle || track.title) || track.title;
   const cleanArtist =
     stripMetadataNoise(parsed.primaryArtist || track.artist) || track.artist;
-  const albumHint = track.albumTitle || track.albumId || `${cleanArtist} Essentials`;
-  const language = (track.languageLabel || track.language || track.region || 'all')
+  const explicitAlbumId = (track.albumId || '').trim();
+  const explicitAlbumTitle = (track.albumTitle || track.album || '').trim();
+  const resolvedAlbumId = explicitAlbumId
+    ? explicitAlbumId
+    : explicitAlbumTitle
+      ? normalizeAlbumKey(explicitAlbumTitle, cleanArtist)
+      : '';
+  const language = (track.languageLabel || track.language || track.region || '')
     .toString()
     .trim();
   const trackKey = getCanonicalTrackKey(track);
@@ -161,7 +167,7 @@ export function toLibraryTrack(track: Track): LibraryTrack {
     trackKey,
     title: cleanTitle,
     artist: cleanArtist,
-    albumId: normalizeAlbumKey(albumHint, cleanArtist),
+    albumId: resolvedAlbumId,
     language,
     releaseDate:
       track.releaseDate ||
@@ -431,12 +437,16 @@ export function autoGroupTracksIntoAlbums(tracks: Track[]): LibraryAlbum[] {
   for (const t of tracks) {
     const parsed = parseTrackEntities(t);
     const cleanArtist =
-      stripMetadataNoise(parsed.primaryArtist || t.artist) || t.artist;
-    const rawTitle =
-      t.albumTitle || (t.region ? `${cleanArtist} · ${t.region}` : `${cleanArtist} Collection`);
-    const cleanTitle = stripMetadataNoise(rawTitle) || rawTitle;
-    const albumId = normalizeAlbumKey(rawTitle, cleanArtist);
-    const lang = (t.languageLabel || t.language || t.region || 'all').toString();
+      stripMetadataNoise(parsed.primaryArtist || t.artist) || (t.artist || '').trim();
+    const explicitAlbumId = (t.albumId || '').trim();
+    const rawTitle = (t.albumTitle || t.album || '').trim();
+    // Never invent an album for tracks missing both albumId and album name
+    if (!explicitAlbumId && !rawTitle) continue;
+    const cleanTitle = rawTitle ? stripMetadataNoise(rawTitle) || rawTitle : '';
+    const albumId = explicitAlbumId
+      ? `id_${explicitAlbumId.toLowerCase()}`
+      : normalizeAlbumKey(rawTitle, cleanArtist);
+    const lang = (t.languageLabel || t.language || t.region || '').toString().trim();
     const key = getCanonicalTrackKey(t);
 
     const existing = groups.get(albumId);

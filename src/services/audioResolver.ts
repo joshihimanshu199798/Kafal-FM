@@ -97,6 +97,30 @@ const TIER1_BUDGET_MS = 4500;
 const TIER2_TIMEOUT_MS = 3800;
 const AUDIUS_APP_NAME = 'KafalFM';
 
+export function getStreamLinkMaxAgeMs(source?: ResolvedStreamSource): number {
+  if (source === 'offline' || source === 'direct' || source === 'archive') {
+    return Number.POSITIVE_INFINITY;
+  }
+  if (source === 'audius') return AUDIUS_CACHE_TTL_MS;
+  return JIOSAAVN_CACHE_TTL_MS;
+}
+
+export function isResolvedStreamFresh(
+  entry: ResolvedAudioStreamResult | null | undefined,
+  safetyBufferMs = 60_000
+): boolean {
+  if (!entry || !entry.streamUrl) return false;
+  if (entry.streamUrl.startsWith('blob:') || entry.streamUrl.startsWith('data:')) {
+    return true;
+  }
+  if (entry.manualLock) return true;
+  const maxAge = getStreamLinkMaxAgeMs(entry.source);
+  if (!Number.isFinite(maxAge)) return true;
+  const ts = entry.timestamp || 0;
+  if (ts <= 0) return false;
+  return Date.now() - ts < Math.max(0, maxAge - safetyBufferMs);
+}
+
 // Strictly in-memory ephemeral URL cache — raw stream URLs are NEVER written to localStorage or IndexedDB
 const inMemoryStreamCache = new Map<string, CachedStreamEntry>();
 let legacyCachePurged = false;

@@ -1,9 +1,10 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   Heart,
   Pause,
   Play,
   Radio,
+  RotateCcw,
 } from 'lucide-react';
 import { Track } from '../data/tracks';
 import { CatalogAlbum } from '../utils/albumGroupingEngine';
@@ -13,9 +14,9 @@ import {
   PersonalizedAlbumShelf,
   PersonalizedSongItem,
   PersonalizedSongShelf,
-  buildSmartDiscoveryQueue,
 } from '../utils/personalizationEngine';
 import { TrackArtwork } from './TrackArtwork';
+import { TrackCardQuickMenu } from './TrackCardQuickMenu';
 
 interface PersonalizedDiscoveryHubProps {
   bundle: PersonalizationBundle;
@@ -24,9 +25,14 @@ interface PersonalizedDiscoveryHubProps {
   isPlaying: boolean;
   favorites: string[];
   savedAlbumIds: string[];
+  hiddenTrackIds?: Set<string> | string[];
   onPlayTrack: (track: Track, queue: Track[]) => void;
   onTogglePlayPause: () => void;
   onToggleFavorite: (trackId: string) => void;
+  onPlayNext?: (track: Track) => void;
+  onAddToQueue?: (track: Track) => void;
+  onNotInterested?: (track: Track) => void;
+  onRestoreHiddenTracks?: () => void;
   onSavePlaylist: (title: string, tracks: Track[]) => void;
   onRefreshDiscoverWeekly?: () => void;
   onOpenAlbum: (album: CatalogAlbum) => void;
@@ -36,26 +42,53 @@ interface PersonalizedDiscoveryHubProps {
 
 type ExploreShelfFilter = 'all' | 'for-you' | 'albums' | 'new';
 
+const FILTER_TABS: Array<{ id: ExploreShelfFilter; label: string }> = [
+  { id: 'all', label: 'All Picks' },
+  { id: 'for-you', label: 'For You' },
+  { id: 'albums', label: 'Albums' },
+  { id: 'new', label: 'New Releases' },
+];
+
 const SongCard = React.memo(function SongCard({
   item,
   shelfQueue,
   isCurrent,
   isPlaying,
   isLiked,
+  eagerLoad = false,
   onPlayTrack,
   onTogglePlayPause,
   onToggleFavorite,
+  onPlayNext,
+  onAddToQueue,
+  onNotInterested,
 }: {
   item: PersonalizedSongItem;
   shelfQueue: Track[];
   isCurrent: boolean;
   isPlaying: boolean;
   isLiked: boolean;
+  eagerLoad?: boolean;
   onPlayTrack: (track: Track, queue: Track[]) => void;
   onTogglePlayPause: () => void;
   onToggleFavorite: (trackId: string) => void;
+  onPlayNext?: (track: Track) => void;
+  onAddToQueue?: (track: Track) => void;
+  onNotInterested?: (track: Track) => void;
 }) {
   const { track, reason } = item;
+
+  const handlePlayNext = useCallback(() => {
+    onPlayNext?.(track);
+  }, [onPlayNext, track]);
+
+  const handleAddToQueue = useCallback(() => {
+    onAddToQueue?.(track);
+  }, [onAddToQueue, track]);
+
+  const handleNotInterested = useCallback(() => {
+    onNotInterested?.(track);
+  }, [onNotInterested, track]);
 
   return (
     <div className="w-[162px] sm:w-[178px] shrink-0 snap-start group">
@@ -85,8 +118,8 @@ const SongCard = React.memo(function SongCard({
           alt={track.title}
           artist={track.artist}
           variant="card"
-          loading="eager"
-          fetchPriority="high"
+          loading={eagerLoad ? 'eager' : 'lazy'}
+          fetchPriority={eagerLoad ? 'high' : 'auto'}
           isActive={isCurrent}
           isPlaying={isPlaying}
           showEqualizer={isCurrent}
@@ -114,7 +147,7 @@ const SongCard = React.memo(function SongCard({
         </button>
       </div>
 
-      <div className="pt-2 flex items-start justify-between gap-1.5">
+      <div className="pt-2 flex items-start justify-between gap-1">
         <div className="min-w-0 flex-1 space-y-0.5">
           <p
             className={`text-[13px] font-bold line-clamp-2 leading-snug break-words ${
@@ -130,18 +163,26 @@ const SongCard = React.memo(function SongCard({
             {reason}
           </p>
         </div>
-        <button
-          type="button"
-          aria-label={isLiked ? `Unlike ${track.title}` : `Like ${track.title}`}
-          onClick={() => onToggleFavorite(track.id)}
-          className={`min-w-[36px] min-h-[36px] -mr-1.5 -mt-1 flex items-center justify-center rounded-full shrink-0 cursor-pointer transition-colors ${
-            isLiked
-              ? 'text-[var(--accent-primary)]'
-              : 'kafal-text-muted hover:kafal-text-primary'
-          }`}
-        >
-          <Heart className={`w-3.5 h-3.5 ${isLiked ? 'fill-current' : ''}`} />
-        </button>
+        <div className="flex items-center shrink-0 -mr-1.5 -mt-0.5">
+          <button
+            type="button"
+            aria-label={isLiked ? `Unlike ${track.title}` : `Like ${track.title}`}
+            onClick={() => onToggleFavorite(track.id)}
+            className={`w-7 h-7 flex items-center justify-center rounded-full shrink-0 cursor-pointer transition-colors ${
+              isLiked
+                ? 'text-[var(--accent-primary)]'
+                : 'kafal-text-muted hover:kafal-text-primary'
+            }`}
+          >
+            <Heart className={`w-3.5 h-3.5 ${isLiked ? 'fill-current' : ''}`} />
+          </button>
+          <TrackCardQuickMenu
+            trackTitle={track.title}
+            onPlayNext={onPlayNext ? handlePlayNext : undefined}
+            onAddToQueue={onAddToQueue ? handleAddToQueue : undefined}
+            onNotInterested={onNotInterested ? handleNotInterested : undefined}
+          />
+        </div>
       </div>
     </div>
   );
@@ -191,8 +232,8 @@ const AlbumCard = React.memo(function AlbumCard({
           artist={album.artist}
           artworkKind="album"
           variant="card"
-          loading="eager"
-          fetchPriority="high"
+          loading="lazy"
+          fetchPriority="auto"
           className="w-full h-full"
         />
         <button
@@ -250,15 +291,7 @@ const AlbumCard = React.memo(function AlbumCard({
   );
 });
 
-const SongShelfRow: React.FC<{
-  shelf: PersonalizedSongShelf;
-  currentTrackId: string | null;
-  isPlaying: boolean;
-  favoriteSet: Set<string>;
-  onPlayTrack: (track: Track, queue: Track[]) => void;
-  onTogglePlayPause: () => void;
-  onToggleFavorite: (trackId: string) => void;
-}> = ({
+const SongShelfRow = React.memo(function SongShelfRow({
   shelf,
   currentTrackId,
   isPlaying,
@@ -266,7 +299,21 @@ const SongShelfRow: React.FC<{
   onPlayTrack,
   onTogglePlayPause,
   onToggleFavorite,
-}) => {
+  onPlayNext,
+  onAddToQueue,
+  onNotInterested,
+}: {
+  shelf: PersonalizedSongShelf;
+  currentTrackId: string | null;
+  isPlaying: boolean;
+  favoriteSet: Set<string>;
+  onPlayTrack: (track: Track, queue: Track[]) => void;
+  onTogglePlayPause: () => void;
+  onToggleFavorite: (trackId: string) => void;
+  onPlayNext?: (track: Track) => void;
+  onAddToQueue?: (track: Track) => void;
+  onNotInterested?: (track: Track) => void;
+}) {
   const shelfQueue = useMemo(() => shelf.items.map((i) => i.track), [shelf.items]);
 
   return (
@@ -303,23 +350,17 @@ const SongShelfRow: React.FC<{
             onPlayTrack={onPlayTrack}
             onTogglePlayPause={onTogglePlayPause}
             onToggleFavorite={onToggleFavorite}
+            onPlayNext={onPlayNext}
+            onAddToQueue={onAddToQueue}
+            onNotInterested={onNotInterested}
           />
         ))}
       </div>
     </section>
   );
-};
+});
 
-const AlbumShelfRow: React.FC<{
-  shelf: PersonalizedAlbumShelf;
-  currentTrackId: string | null;
-  isPlaying: boolean;
-  savedAlbumSet: Set<string>;
-  onOpenAlbum: (album: CatalogAlbum) => void;
-  onPlayAlbum: (album: CatalogAlbum) => void;
-  onTogglePlayPause: () => void;
-  onToggleSaveAlbum: (albumId: string) => void;
-}> = ({
+const AlbumShelfRow = React.memo(function AlbumShelfRow({
   shelf,
   currentTrackId,
   isPlaying,
@@ -328,36 +369,47 @@ const AlbumShelfRow: React.FC<{
   onPlayAlbum,
   onTogglePlayPause,
   onToggleSaveAlbum,
-}) => (
-  <section aria-label={shelf.title} className="space-y-3">
-    <div className="min-w-0">
-      <h3 className="font-display font-extrabold text-[17px] sm:text-lg kafal-text-primary tracking-tight truncate">
-        {shelf.title}
-      </h3>
-      <p className="text-xs kafal-text-secondary truncate mt-0.5">
-        {shelf.subtitle}
-      </p>
-    </div>
+}: {
+  shelf: PersonalizedAlbumShelf;
+  currentTrackId: string | null;
+  isPlaying: boolean;
+  savedAlbumSet: Set<string>;
+  onOpenAlbum: (album: CatalogAlbum) => void;
+  onPlayAlbum: (album: CatalogAlbum) => void;
+  onTogglePlayPause: () => void;
+  onToggleSaveAlbum: (albumId: string) => void;
+}) {
+  return (
+    <section aria-label={shelf.title} className="space-y-3">
+      <div className="min-w-0">
+        <h3 className="font-display font-extrabold text-[17px] sm:text-lg kafal-text-primary tracking-tight truncate">
+          {shelf.title}
+        </h3>
+        <p className="text-xs kafal-text-secondary truncate mt-0.5">
+          {shelf.subtitle}
+        </p>
+      </div>
 
-    <div className="flex gap-3.5 overflow-x-auto no-scrollbar snap-x snap-mandatory pb-1 -mx-1 px-1">
-      {shelf.items.map((item) => (
-        <AlbumCard
-          key={`${shelf.id}-${item.album.id}`}
-          item={item}
-          isSaved={savedAlbumSet.has(item.album.id)}
-          isAlbumActive={Boolean(
-            currentTrackId && item.album.tracks.some((t) => t.id === currentTrackId)
-          )}
-          isPlaying={isPlaying}
-          onOpenAlbum={onOpenAlbum}
-          onPlayAlbum={onPlayAlbum}
-          onTogglePlayPause={onTogglePlayPause}
-          onToggleSaveAlbum={onToggleSaveAlbum}
-        />
-      ))}
-    </div>
-  </section>
-);
+      <div className="flex gap-3.5 overflow-x-auto no-scrollbar snap-x snap-mandatory pb-1 -mx-1 px-1">
+        {shelf.items.map((item) => (
+          <AlbumCard
+            key={`${shelf.id}-${item.album.id}`}
+            item={item}
+            isSaved={savedAlbumSet.has(item.album.id)}
+            isAlbumActive={Boolean(
+              currentTrackId && item.album.tracks.some((t) => t.id === currentTrackId)
+            )}
+            isPlaying={isPlaying}
+            onOpenAlbum={onOpenAlbum}
+            onPlayAlbum={onPlayAlbum}
+            onTogglePlayPause={onTogglePlayPause}
+            onToggleSaveAlbum={onToggleSaveAlbum}
+          />
+        ))}
+      </div>
+    </section>
+  );
+});
 
 export const PersonalizedDiscoveryHub: React.FC<PersonalizedDiscoveryHubProps> = React.memo(({
   bundle,
@@ -366,9 +418,14 @@ export const PersonalizedDiscoveryHub: React.FC<PersonalizedDiscoveryHubProps> =
   isPlaying,
   favorites,
   savedAlbumIds,
+  hiddenTrackIds,
   onPlayTrack,
   onTogglePlayPause,
   onToggleFavorite,
+  onPlayNext,
+  onAddToQueue,
+  onNotInterested,
+  onRestoreHiddenTracks,
   onOpenAlbum,
   onPlayAlbum,
   onToggleSaveAlbum,
@@ -376,22 +433,42 @@ export const PersonalizedDiscoveryHub: React.FC<PersonalizedDiscoveryHubProps> =
   const [filter, setFilter] = useState<ExploreShelfFilter>('all');
   const favoriteSet = useMemo(() => new Set(favorites), [favorites]);
   const savedAlbumSet = useMemo(() => new Set(savedAlbumIds), [savedAlbumIds]);
+  const hiddenTrackSet = useMemo(() => {
+    if (!hiddenTrackIds) return null;
+    if (hiddenTrackIds instanceof Set) {
+      return hiddenTrackIds.size > 0 ? hiddenTrackIds : null;
+    }
+    return hiddenTrackIds.length > 0 ? new Set(hiddenTrackIds) : null;
+  }, [hiddenTrackIds]);
+  const hiddenCount = hiddenTrackSet ? hiddenTrackSet.size : 0;
+
+  const visibleReleaseRadarItems = useMemo(() => {
+    if (!hiddenTrackSet) return bundle.releaseRadar.items;
+    return bundle.releaseRadar.items.filter((i) => !hiddenTrackSet.has(i.track.id));
+  }, [bundle.releaseRadar.items, hiddenTrackSet]);
 
   const rrTracks = useMemo(
-    () => bundle.releaseRadar.items.map((i) => i.track),
-    [bundle.releaseRadar.items]
+    () => visibleReleaseRadarItems.map((i) => i.track),
+    [visibleReleaseRadarItems]
   );
 
   const visibleSongShelves = useMemo(() => {
+    if (filter === 'albums') return [];
     const rest = bundle.songShelves.filter(
       (s) => s.id !== 'discover-weekly' && s.id !== 'release-radar'
     );
-    if (filter === 'albums') return [];
-    if (filter === 'new') {
-      return rest.filter((s) => s.id === 'new-releases-language');
-    }
-    return rest;
-  }, [bundle.songShelves, filter]);
+    const scoped =
+      filter === 'new'
+        ? rest.filter((s) => s.id === 'new-releases-language')
+        : rest;
+    if (!hiddenTrackSet) return scoped;
+    return scoped
+      .map((shelf) => {
+        const items = shelf.items.filter((i) => !hiddenTrackSet.has(i.track.id));
+        return items.length === shelf.items.length ? shelf : { ...shelf, items };
+      })
+      .filter((shelf) => shelf.items.length > 0);
+  }, [bundle.songShelves, filter, hiddenTrackSet]);
 
   const visibleAlbumShelves = useMemo(() => {
     if (filter === 'for-you') return [];
@@ -430,32 +507,54 @@ export const PersonalizedDiscoveryHub: React.FC<PersonalizedDiscoveryHubProps> =
   return (
     <div className="space-y-7">
       {/* Lightweight Category Filter */}
-      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
-        {(
-          [
-            { id: 'all', label: 'All Picks' },
-            { id: 'for-you', label: 'For You' },
-            { id: 'albums', label: 'Albums' },
-            { id: 'new', label: 'New Releases' },
-          ] as Array<{ id: ExploreShelfFilter; label: string }>
-        ).map((tab) => {
-          const active = filter === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setFilter(tab.id)}
-              className={`min-h-[38px] px-4 rounded-full text-xs font-bold whitespace-nowrap cursor-pointer transition-colors ${
-                active
-                  ? 'bg-[var(--accent-primary)] text-white'
-                  : 'bg-[var(--bg-elevated)] kafal-text-secondary border border-[var(--border-hairline)] hover:kafal-text-primary'
-              }`}
-            >
-              {tab.label}
-            </button>
-          );
-        })}
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5 min-w-0">
+          {FILTER_TABS.map((tab) => {
+            const active = filter === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setFilter(tab.id)}
+                className={`min-h-[38px] px-4 rounded-full text-xs font-bold whitespace-nowrap cursor-pointer transition-colors ${
+                  active
+                    ? 'bg-[var(--accent-primary)] text-white'
+                    : 'bg-[var(--bg-elevated)] kafal-text-secondary border border-[var(--border-hairline)] hover:kafal-text-primary'
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+        {hiddenCount > 0 && onRestoreHiddenTracks && (
+          <button
+            type="button"
+            onClick={onRestoreHiddenTracks}
+            className="min-h-[34px] px-2.5 rounded-full text-[11px] font-semibold kafal-text-secondary hover:kafal-text-primary border border-[var(--border-hairline)] hover:border-[var(--accent-primary)] flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+            title="Restore songs you marked as Not Interested"
+          >
+            <RotateCcw className="w-3 h-3" />
+            <span>Restore ({hiddenCount})</span>
+          </button>
+        )}
       </div>
+
+      {!hasAnyContent && hiddenCount > 0 && onRestoreHiddenTracks && (
+        <div className="kafal-card rounded-2xl p-6 text-center space-y-3">
+          <p className="text-sm font-semibold kafal-text-primary">
+            All picks in this view are hidden.
+          </p>
+          <button
+            type="button"
+            onClick={onRestoreHiddenTracks}
+            className="min-h-[38px] px-4 rounded-xl bg-[var(--accent-primary)] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer kafal-press"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>Restore hidden songs ({hiddenCount})</span>
+          </button>
+        </div>
+      )}
 
       {/* Release Radar Shelf */}
       {(filter === 'all' || filter === 'new') && rrTracks.length > 0 && (
@@ -484,7 +583,7 @@ export const PersonalizedDiscoveryHub: React.FC<PersonalizedDiscoveryHubProps> =
             </button>
           </div>
           <div className="flex gap-3.5 overflow-x-auto no-scrollbar snap-x snap-mandatory pb-1 -mx-1 px-1">
-            {bundle.releaseRadar.items.map((item) => (
+            {visibleReleaseRadarItems.map((item, idx) => (
               <SongCard
                 key={`rr-${item.track.id}`}
                 item={item}
@@ -492,9 +591,13 @@ export const PersonalizedDiscoveryHub: React.FC<PersonalizedDiscoveryHubProps> =
                 isCurrent={currentTrackId === item.track.id}
                 isPlaying={isPlaying}
                 isLiked={favoriteSet.has(item.track.id)}
+                eagerLoad={idx < 2}
                 onPlayTrack={onPlayTrack}
                 onTogglePlayPause={onTogglePlayPause}
                 onToggleFavorite={onToggleFavorite}
+                onPlayNext={onPlayNext}
+                onAddToQueue={onAddToQueue}
+                onNotInterested={onNotInterested}
               />
             ))}
           </div>
@@ -512,6 +615,9 @@ export const PersonalizedDiscoveryHub: React.FC<PersonalizedDiscoveryHubProps> =
           onPlayTrack={onPlayTrack}
           onTogglePlayPause={onTogglePlayPause}
           onToggleFavorite={onToggleFavorite}
+          onPlayNext={onPlayNext}
+          onAddToQueue={onAddToQueue}
+          onNotInterested={onNotInterested}
         />
       ))}
 

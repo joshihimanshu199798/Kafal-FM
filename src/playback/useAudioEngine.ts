@@ -4,7 +4,10 @@ import {
   audioEngine,
   type AudioEngineSnapshot,
   type PlaybackLogEntry,
+  type SleepTimerPreset,
+  type TrackTransitionFadeSec,
 } from './audioEngine';
+import type { DeviceAudioProfilePatch } from '../utils/deviceAudioProfiles';
 
 export interface UseAudioEngineResult extends AudioEngineSnapshot {
   loadTrack: (
@@ -23,6 +26,17 @@ export interface UseAudioEngineResult extends AudioEngineSnapshot {
   setVolume: (volume: number) => void;
   setPlaybackRate: (rate: number) => void;
   setSmartBufferingEnabled: (enabled: boolean) => void;
+  setPauseOnOutputDisconnect: (enabled: boolean) => void;
+  setAutoResumeOnReconnect: (enabled: boolean) => void;
+  setTrackTransitionFadeSec: (seconds: TrackTransitionFadeSec) => void;
+  setSleepTimer: (preset: SleepTimerPreset) => void;
+  clearSleepTimer: () => void;
+  updateActiveDeviceProfile: (patch: DeviceAudioProfilePatch) => void;
+  resetActiveDeviceProfile: () => void;
+  simulateBluetoothDisconnect: () => void;
+  simulateBufferStall: (durationMs?: number) => void;
+  resetSimulationState: () => Promise<void>;
+  clearDiagnosticsLogOnly: () => void;
   recordEvent: (
     stage: string,
     detail: string,
@@ -72,6 +86,47 @@ export function useAudioEngine(): UseAudioEngineResult {
   );
   const setSmartBufferingEnabled = useCallback(
     (enabled: boolean) => audioEngine.setSmartBufferingEnabled(enabled),
+    []
+  );
+  const setPauseOnOutputDisconnect = useCallback(
+    (enabled: boolean) => audioEngine.setPauseOnOutputDisconnect(enabled),
+    []
+  );
+  const setAutoResumeOnReconnect = useCallback(
+    (enabled: boolean) => audioEngine.setAutoResumeOnReconnect(enabled),
+    []
+  );
+  const setTrackTransitionFadeSec = useCallback(
+    (seconds: TrackTransitionFadeSec) => audioEngine.setTrackTransitionFadeSec(seconds),
+    []
+  );
+  const setSleepTimer = useCallback(
+    (preset: SleepTimerPreset) => audioEngine.setSleepTimer(preset),
+    []
+  );
+  const clearSleepTimer = useCallback(() => audioEngine.clearSleepTimer(), []);
+  const updateActiveDeviceProfile = useCallback(
+    (patch: DeviceAudioProfilePatch) => audioEngine.updateActiveDeviceProfile(patch),
+    []
+  );
+  const resetActiveDeviceProfile = useCallback(
+    () => audioEngine.resetActiveDeviceProfile(),
+    []
+  );
+  const simulateBluetoothDisconnect = useCallback(
+    () => audioEngine.simulateBluetoothDisconnect(),
+    []
+  );
+  const simulateBufferStall = useCallback(
+    (durationMs?: number) => audioEngine.simulateBufferStall(durationMs),
+    []
+  );
+  const resetSimulationState = useCallback(
+    () => audioEngine.resetSimulationState(),
+    []
+  );
+  const clearDiagnosticsLogOnly = useCallback(
+    () => audioEngine.clearDiagnosticsLogOnly(),
     []
   );
   const recordEvent = useCallback(
@@ -130,6 +185,17 @@ export function useAudioEngine(): UseAudioEngineResult {
     setVolume,
     setPlaybackRate,
     setSmartBufferingEnabled,
+    setPauseOnOutputDisconnect,
+    setAutoResumeOnReconnect,
+    setTrackTransitionFadeSec,
+    setSleepTimer,
+    clearSleepTimer,
+    updateActiveDeviceProfile,
+    resetActiveDeviceProfile,
+    simulateBluetoothDisconnect,
+    simulateBufferStall,
+    resetSimulationState,
+    clearDiagnosticsLogOnly,
     recordEvent,
     getPlaybackLog,
     clearPlaybackLog,

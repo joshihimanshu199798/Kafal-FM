@@ -138,7 +138,7 @@ function normalizeAlbumBaseTitle(raw: string): string {
 
 function getPrimaryArtistDisplay(track: Track): string {
   const parsed = parseTrackEntities(track);
-  return (parsed.primaryArtist || track.artist || 'Independent Artist').trim();
+  return (parsed.primaryArtist || track.artist || '').trim();
 }
 
 function matchesSelectedLanguageId(
@@ -277,27 +277,24 @@ export function hydrateCustomAlbums(
         });
       }
     });
-    if (resolvedTracks.length === 0) continue;
     const lead = resolvedTracks[0];
     const totalDurationSeconds = resolvedTracks.reduce(
-      (sum, t) => sum + (t.durationSeconds || 210),
+      (sum, t) => sum + (t.durationSeconds || 0),
       0
     );
     hydrated.push({
       id: rec.id,
       title: rec.title,
-      artist: rec.artist || 'Custom Collection',
-      language: rec.language || getTrackLanguageLabel(lead) || 'Custom',
-      languageId: rec.languageId || getTrackLanguageId(lead) || 'custom',
+      artist: rec.artist || '',
+      language: rec.language || (lead ? getTrackLanguageLabel(lead) : '') || '',
+      languageId: rec.languageId || (lead ? getTrackLanguageId(lead) : '') || 'custom',
       albumType: rec.albumType || (resolvedTracks.length >= 4 ? 'Album' : 'EP'),
-      releaseYear: rec.releaseYear || new Date().getFullYear(),
-      coverUrl: sanitizeImageUrl(rec.coverUrl) || lead.thumbnailUrl,
-      coverYoutubeId: rec.coverYoutubeId || lead.youtubeId,
+      releaseYear: rec.releaseYear || 0,
+      coverUrl: sanitizeImageUrl(rec.coverUrl) || lead?.thumbnailUrl,
+      coverYoutubeId: rec.coverYoutubeId || lead?.youtubeId,
       tracks: resolvedTracks,
       totalDurationSeconds,
       isCustomAlbum: true,
-      description: 'Created in your Kafal FM Vault',
-      label: 'Personal Vault Edition',
     });
   }
   return hydrated;
@@ -708,26 +705,36 @@ export function buildGroupedAlbumsFromTracks(params: {
   >();
 
   for (const track of strictTracks) {
-    const rawAlbumName = (track.album || track.albumTitle || track.title).trim();
-    const baseAlbumTitle = normalizeAlbumBaseTitle(rawAlbumName) || normalizeMatchText(rawAlbumName);
+    const explicitAlbumId = (track.albumId || '').trim();
+    const rawAlbumName = (track.album || track.albumTitle || '').trim();
+    // Skip tracks that have neither an albumId nor an album name — don't invent albums
+    if (!explicitAlbumId && !rawAlbumName) {
+      continue;
+    }
+    const baseAlbumTitle = rawAlbumName
+      ? normalizeAlbumBaseTitle(rawAlbumName) || normalizeMatchText(rawAlbumName)
+      : '';
     const artistName = getPrimaryArtistDisplay(track);
     const artistNorm = normalizeMatchText(artistName);
     const trackTitleNorm = normalizeMatchText(track.title);
 
     // Skip if album matches a canonical full album (including "Title - Single" variants)
-    if (baseAlbumTitle && canonicalKeySet.has(`${baseAlbumTitle}::${artistNorm}`)) {
+    if (baseAlbumTitle && artistNorm && canonicalKeySet.has(`${baseAlbumTitle}::${artistNorm}`)) {
       continue;
     }
     // Skip if this exact song already belongs to a canonical full album (prevents "Russian Bandana - Single" + "Russian Bandana")
     if (
-      (trackTitleNorm && canonicalTrackKeySet.has(`${trackTitleNorm}::${artistNorm}`)) ||
+      (trackTitleNorm && artistNorm && canonicalTrackKeySet.has(`${trackTitleNorm}::${artistNorm}`)) ||
       (track.id && canonicalTrackKeySet.has(`id:${track.id.toLowerCase()}`)) ||
       (track.youtubeId && canonicalTrackKeySet.has(`yt:${track.youtubeId.trim().toLowerCase()}`))
     ) {
       continue;
     }
 
-    const key = `${baseAlbumTitle || rawAlbumName.toLowerCase()}::${artistNorm || artistName.toLowerCase()}`;
+    // Group strictly by explicit albumId first, otherwise by normalized (album name + artist)
+    const key = explicitAlbumId
+      ? `id:${explicitAlbumId.toLowerCase()}`
+      : `na:${baseAlbumTitle || rawAlbumName.toLowerCase()}::${artistNorm || artistName.toLowerCase()}`;
     const existing = groupedMap.get(key);
     if (existing) {
       // Avoid duplicating identical song entries inside the same grouped album
@@ -740,8 +747,14 @@ export function buildGroupedAlbumsFromTracks(params: {
       if (!alreadyInGroup) {
         existing.tracks.push(track);
       }
-      // Prefer the cleaner album title without "- Single" if one track has a better name
-      if (/\s*[-–—]\s*(single|ep)\b/i.test(existing.albumTitle) && !/\s*[-–—]\s*(single|ep)\b/i.test(rawAlbumName)) {
+      // Prefer a real album title when one track has a cleaner name
+      if (!existing.albumTitle && rawAlbumName) {
+        existing.albumTitle = rawAlbumName;
+      } else if (
+        rawAlbumName &&
+        /\s*[-–—]\s*(single|ep)\b/i.test(existing.albumTitle) &&
+        !/\s*[-–—]\s*(single|ep)\b/i.test(rawAlbumName)
+      ) {
         existing.albumTitle = rawAlbumName;
       }
     } else {
@@ -749,7 +762,7 @@ export function buildGroupedAlbumsFromTracks(params: {
         albumTitle: rawAlbumName,
         artist: artistName,
         artistId: track.artistId,
-        language: getTrackLanguageLabel(track) || String(track.language || 'Music'),
+        language: getTrackLanguageLabel(track) || String(track.language || ''),
         languageId: getTrackLanguageId(track) || 'general',
         tracks: [track],
       });
@@ -781,24 +794,23 @@ export function buildGroupedAlbumsFromTracks(params: {
     const lead = sequenced[0];
     const albumType: AlbumKind =
       sequenced.length >= 4 ? 'Album' : sequenced.length >= 2 ? 'EP' : 'Single';
-    const releaseYear = sequenced.reduce(
-      (maxYr, t) =>
-        Math.max(
-          maxYr,
-          t.releaseYearNumber || Number(String(t.releaseYear || '').slice(0, 4)) || 2025
-        ),
-      2020
-    );
+    const releaseYear = sequenced.reduce((maxYr, t) => {
+      const parsedYear =
+        t.releaseYearNumber || Number(String(t.releaseYear || '').slice(0, 4)) || 0;
+      return parsedYear > 1900 ? Math.max(maxYr, parsedYear) : maxYr;
+    }, 0);
     const totalDurationSeconds = sequenced.reduce(
-      (sum, t) => sum + (t.durationSeconds || 210),
+      (sum, t) => sum + (t.durationSeconds || 0),
       0
     );
 
     const cacheKey = `${group.artist.trim().toLowerCase()}::${group.albumTitle.trim().toLowerCase()}`;
-    const albumId = `alb-grp-${slugify(group.artist)}-${slugify(group.albumTitle)}`;
+    const albumId = lead.albumId?.trim()
+      ? lead.albumId.trim()
+      : `alb-grp-${slugify(group.artist)}-${slugify(group.albumTitle)}`;
     const albumObj: CatalogAlbum = {
       id: albumId,
-      title: group.albumTitle,
+      title: group.albumTitle || albumId,
       artist: group.artist,
       artistId: group.artistId,
       language: group.language,
@@ -809,8 +821,8 @@ export function buildGroupedAlbumsFromTracks(params: {
       coverYoutubeId: lead.youtubeId,
       tracks: sequenced,
       totalDurationSeconds,
-      label: lead.credits?.label || `${group.language} Records`,
-      description: lead.culturalNote,
+      label: lead.credits?.label || undefined,
+      description: lead.culturalNote || undefined,
     };
 
     groupedArtistAlbums.push(albumObj);
@@ -1018,6 +1030,15 @@ export function findAlbumForTrack(
   const targetArtist = normalizeMatchText(getPrimaryArtistDisplay(enriched));
   const targetTrackNorm = normalizeMatchText(enriched.title);
 
+  // 0. Explicit albumId match first
+  const explicitAlbumId = (enriched.albumId || '').trim().toLowerCase();
+  if (explicitAlbumId) {
+    const byAlbumId = albums.find(
+      (al) => !al.isConceptAlbum && al.id.trim().toLowerCase() === explicitAlbumId
+    );
+    if (byAlbumId) return byAlbumId;
+  }
+
   // 1. Exact track ID membership inside a non-concept artist album (preferring full canonical albums)
   const byTrackId = albums.find(
     (al) => !al.isConceptAlbum && al.tracks.some((t) => t.id === enriched.id)
@@ -1025,21 +1046,25 @@ export function findAlbumForTrack(
   if (byTrackId) return byTrackId;
 
   // 2. Canonical album containing this song by normalized title + artist
-  const byTrackTitleInCanonical = albums.find(
-    (al) =>
-      !al.isConceptAlbum &&
-      normalizeMatchText(al.artist) === targetArtist &&
-      al.tracks.some((t) => normalizeMatchText(t.title) === targetTrackNorm)
-  );
-  if (byTrackTitleInCanonical) return byTrackTitleInCanonical;
+  if (targetTrackNorm && targetArtist) {
+    const byTrackTitleInCanonical = albums.find(
+      (al) =>
+        !al.isConceptAlbum &&
+        normalizeMatchText(al.artist) === targetArtist &&
+        al.tracks.some((t) => normalizeMatchText(t.title) === targetTrackNorm)
+    );
+    if (byTrackTitleInCanonical) return byTrackTitleInCanonical;
+  }
 
   // 3. Album title + artist match
-  const byTitleAndArtist = albums.find(
-    (al) =>
-      normalizeMatchText(al.title) === targetTitle &&
-      normalizeMatchText(al.artist) === targetArtist
-  );
-  if (byTitleAndArtist) return byTitleAndArtist;
+  if (targetTitle && targetArtist) {
+    const byTitleAndArtist = albums.find(
+      (al) =>
+        normalizeMatchText(al.title) === targetTitle &&
+        normalizeMatchText(al.artist) === targetArtist
+    );
+    if (byTitleAndArtist) return byTitleAndArtist;
+  }
 
   // 4. Any album containing this track
   const anyContaining = albums.find((al) =>
@@ -1047,25 +1072,26 @@ export function findAlbumForTrack(
   );
   if (anyContaining) return anyContaining;
 
-  // 5. Clean single synthesis
+  // 5. Clean single fallback without inventing missing release year or label
+  const parsedYear =
+    enriched.releaseYearNumber ||
+    Number(String(enriched.releaseYear || '').slice(0, 4)) ||
+    0;
   return {
     id: `alb-single-${enriched.id}`,
     title: enriched.album || enriched.albumTitle || enriched.title,
     artist: getPrimaryArtistDisplay(enriched),
     artistId: enriched.artistId,
-    language: getTrackLanguageLabel(enriched) || String(enriched.language || 'Music'),
+    language: getTrackLanguageLabel(enriched) || String(enriched.language || ''),
     languageId: getTrackLanguageId(enriched) || 'general',
     albumType: 'Single',
-    releaseYear:
-      enriched.releaseYearNumber ||
-      Number(String(enriched.releaseYear || '').slice(0, 4)) ||
-      2026,
+    releaseYear: parsedYear > 1900 ? parsedYear : 0,
     coverUrl: sanitizeImageUrl(enriched.thumbnailUrl),
     coverYoutubeId: enriched.youtubeId,
     tracks: [{ ...enriched, trackNumber: 1 }],
-    totalDurationSeconds: enriched.durationSeconds || 210,
-    label: enriched.credits?.label || 'Kafal FM',
-    description: enriched.culturalNote,
+    totalDurationSeconds: enriched.durationSeconds || 0,
+    label: enriched.credits?.label || undefined,
+    description: enriched.culturalNote || undefined,
   };
 }
 
