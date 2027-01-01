@@ -10,7 +10,8 @@ export type TrackLicenseType =
   | 'CC-BY'
   | 'CC-BY-NC'
   | 'Artist-Approved'
-  | 'YouTube-Stream';
+  | 'YouTube-Stream'
+  | 'Unknown';
 export type DiscoveryMood =
   | 'Trending'
   | 'Night Drive'
