@@ -18,7 +18,6 @@ import {
 } from '../utils/yearDiscovery';
 import { TrackArtwork } from './TrackArtwork';
 import { PulsingHeartIcon } from './PulsingHeartIcon';
-import { getDialectBadgeClasses } from '../utils/dialectBadge';
 import { canSaveTrackOffline } from '../utils/trackLicensing';
 import {
   getArtistLanguageLabel,
@@ -115,18 +114,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         {/* Left Editorial Column */}
         <div className="lg:col-span-6 flex flex-col justify-between space-y-4 py-1">
           <div className="space-y-3">
-            <div className="flex items-center gap-1.5 flex-wrap text-xs font-bold">
-              <span className={`px-2 py-0.5 rounded-md ${getDialectBadgeClasses('Garhwali')}`}>
-                Garhwali
-              </span>
-              <span className={`px-2 py-0.5 rounded-md ${getDialectBadgeClasses('Kumaoni')}`}>
-                Kumaoni
-              </span>
-              <span className={`px-2 py-0.5 rounded-md ${getDialectBadgeClasses('Jaunsari')}`}>
-                Jaunsari
-              </span>
-            </div>
-
             <h1
               className="font-display font-black tracking-tight kafal-text-primary leading-[1.08]"
               style={{
@@ -134,11 +121,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 textWrap: 'balance',
               }}
             >
-              Where the Himalayas find their rhythm.
+              Your music. Your mood. Your moment.
             </h1>
 
             <p className="text-sm sm:text-[15px] kafal-text-secondary leading-relaxed max-w-xl">
-              Discover the sounds of the Himalayas — from timeless Garhwali, Kumaoni and Jaunsari folk to today’s regional releases. Explore artists, revisit cassette-era favourites and find your next song.
+              Discover music you love, explore artists and albums, revisit timeless classics, and find your next favourite track. Stream your way with playlists, favourites and offline listening.
             </p>
           </div>
 
@@ -177,7 +164,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         <div className="lg:col-span-6 relative rounded-2xl overflow-hidden kafal-ink-border kafal-shadow-card min-h-[245px] lg:min-h-[320px] bg-slate-900">
           <img
             src={heroMountainImg}
-            alt="Uttarakhand mountain dawn ridges with traditional bamboo Bansuri flute and Damau drum"
+            alt="Featured music artwork"
             decoding="async"
             referrerPolicy="no-referrer"
             className="absolute inset-0 w-full h-full object-cover"
@@ -213,25 +200,25 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       {/* 2. 4-COLUMN ARCHIVE METRICS STRIP */}
       <section className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
         <div className="p-3.5 rounded-2xl kafal-card">
-          <p className="text-[11px] font-bold kafal-text-muted">Catalog Archive</p>
+          <p className="text-[11px] font-bold kafal-text-muted">Music Library</p>
           <p className="font-display font-black text-xl sm:text-2xl kafal-text-primary font-mono tabular-nums mt-0.5">
             {allTracks.length} Tracks
           </p>
-          <p className="text-[11px] kafal-text-muted">Garhwali, Kumaoni &amp; Jaunsari</p>
+          <p className="text-[11px] kafal-text-muted">Songs across genres and languages</p>
         </div>
         <div className="p-3.5 rounded-2xl kafal-card">
-          <p className="text-[11px] font-bold kafal-text-muted">Verified Voices</p>
+          <p className="text-[11px] font-bold kafal-text-muted">Artists</p>
           <p className="font-display font-black text-xl sm:text-2xl kafal-text-primary font-mono tabular-nums mt-0.5">
             {allArtists.length} Artists
           </p>
-          <p className="text-[11px] kafal-text-muted">Auto-synced full discographies</p>
+          <p className="text-[11px] kafal-text-muted">Explore artist discographies</p>
         </div>
         <div className="p-3.5 rounded-2xl kafal-card">
           <p className="text-[11px] font-bold kafal-text-muted">Release Timeline</p>
           <p className="font-display font-black text-xl sm:text-2xl kafal-accent-text font-mono tabular-nums mt-0.5">
             1952–2026
           </p>
-          <p className="text-[11px] kafal-text-muted">7 decades of Pahadi folk</p>
+          <p className="text-[11px] kafal-text-muted">Music across decades</p>
         </div>
         <div className="p-3.5 rounded-2xl kafal-card">
           <p className="text-[11px] font-bold kafal-text-muted">Media Player</p>
@@ -248,7 +235,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           <div>
             <p className="text-xs font-extrabold kafal-accent-text">01. Listen by Release Era</p>
             <h2 className="font-display font-extrabold text-xl sm:text-2xl tracking-tight kafal-text-primary">
-              Travel through Uttarakhandi music by decade
+              Explore music by decade
             </h2>
           </div>
           <button
@@ -283,7 +270,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 </h3>
               </div>
               <p className="text-xs text-zinc-200 leading-relaxed">
-                Relive iconic Rama &amp; T-Series regional cassettes from Narendra Singh Negi, Meena Rana, and Pritam Bhartwan.
+                Revisit memorable releases and timeless favourites from the 1990s.
               </p>
               <div className="flex items-center gap-2 pt-1">
                 <button
@@ -464,7 +451,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <div>
               <p className="text-xs font-extrabold kafal-accent-text">03. Verified Custodians</p>
               <h3 className="font-display font-bold text-base kafal-text-primary">
-                Full discographies of Uttarakhand legends &amp; indie voices
+                Discover artists and their music
               </h3>
             </div>
             <button
@@ -515,7 +502,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               Build mood playlists &amp; save songs offline
             </h3>
             <p className="text-xs kafal-text-secondary leading-relaxed">
-              Generate custom playlists for Jagar, Bansuri, or Upbeat moods, enjoy uninterrupted background playback, and store offline tracks with local cover art.
+              Create playlists for every mood, enjoy background playback, and save supported tracks for offline listening.
             </p>
           </div>
           <div className="flex items-center gap-2 flex-wrap">
@@ -536,7 +523,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         <div className="flex items-center gap-2">
           <span className="font-display font-bold kafal-text-primary">Kafal FM काफल</span>
           <span aria-hidden="true">·</span>
-          <span>Uttarakhandi Folk &amp; Contemporary Sound Archive</span>
+          <span>Music for every mood, all in one place</span>
         </div>
         <div className="flex items-center gap-4 font-bold">
           <button
