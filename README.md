@@ -153,7 +153,9 @@ The project uses Capacitor. After building the web app, sync the generated web a
 
 ## Reporting a copyright concern
 
-Use the support/contact channel published by the project operator. If no contact address is currently published, add and verify one before distributing the app publicly. Do not submit confidential personal information through public GitHub issues.
+Ordinary technical support: [open a GitHub issue](https://github.com/joshihimanshu199798/Kafal-FM/issues). GitHub issues are public; do not include personal details or confidential copyright evidence. A private copyright-notice email address has not yet been confirmed. The project owner must add a dedicated contact address before public release.
 
 ## Project
 Repository: https://github.com/joshihimanshu199798/Kafal-FM
+
+Rights review: [CONTENT_RIGHTS_AUDIT.md](./CONTENT_RIGHTS_AUDIT.md)
